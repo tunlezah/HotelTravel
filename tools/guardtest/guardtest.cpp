@@ -51,7 +51,17 @@ static void check(bool ok, const char *what) {
 }
 #define T(expr) check((expr), #expr)
 
-static NomadWriteVerdict guest(const char *p) { return nomadWriteVerdict(p, false, false); }
+// Who is asking (plan 6.2 §7): a visitor with the page's switch on or off, a signed-in admin,
+// and open_: an owner whose Nomad has no password (admin but not signed in), kept for the
+// rule's own sake now that 6.1 makes nobody admin without one.
+static NomadWriteVerdict guest(const char *p, NomadWriteVerb v = NV_CREATE) { return nomadWriteVerdict(p, v, false, false, true); }
+static NomadWriteVerdict guestOff(const char *p, NomadWriteVerb v = NV_CREATE) { return nomadWriteVerdict(p, v, false, false, false); }
+static NomadWriteVerdict admin(const char *p, NomadWriteVerb v = NV_SAVE) { return nomadWriteVerdict(p, v, true, true, false); }
+static NomadWriteVerdict open_(const char *p, NomadWriteVerb v, bool on = true) { return nomadWriteVerdict(p, v, true, false, on); }
+static bool pageIs(const char *raw, const char *want) {
+  const char *got = nomadVisitorPage(canonicalPath(raw));
+  return want ? (got && !strcmp(got, want)) : got == nullptr;
+}
 
 // the whole manifest list for one archive, as getArc() checks it
 static bool zimParts(std::initializer_list<String> paths) {
@@ -61,8 +71,6 @@ static bool zimParts(std::initializer_list<String> paths) {
 }
 static bool zimPart(const String &p) { return zimParts({p}); }
 
-static NomadWriteVerdict guestOff(const char *p) { return nomadWriteVerdict(p, false, true); }
-static NomadWriteVerdict admin(const char *p) { return nomadWriteVerdict(p, true, false); }
 
 int main() {
   // --- folding matches what SdFat opens
@@ -121,7 +129,7 @@ int main() {
   T(guest("/Files\\x.txt") == NW_BAD_PATH);
   T(guest("/Files/a\nb.txt") == NW_BAD_PATH);
   T(guest("/Files/notes..txt") == NW_OK);                  // dots inside a name are fine
-  T(guest("/Files/.hidden") == NW_OK);
+  T(guest("/Files/.hidden") == NW_TYPE);                   // dotfiles are where pages keep their own data
 
   // --- what only an admin may change
   T(guest("/.system-theme.json") == NW_ADMIN);
@@ -153,38 +161,126 @@ int main() {
   T(admin("/.system-theme.json") == NW_OK);
   T(admin("/Files/page.html") == NW_OK);
 
-  // --- what a visitor may change while uploads are on
+  // --- what a visitor may add while the page's switch is on (plan 6.2 §4.1)
   T(guest("/Files/notes.txt") == NW_OK);
   T(guest("/Gallery/IMG_0001.jpg") == NW_OK);
-  T(guest("/Movies/Film (2001).mp4") == NW_OK);
+  T(guest("/Gallery/Some Album/x.jpg") == NW_OK);          // inside a visitor page is fine
+  T(guest("/Movies/Film (2001).mp4") == NW_ADMIN);         // media folders are the admin's
   T(guest("/Movies") == NW_ADMIN);                         // the root's layout is the admin's
   T(guest("/Games") == NW_ADMIN);                          // recursive delete of shipped games
   T(guest("/Workshop") == NW_ADMIN);
   T(guest("/New Folder") == NW_ADMIN);
   T(guest("/notes.txt") == NW_ADMIN);
-  T(guest("/Movies/Some Show") == NW_OK);                  // inside a bucket is fine
   T(guest("/Files/My~Notes.txt") == NW_OK);                // '~' alone is not an alias
   T(guest("/Files/~1.txt") == NW_OK);                      // nothing before the '~'
   T(guest("/Files/LONGNAME~1.TXT") == NW_OK);              // nine characters: not 8.3
   T(guest("/Cookbook/Soup.md") == NW_OK);
-  T(guest("/.search-index.json") == NW_OK);
-  T(guest("/.chat/room.json") == NW_OK);
-  T(guest("/.whiteboard/layer-1.json") == NW_OK);
+  T(guest("/.search-index.json", NV_SAVE) == NW_ADMIN);    // the interface's, not a visitor's
+  T(guest("/.chat/room.json", NV_SAVE) == NW_ADMIN);       // chat goes through /api/chat
+  T(guest("/.whiteboard/layer-1.json", NV_SAVE) == NW_TYPE);   // not a layer name the board uses
 
-  // --- and with the admin's "Allow uploads" switched off
+  // --- and with the admin's switch for that page off
   T(guestOff("/Files/notes.txt") == NW_GUESTS_OFF);
-  T(guestOff("/Movies/Some Show") == NW_GUESTS_OFF);
+  T(guestOff("/Movies/Some Show") == NW_ADMIN);
   T(guestOff("/Cookbook/Soup.md") == NW_GUESTS_OFF);
-  T(guestOff("/.chat/room.json") == NW_OK);                // chat is its own page
-  T(guestOff("/.whiteboard/layer-1.json") == NW_OK);
-  T(guestOff("/.search-index.json") == NW_OK);
-  // the caller exempts a signed-in admin (it passes guestWritesOff false for one). With the
-  // switch on, "admin" here is an owner with no password, and the switch binds them too
-  T(nomadWriteVerdict("/Files/notes.txt", true, false) == NW_OK);
-  T(nomadWriteVerdict("/Files/notes.txt", true, true) == NW_GUESTS_OFF);
-  T(nomadWriteVerdict("/.system-theme.json", true, true) == NW_OK);    // admin-only paths keep their own rule
-  T(nomadWriteVerdict("/index.html", true, true) == NW_OK);
-  T(nomadWriteVerdict("/.chat/x.json", false, true) == NW_OK);         // community paths stay open
+  T(guestOff("/.chat/room.json", NV_SAVE) == NW_ADMIN);
+  T(guestOff("/.whiteboard/layer-1.json", NV_SAVE) == NW_GUESTS_OFF);
+  T(guestOff("/.whiteboard/wb_ab12.json", NV_SAVE) == NW_GUESTS_OFF);   // Games hidden
+  T(guestOff("/.search-index.json", NV_SAVE) == NW_ADMIN);
+
+  // --- trusted metadata: files the firmware, pages or card tools act on are never a visitor's
+  T(guest("/Archive/.nomad-zim/manifest.json", NV_SAVE) == NW_ADMIN);
+  T(guest("/ARCHIVE/.NOMAD-ZIM/MANIFEST.JSON", NV_SAVE) == NW_ADMIN);
+  T(guest("/Archive/ .nomad-zim/manifest.json", NV_SAVE) == NW_ADMIN);
+  T(guest("/Archive/NOMAD-~1/manifest.json", NV_SAVE) == NW_ADMIN);
+  T(guest("/Archive/.nomad-zim/manifest.json", NV_RENAME) == NW_ADMIN);
+  T(guest("/Archive/wikipedia.zim") == NW_ADMIN);
+  T(guest("/Archive/wikipedia.zim", NV_DELETE) == NW_ADMIN);
+  T(guest("/Gallery/.previews/IMG.jpg.jpg") == NW_TYPE);   // a dot folder, even in a visitor page
+  T(guest("/Translate/runtime/ort-wasm-simd.wasm") == NW_ADMIN);
+  T(guest("/Translate/manifest.json", NV_SAVE) == NW_ADMIN);
+  T(guest("/Maps/x/manifest.json", NV_SAVE) == NW_ADMIN);
+  T(guest("/Workshop/x.md", NV_SAVE) == NW_ADMIN);
+  T(guest("/Movies/x.vtt") == NW_ADMIN);
+  T(guest("/Books/x.epub") == NW_ADMIN);
+  T(guest("/Games/rom.nes") == NW_ADMIN);
+  T(guest("/.chat/log.jsonl", NV_SAVE) == NW_ADMIN);
+  T(guest("/generate_once.flag", NV_SAVE) == NW_ADMIN);
+
+  // --- Gallery and Files: add only
+  for (NomadWriteVerb v : { NV_SAVE, NV_DELETE, NV_RENAME, NV_MKDIR }) {
+    T(guest("/Gallery/IMG_0001.jpg", v) == NW_ADMIN);
+    T(guest("/Files/notes.txt", v) == NW_ADMIN);
+  }
+  T(guest("/Files/a<b>.txt") == NW_TYPE);
+  T(guest("/Files/what?.txt") == NW_TYPE);
+  T(guest("/Files/a:b.txt") == NW_TYPE);
+  T(guest("/Files/50% off.pdf") == NW_OK);
+  T(guest("/Files/Bob's notes.txt") == NW_OK);
+
+  // --- every spelling SdFat opens is one page and one switch
+  T(pageIs("//Files/x", "files"));
+  T(pageIs("/FILES/x", "files"));
+  T(pageIs("/Files./x", "files"));
+  T(pageIs("/ Gallery/x", "gallery"));
+  T(pageIs("/Cookbook/Soups/x.md", "cookbook"));
+  T(pageIs("/.WhiteBoard/wb_a.json", "games"));
+  T(pageIs("/Filesx/y", nullptr));
+  T(pageIs("/Files", nullptr));                            // the folder itself is the root's layout
+  T(pageIs("/Movies/x", nullptr));
+
+  // --- Cookbook: recipes may be written, edited and removed
+  T(guest("/Cookbook/Soup.md", NV_DELETE) == NW_OK);
+  T(guest("/Cookbook/Soups/Leek.cook", NV_SAVE) == NW_OK);
+  T(guest("/Cookbook/Pie.json", NV_SAVE) == NW_OK);
+  T(guest("/Cookbook/Pie.MARKDOWN", NV_SAVE) == NW_OK);
+  T(guest("/Cookbook/Pie.txt") == NW_OK);
+  T(guest("/Cookbook/pie.jpg") == NW_TYPE);
+  T(guest("/Cookbook/pie", NV_SAVE) == NW_TYPE);          // no extension
+  T(guest("/Cookbook/pie.html", NV_SAVE) == NW_ADMIN);    // active content, anywhere
+  T(guest("/Cookbook/Soup.md", NV_RENAME) == NW_ADMIN);
+  T(guest("/Cookbook/Soups", NV_MKDIR) == NW_ADMIN);
+  T(guestOff("/Cookbook/Soup.md", NV_SAVE) == NW_GUESTS_OFF);
+
+  // --- the live whiteboard: its folder once, then layers saved and cleared
+  T(guest("/.whiteboard", NV_MKDIR) == NW_OK);
+  T(guest("/.whiteboard/wb_ab12cd.json", NV_SAVE) == NW_OK);
+  T(guest("/.whiteboard/WB_AB12CD.JSON", NV_DELETE) == NW_OK);   // any case
+  T(guest("/.whiteboard/wb_a-b_c.json", NV_SAVE) == NW_OK);
+  T(guest("/.whiteboard/wb_ab12cd.json") == NW_ADMIN);            // CREATE: not an upload target
+  T(guest("/.whiteboard/wb_ab12cd.json", NV_RENAME) == NW_ADMIN);
+  T(guest("/.whiteboard/sub", NV_MKDIR) == NW_ADMIN);
+  T(guest("/.whiteboard", NV_DELETE) == NW_ADMIN);
+  T(guest("/.whiteboard", NV_SAVE) == NW_ADMIN);
+  T(guest("/.whiteboard/wb_.json", NV_SAVE) == NW_TYPE);
+  T(guest("/.whiteboard/wb_abcdefghijklmnopq.json", NV_SAVE) == NW_TYPE);   // 17 characters
+  T(guest("/.whiteboard/wb_abcdefghijklmnop.json", NV_SAVE) == NW_OK);      // 16
+  T(guest("/.whiteboard/wb_a.b.json", NV_SAVE) == NW_TYPE);
+  T(guest("/.whiteboard/x/wb_a.json", NV_SAVE) == NW_TYPE);
+  T(guest("/.whiteboard/wb_a.txt", NV_SAVE) == NW_TYPE);
+  T(guest("/.whiteboard/wb_x.json.html", NV_SAVE) == NW_ADMIN);
+  T(guestOff("/.whiteboard", NV_MKDIR) == NW_GUESTS_OFF);
+  T(nomadVisitorSaveMax("/.whiteboard/wb_a.json") == 32768);
+  T(nomadVisitorSaveMax("/cookbook/soup.md") == 65536);
+  T(nomadVisitorSaveMax("/files/notes.txt") == 0);
+  T(nomadVisitorSaveMax("/cookbook/soup.jpg") == 0);
+
+  // --- a signed-in admin may change everything but the root and /config
+  T(admin("/Movies/Film (2001).mp4", NV_DELETE) == NW_OK);
+  T(admin("/Movies/Film (2001).mp4", NV_RENAME) == NW_OK);
+  T(admin("/Archive/.nomad-zim/manifest.json") == NW_OK);
+  T(admin("/Gallery/.previews/IMG.jpg.jpg") == NW_OK);
+  T(admin("/Files/notes.txt", NV_DELETE) == NW_OK);        // the page switches don't bind the admin
+  T(admin("/config/settings.json", NV_DELETE) == NW_NEVER);
+
+  // --- an owner with no password set (admin, not signed in)
+  T(open_("/.system-theme.json", NV_SAVE) == NW_OK);       // the interface class keeps its rule
+  T(open_("/index.html", NV_SAVE) == NW_OK);
+  T(open_("/Files/notes.txt", NV_CREATE) == NW_OK);
+  T(open_("/Files/notes.txt", NV_CREATE, false) == NW_GUESTS_OFF);
+  T(open_("/Movies/x.mp4", NV_DELETE) == NW_SET_PASSWORD);
+  T(open_("/Archive/.nomad-zim/manifest.json", NV_SAVE) == NW_SET_PASSWORD);
+  T(open_("/Files/notes.txt", NV_DELETE) == NW_SET_PASSWORD);
 
   // --- routes are matched the way the library matches them
   T(nomadRouteMatches("/delete", "/delete"));
@@ -198,6 +294,8 @@ int main() {
   T(nomadWriteStatus(NW_NEVER) == 403);
   T(nomadWriteStatus(NW_GUESTS_OFF) == 403);
   T(nomadWriteStatus(NW_BAD_PATH) == 400);
+  T(nomadWriteStatus(NW_TYPE) == 400);                     // the uploader skips that file, not the batch
+  T(nomadWriteStatus(NW_SET_PASSWORD) == 403);
 
   // --- helpers
   T(nomadHtmlEscape("a<b>&\"'") == "a&lt;b&gt;&amp;&quot;&#39;");

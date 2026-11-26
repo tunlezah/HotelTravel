@@ -169,13 +169,12 @@ static inline bool isInterfacePath(const String &p) {
   return c.charAt(1) != '.' && c.indexOf('.', 1) > 0;
 }
 
-// Places any visitor's page writes as part of using a feature (chat, the live
-// whiteboard, the menu's search cache). Clearing them is in the admin panel.
+// The one root folder a visitor's page makes for itself: the live whiteboard on the Games
+// page keeps its layers there. Chat is written by the firmware (/api/chat), and the
+// menu's old search cache is the interface's, so neither is a visitor's any more.
 static inline bool isCommunityPath(const String &p) {
   const String c = canonicalPath(p);
-  return c == "/.chat" || c.startsWith("/.chat/") ||
-         c == "/.whiteboard" || c.startsWith("/.whiteboard/") ||
-         c == "/.search-index.json";
+  return c == "/.whiteboard" || c.startsWith("/.whiteboard/");
 }
 
 // File types a browser will run when this device serves them. The card is the web
@@ -264,34 +263,134 @@ static inline bool nomadReadBlocked(const String &raw) {
 
 enum NomadWriteVerdict : uint8_t {
   NW_OK = 0,
-  NW_BAD_PATH,     // malformed: control characters, "..", backslashes
-  NW_NEVER,        // the card root or /config: nobody, through a file route
-  NW_ADMIN,        // allowed, but only for an admin
-  NW_GUESTS_OFF,   // the admin has turned visitor uploads off
+  NW_BAD_PATH,      // malformed: control characters, "..", backslashes
+  NW_NEVER,         // the card root or /config: nobody, through a file route
+  NW_ADMIN,         // allowed, but only for a signed-in admin
+  NW_GUESTS_OFF,    // a page visitors may add to, but the admin has turned that off
+  NW_TYPE,          // a page visitors may add to, but not a name or kind they may add
+  NW_SET_PASSWORD,  // no admin password: nobody can be told apart from a visitor
 };
 
-// isAdmin is checkAdminAuth(): true for a logged-in admin, and for everyone on a Nomad
-// with no admin password set.
-// guestWritesOff is the admin's upload switch for this path (all pages or this page),
-// already worked out for this caller. It applies to everyone but a signed-in admin, so
-// it has to be checked even when isAdmin is true (no password set). It covers the folders
-// people upload to. Admin-only paths have their own rule above it.
-static inline NomadWriteVerdict nomadWriteVerdict(const String &raw, bool isAdmin, bool guestWritesOff) {
+// What a write route does to the path it names. Visitors are offered some verbs on some
+// pages; everything else on the card is a signed-in admin's.
+enum NomadWriteVerb : uint8_t { NV_CREATE = 0, NV_SAVE, NV_DELETE, NV_RENAME, NV_MKDIR };
+
+// The visitor caps on /save: a whiteboard layer, a recipe, and how many layers a board holds.
+static const int NOMAD_WB_LAYER_MAX = 32 * 1024, NOMAD_WB_MAX_LAYERS = 32, NOMAD_RECIPE_MAX = 64 * 1024;
+
+// The page a visitor write belongs to, from canonicalPath() output, so every spelling SdFat
+// would open (//Files, /FILES, "/Files.", "/ Files") lands on one page and one switch.
+// nullptr: not a page visitors are offered anything on.
+static inline const char *nomadVisitorPage(const String &c) {
+  if (c.startsWith("/gallery/")) return "gallery";
+  if (c.startsWith("/files/")) return "files";
+  if (c.startsWith("/cookbook/")) return "cookbook";
+  if (c == "/.whiteboard" || c.startsWith("/.whiteboard/")) return "games";
+  return nullptr;
+}
+
+// "/." anywhere: a dot folder or dotfile (/Gallery/.previews, /Files/.DS_Store), which pages
+// and tools keep their own data in.
+static inline bool nomadHasDotComponent(const String &c) {
+  const int n = c.length();
+  for (int i = 0; i + 1 < n; ++i) if (c.charAt(i) == '/' && c.charAt(i + 1) == '.') return true;
+  return false;
+}
+
+// A name a visitor may give a file: none of the characters FAT can't store or a page might
+// mistake for markup or a wildcard, and no dot component.
+static inline bool nomadVisitorNameOk(const String &c) {
+  if (nomadHasDotComponent(c)) return false;
+  const int n = c.length();
+  for (int i = 0; i < n; ++i) {
+    const char ch = c.charAt(i);
+    if (ch == '"' || ch == '*' || ch == ':' || ch == '<' || ch == '>' || ch == '?' || ch == '|') return false;
+  }
+  return true;
+}
+
+// The extension of the last component, lower case already (canonical), "" if none.
+static inline String nomadExtOf(const String &c) {
+  const int slash = c.lastIndexOf('/'), dot = c.lastIndexOf('.');
+  if (dot <= slash + 1) return String("");
+  return c.substring(dot + 1);
+}
+
+// A recipe file the Cookbook page reads and writes (cookbook.html RECIPE_RE).
+static inline bool nomadIsRecipe(const String &c) {
+  const String e = nomadExtOf(c);
+  return e == "md" || e == "markdown" || e == "txt" || e == "json" || e == "cook";
+}
+
+// One live-whiteboard layer: /.whiteboard/wb_<id>.json, <id> 1 to 16 of a-z 0-9 _ -.
+static inline bool nomadIsWhiteboardLayer(const String &c) {
+  if (!c.startsWith("/.whiteboard/wb_")) return false;
+  const int n = c.length(), start = 16;   // strlen("/.whiteboard/wb_")
+  if (n < start + 6) return false;
+  if (!(c.substring(n - 5) == ".json")) return false;
+  const int idLen = n - 5 - start;
+  if (idLen < 1 || idLen > 16) return false;
+  for (int i = start; i < n - 5; ++i) {
+    const char ch = c.charAt(i);
+    if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) return false;
+  }
+  return true;
+}
+
+// The most a visitor's /save may hold at this path (0: visitors can't /save it).
+static inline int nomadVisitorSaveMax(const String &c) {
+  if (nomadIsWhiteboardLayer(c)) return NOMAD_WB_LAYER_MAX;
+  if (c.startsWith("/cookbook/") && nomadIsRecipe(c)) return NOMAD_RECIPE_MAX;
+  return 0;
+}
+
+// The write rule (plan 6.2 §4.1), in four classes:
+//   never            the card root and /config, for anyone, through any file route.
+//   interface        system dotfiles, 8.3 look-alikes, the interface's own files, anything a
+//                    browser would run, and root entries: an admin only (unchanged).
+//   visitor-offered  Gallery and Files (add only), Cookbook recipes (add, save, delete), the
+//                    live whiteboard's layers: anyone, while the admin's switch for that page
+//                    is on, if the verb and the name are ones visitors are offered.
+//   everything else  media folders, Archive (and its .nomad-zim index), Translate, Maps,
+//                    Workshop, every dot folder: a signed-in admin only.
+// admin is checkAdminAuth(). signedIn is "an admin password is set and this request carries
+// its session"; with the 6.1 rule (no password, nobody is admin) the two are the same, and
+// NW_SET_PASSWORD stays for a caller that ever passes admin without signedIn. visitorOn is
+// the admin's switch for the page nomadVisitorPage() names.
+static inline NomadWriteVerdict nomadWriteVerdict(const String &raw, NomadWriteVerb verb, bool admin, bool signedIn,
+                                                  bool visitorOn) {
   if (!isCleanWritePath(raw)) return NW_BAD_PATH;
-  if (canonicalPath(raw) == "/") return NW_NEVER;
+  const String c = canonicalPath(raw);
+  if (c == "/") return NW_NEVER;
   if (nomadReadBlocked(raw)) return NW_NEVER;
-  const bool community = isCommunityPath(raw);
   const bool adminOnly = isSystemPath(raw) || hasShortNameAlias(raw) || isInterfacePath(raw) || isActiveContent(raw) ||
-                         (isRootEntry(raw) && !community);   // /Games, /Movies, new root folders
-  if (adminOnly) return isAdmin ? NW_OK : NW_ADMIN;
-  if (guestWritesOff && !community) return NW_GUESTS_OFF;
-  return NW_OK;
+                         (isRootEntry(raw) && !(c == "/.whiteboard"));   // /Games, /Movies, new root folders
+  if (adminOnly) return admin ? NW_OK : NW_ADMIN;
+  if (signedIn) return NW_OK;
+  const NomadWriteVerdict refuse = admin ? NW_SET_PASSWORD : NW_ADMIN;
+  const char *page = nomadVisitorPage(c);
+  if (!page) return refuse;
+  bool verbOk, nameOk;
+  if (!strcmp(page, "games")) {                    // the folder is made once, layers saved and cleared
+    verbOk = (c == "/.whiteboard") ? verb == NV_MKDIR : (verb == NV_SAVE || verb == NV_DELETE);
+    nameOk = verb == NV_MKDIR || nomadIsWhiteboardLayer(c);
+  } else if (!strcmp(page, "cookbook")) {          // recipes: write, edit and remove
+    verbOk = verb == NV_CREATE || verb == NV_SAVE || verb == NV_DELETE;
+    nameOk = nomadVisitorNameOk(c) && nomadIsRecipe(c);
+  } else {                                         // gallery, files: add only
+    verbOk = verb == NV_CREATE;
+    nameOk = nomadVisitorNameOk(c);
+  }
+  if (!verbOk) return refuse;
+  if (!visitorOn) return NW_GUESTS_OFF;
+  return nameOk ? NW_OK : NW_TYPE;
 }
 
 static inline int nomadWriteStatus(NomadWriteVerdict v) {
   switch (v) {
     case NW_OK:         return 200;
     case NW_BAD_PATH:   return 400;
+    case NW_TYPE:       return 400;   // the uploader skips that one file and carries on
     case NW_ADMIN:      return 401;
     default:            return 403;
   }
@@ -299,11 +398,13 @@ static inline int nomadWriteStatus(NomadWriteVerdict v) {
 
 static inline const char *nomadWriteMessage(NomadWriteVerdict v) {
   switch (v) {
-    case NW_OK:         return "OK";
-    case NW_BAD_PATH:   return "Invalid path";
-    case NW_NEVER:      return "That location cannot be changed";
-    case NW_ADMIN:      return "Admin login required to change that";
-    case NW_GUESTS_OFF: return "Uploads are turned off on Nomad";
+    case NW_OK:           return "OK";
+    case NW_BAD_PATH:     return "Invalid path";
+    case NW_NEVER:        return "That location cannot be changed";
+    case NW_ADMIN:        return "Admin login required to change that";
+    case NW_GUESTS_OFF:   return "Uploads are turned off on Nomad";
+    case NW_TYPE:         return "Visitors can't add that kind of file here";
+    case NW_SET_PASSWORD: return "Set an admin password in the admin panel to change that from the web";
   }
   return "Refused";
 }

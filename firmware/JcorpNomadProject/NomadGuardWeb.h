@@ -2,7 +2,7 @@
 // NomadGuardWeb: NomadGuard's rules applied to the web server.
 //
 // Identical on every firmware line, like NomadGuard.h. The sketch calls
-// installNomadGuard() once, before server.begin(), with three hooks into its own state.
+// installNomadGuard() once, before server.begin(), with four hooks into its own state.
 //
 // It runs as server middleware so no route gets missed. ESPAsyncWebServer calls it for
 // every request (registered routes, serveStatic mounts and the onNotFound catch-all)
@@ -13,19 +13,22 @@
 #include "src/AsyncWebServer/ESPAsyncWebServer.h"   // carried here, with Nomad's limits (src/AsyncWebServer/README.md)
 #include "NomadGuard.h"
 
+// A missing hook fails closed: not admin, no password known (so not signed in), every
+// visitor page off.
 struct NomadGuardHooks {
   bool (*isAdmin)(AsyncWebServerRequest *request);   // checkAdminAuth
-  bool (*guestWritesOff)(AsyncWebServerRequest *request, const String &path);   // uploads off here, for this caller
+  bool (*passwordSet)();                            // an admin can be told apart from a visitor
+  bool (*visitorPageOn)(const char *page);          // the admin's switch for one visitor page
   bool (*staMode)();                                // joined to a home network
 };
 
-static NomadGuardHooks g_nomadGuardHooks = { nullptr, nullptr, nullptr };
+static NomadGuardHooks g_nomadGuardHooks = { nullptr, nullptr, nullptr, nullptr };
 
 static inline bool nomadGuardIsAdmin(AsyncWebServerRequest *r) {
   return g_nomadGuardHooks.isAdmin ? g_nomadGuardHooks.isAdmin(r) : false;
 }
-static inline bool nomadGuardGuestWritesOff(AsyncWebServerRequest *r, const String &path) {
-  return g_nomadGuardHooks.guestWritesOff ? g_nomadGuardHooks.guestWritesOff(r, path) : false;
+static inline bool nomadGuardPasswordSet() {
+  return g_nomadGuardHooks.passwordSet ? g_nomadGuardHooks.passwordSet() : false;
 }
 static inline bool nomadGuardStaMode() {
   return g_nomadGuardHooks.staMode ? g_nomadGuardHooks.staMode() : false;
@@ -49,15 +52,24 @@ static inline bool nomadIsPathParam(const String &name) {
   return false;
 }
 
-// Form routes whose path parameters name something to create, replace, move or delete.
-struct NomadWriteRoute { const char *url; const char *p1; const char *p2; };
+// Form routes whose path parameters name something to create, replace, move or delete,
+// and what each does to it. /save can replace a file, so it counts as a save, not an add.
+struct NomadWriteRoute { const char *url; NomadWriteVerb verb; const char *p1; const char *p2; };
 static const NomadWriteRoute kNomadWriteRoutes[] = {
-  { "/delete", "filename", nullptr   },
-  { "/rename", "oldname",  "newname" },
-  { "/mkdir",  "dirname",  nullptr   },
-  { "/save",   "filename", nullptr   },
-  { "/upload-cancel", "path", nullptr },
+  { "/delete",        NV_DELETE, "filename", nullptr   },
+  { "/rename",        NV_RENAME, "oldname",  "newname" },
+  { "/mkdir",         NV_MKDIR,  "dirname",  nullptr   },
+  { "/save",          NV_SAVE,   "filename", nullptr   },
+  { "/upload-cancel", NV_CREATE, "path",     nullptr   },
 };
+
+// One path, one verb, for this caller: the visitor page's switch is asked for only when
+// the path is on one. admin is worked out once per request by the caller.
+static inline NomadWriteVerdict nomadGuardDecide(const String &path, NomadWriteVerb verb, bool admin) {
+  const char *page = nomadVisitorPage(canonicalPath(path));
+  const bool on = page && g_nomadGuardHooks.visitorPageOn && g_nomadGuardHooks.visitorPageOn(page);
+  return nomadWriteVerdict(path, verb, admin, admin && nomadGuardPasswordSet(), on);
+}
 
 // A write the browser was made to send by some other site. A form POST is a "simple"
 // request with no preflight, so in WiFi Mode any page open on a laptop on the same
@@ -115,7 +127,7 @@ static inline void nomadGuardMiddleware(AsyncWebServerRequest *request, ArMiddle
         if (!pn) continue;
         const String v = nomadParamValue(request, pn);
         if (v.length() == 0) continue;            // the handler answers a missing parameter
-        const NomadWriteVerdict verdict = nomadWriteVerdict(v, admin, nomadGuardGuestWritesOff(request, v));
+        const NomadWriteVerdict verdict = nomadGuardDecide(v, w.verb, admin);
         if (verdict != NW_OK) {
           nomadGuardSend(request, nomadWriteStatus(verdict), nomadWriteMessage(verdict));
           return;
@@ -136,8 +148,7 @@ static inline bool nomadUploadAllowed(AsyncWebServerRequest *request, const Stri
     nomadGuardSend(request, 403, "Cross-site request refused");
     return false;
   }
-  const NomadWriteVerdict v =
-      nomadWriteVerdict(fullPath, nomadGuardIsAdmin(request), nomadGuardGuestWritesOff(request, fullPath));
+  const NomadWriteVerdict v = nomadGuardDecide(fullPath, NV_CREATE, nomadGuardIsAdmin(request));
   if (v == NW_OK) return true;
   nomadGuardSend(request, nomadWriteStatus(v), nomadWriteMessage(v));
   return false;

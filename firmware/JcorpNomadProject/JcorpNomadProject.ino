@@ -2433,18 +2433,26 @@ static uint32_t pageBit(const char *key) {
   for (size_t i = 0; i < sizeof(kMenuPages) / sizeof(kMenuPages[0]); ++i) if (!strcasecmp(key, kMenuPages[i])) return 1u << i;
   return 0;
 }
-// the page a path belongs to: its first folder ("/Gallery/x.jpg" is gallery)
+// the page a path belongs to: its first folder ("/Gallery/x.jpg" is gallery), after folding
+// the path the way SdFat opens it, so "//Files/x" and "/FILES./x" are the Files page too
 static uint32_t pageBitForPath(const String &path) {
-  const int a = path.startsWith("/") ? 1 : 0;
-  int b = path.indexOf('/', a);
-  if (b < 0) b = path.length();
+  const String c = canonicalPath(path);
+  int b = c.indexOf('/', 1);
+  if (b < 0) b = c.length();
   char key[16];
-  const String first = path.substring(a, b);
+  const String first = c.substring(1, b);
   if (first.length() >= sizeof(key)) return 0;
   strcpy(key, first.c_str());
   return pageBit(key);
 }
-bool guestWritesOffFor(const String &path) { return g_guestWritesOff || (g_ulOffMask & pageBitForPath(path)); }
+// The admin's switch for a visitor page (NomadGuard.h nomadVisitorPage): the upload switches
+// for gallery, files and cookbook, and the Games page being shown for the live whiteboard.
+bool visitorPageOn(const char *page) {
+  const uint32_t bit = pageBit(page);
+  if (!bit) return false;
+  if (!strcmp(page, "games")) return !(g_hiddenMask & bit);
+  return !g_guestWritesOff && !(g_ulOffMask & bit);
+}
 bool downloadsOffFor(const String &path) { return g_downloadsOff || (g_dlOffMask & pageBitForPath(path)); }
 void refreshUiFlags(const String &json) {
   JsonDocument doc;
@@ -8611,11 +8619,9 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
 // Path rules for every request, routes and catch-all alike (NomadGuardWeb.h)
   installNomadGuard(server, NomadGuardHooks{
     [](AsyncWebServerRequest *request) { return checkAdminAuth(request); },
-    // the upload switches bind everyone but a signed-in admin (an unclaimed unit has none,
-    // so they bind its owner too until they claim it)
-    [](AsyncWebServerRequest *request, const String &path) {
-      return guestWritesOffFor(path) && !checkAdminAuth(request);
-    },
+    []() { return nomadAdminPasswordSet(); },
+    // the switches bind visitors only: a signed-in admin may write anywhere but /config
+    [](const char *page) { return visitorPageOn(page); },
     []() { return g_staMode; },
   });
   // With the card gone every card request would wait out its lock timeout on the network
