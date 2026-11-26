@@ -42,6 +42,7 @@ class String {
 
 #define NOMAD_GUARD_HOST_TEST 1
 #include "../../firmware/JcorpNomadProject/NomadGuard.h"
+#include "../../firmware/JcorpNomadProject/NomadNetGuard.h"
 
 static int g_fail = 0, g_pass = 0;
 static void check(bool ok, const char *what) {
@@ -314,6 +315,72 @@ int main() {
   T(!nomadWriteNeedsConfirm("/config/settings.json"));    // never writable at all: nothing to confirm
   T(!nomadWriteNeedsConfirm("/"));
   T(!nomadWriteNeedsConfirm("/Files/../admin.js"));       // refused as malformed first
+
+  // --- the Host a request names (plan 6.5 §7): Nomad's address or its own names only
+  {
+    const uint8_t ap[4] = {192, 168, 4, 1}, sta[4] = {192, 168, 1, 50};
+    auto ours = [](const char *h, const uint8_t *self) { return nomadHostIsOurs(h, strlen(h), self); };
+    for (const char *h : { "192.168.4.1", "192.168.4.1:80", "nomad", "NOMAD.LOCAL.", "nomad.local:80", "nomad.home.arpa",
+                           "nomad.lan", "nomad.home", "www.nomad", "" })
+      check(ours(h, ap), h);
+    T(ours("192.168.1.50", sta));
+    T(!ours("192.168.4.1", sta));                          // the other mode's address
+    for (const char *h : { ":8080", "192.168.4.1:8080", "attacker.example", "nomad.attacker.example", "nomad.local.attacker.example",
+                           "captive.apple.com", "connectivitycheck.gstatic.com", "[fe80::1]:80", "[fe80::1]", "0300.0250.4.1",
+                           "3232236545", "192.168.004.001", "256.1.1.1", "192.168.4", "192.168.4.1.", "nomad.local:", "nomad.local:80:80",
+                           "nomad..local", ".", ":80", "192.168.4.1:0080" }) {
+      std::string what = std::string("refused: ") + h;
+      check(!ours(h, ap) || !strcmp(h, "192.168.4.1."), what.c_str());
+    }
+    T(ours("192.168.4.1.", ap));                           // a trailing dot is the same address
+    uint8_t ip[4];
+    T(nomadParseIPv4("10.0.0.255", 10, ip) && ip[3] == 255);
+    T(!nomadParseIPv4("1.2.3.4.5", 9, ip));
+    T(!nomadParseIPv4("1.2.3.", 6, ip));
+  }
+  // --- writes some other page made the browser send
+  {
+    auto elsewhere = [](const char *fs, const char *o, const char *h) { return nomadWriteFromElsewhere(fs, o, h, strlen(h)); };
+    T(elsewhere("cross-site", nullptr, "192.168.4.1"));
+    T(elsewhere("same-site", nullptr, "192.168.4.1"));
+    T(elsewhere(nullptr, "null", "192.168.4.1"));          // a sandboxed frame or a file:// page
+    T(elsewhere(nullptr, "https://nomad.local", "nomad.local"));
+    T(elsewhere(nullptr, "http://attacker.example", "192.168.1.50"));
+    T(elsewhere(nullptr, "http://192.168.4.1:8080", "192.168.4.1"));
+    T(elsewhere(nullptr, "http://192.168.4.10", "192.168.4.1"));   // a prefix is not the same host
+    T(!elsewhere(nullptr, nullptr, "192.168.4.1"));        // curl, TVs, old browsers
+    T(!elsewhere("same-origin", "http://192.168.4.1", "192.168.4.1"));
+    T(!elsewhere(nullptr, "http://NOMAD.local", "nomad.local:80"));
+    T(!elsewhere("none", nullptr, "nomad.local"));         // a typed address
+    T(!elsewhere("Same-Origin", "http://192.168.4.1:80", "192.168.4.1"));
+  }
+  // --- SSDP: our network only, 12 at once, then 4 a second
+  {
+    NomadSsdpGate g;
+    int got = 0;
+    for (int i = 0; i < 100; i++) got += g.take(1000, 1);
+    T(got == 12);
+    T(g.take(1250, 1));                                    // one more after 250 ms
+    T(!g.take(1260, 1));
+    T(g.take(100000, 12));                                 // full again after a long idle
+    NomadSsdpGate f;
+    int answered = 0;
+    for (uint32_t t = 0; t < 10000; t += 10) answered += f.take(5000 + t, 1);
+    T(answered <= 53 && answered >= 40);
+    NomadSsdpGate n;
+    n.net = 0x0104A8C0u; n.mask = 0x00FFFFFFu;             // 192.168.4.0/24 in lwIP (little-endian) order
+    T(n.onOurNetwork(0x2004A8C0u));                        // 192.168.4.32
+    T(!n.onOurNetwork(0x2001A8C0u));                       // 192.168.1.32
+    T(!n.onOurNetwork(0xFF04A8C0u));                       // 192.168.4.255: broadcast
+    T(!n.onOurNetwork(0x0004A8C0u));                       // 192.168.4.0: the network itself
+    T(!n.onOurNetwork(0));
+    NomadSsdpGate none;
+    T(!none.onOurNetwork(0x2004A8C0u));                    // no network yet: nothing answered
+  }
+  // --- DNS answers the same own names the Host check takes
+  T(nomadIsOwnName("nomad.home.arpa", 15));
+  T(nomadIsOwnName("Nomad.Local", 11));
+  T(!nomadIsOwnName("nomad.example", 13));
 
   // --- routes are matched the way the library matches them
   T(nomadRouteMatches("/delete", "/delete"));
