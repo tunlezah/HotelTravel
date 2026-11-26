@@ -2173,7 +2173,9 @@ bool loadSettings() {
 
   settings.rgbMode = doc["rgbMode"] | "off";
   settings.rgbColor = doc["rgbColor"] | "#ff0000";
-  settings.adminPassword = doc["adminPassword"] | "";
+  // the admin record lives in Nomad's NVS too (decision D6): the card's is handed over once
+  g_cardAdminRec = doc["adminPassword"] | "";
+  g_cardHadAdmin = doc.containsKey("adminPassword");
   settings.wifiSSID = doc["wifiSSID"] | NOMAD_DEFAULT_AP_SSID;
   const bool hasApPw = doc["wifiPassword"].is<const char *>();
   settings.wifiPassword = doc["wifiPassword"] | NOMAD_DEFAULT_AP_PASSWORD;
@@ -2583,7 +2585,9 @@ bool saveSettings(bool createOnly) {
   StaticJsonDocument<768> sdoc;
   sdoc["rgbMode"] = settings.rgbMode;
   sdoc["rgbColor"] = settings.rgbColor;
-  sdoc["adminPassword"] = settings.adminPassword;
+  // secrets are in NVS (NomadSecrets.h); only a failed move leaves one here, so it isn't lost
+  if (!g_adminInNvs) sdoc["adminPassword"] = settings.adminPassword;
+  if (!g_staInNvs) { sdoc["staSSID"] = settings.staSSID; sdoc["staPassword"] = settings.staPassword; sdoc["staPersist"] = settings.staPersist; }
   sdoc["wifiSSID"] = settings.wifiSSID;
   sdoc["wifiPassword"] = settings.wifiPassword;
   sdoc["brightness"] = settings.brightness;
@@ -2615,7 +2619,8 @@ bool saveSettings(bool createOnly) {
   StaticJsonDocument<768> doc;
   doc["rgbMode"] = settings.rgbMode;
   doc["rgbColor"] = settings.rgbColor;
-  doc["adminPassword"] = settings.adminPassword;
+  if (!g_adminInNvs) doc["adminPassword"] = settings.adminPassword;
+  if (!g_staInNvs) { doc["staSSID"] = settings.staSSID; doc["staPassword"] = settings.staPassword; doc["staPersist"] = settings.staPersist; }
   doc["wifiSSID"] = settings.wifiSSID;
   doc["wifiPassword"] = settings.wifiPassword;
   doc["brightness"] = settings.brightness;
@@ -6897,6 +6902,7 @@ Serial.println("SD Card initialized successfully!");
     Serial.println("Loading Settings...");
     loadSettings();
     nomadStaBoot();       // WiFi Mode's network: from NVS (moved off the card once)
+    nomadAdminBoot();     // the admin record: from NVS too (decision D6)
     statusNow(SI_LOGO, ST_WORK, "Starting", nullptr, 40);
 #ifdef NOMAD_RESET_ADMIN_PASSWORD
     // a forgotten admin password, the old way: build with -DNOMAD_RESET_ADMIN_PASSWORD=1, flash,
@@ -6905,14 +6911,19 @@ Serial.println("SD Card initialized successfully!");
     // The BOOT button does the same without a PC (plan 6.1 §4.6).
     if (settings.adminPassword.length()) {
       settings.adminPassword = "";
-      saveSettings();
+      nomadAdminSave("");
       SD_MMC.remove("/config/sessions.json");
       Serial.println("[Auth] admin password cleared by NOMAD_RESET_ADMIN_PASSWORD");
     }
 #endif
     nomadAuthLoad();      // devices kept signed in, from before the restart
-    // the WiFi Mode network an older version kept on the card: rewrite the file without it
-    if (g_staScrubCard && saveSettings()) { g_staScrubCard = false; webLogf("info", "WiFi Mode network removed from the card"); }
+    // secrets an older version kept on the card (the WiFi Mode network, the admin record):
+    // rewrite the file without them
+    if ((g_staScrubCard || g_adminScrubCard) && saveSettings()) {
+      webLogf("info", "Settings file rewritten without %s%s%s", g_staScrubCard ? "the WiFi Mode network" : "",
+              g_staScrubCard && g_adminScrubCard ? " and " : "", g_adminScrubCard ? "the admin password" : "");
+      g_staScrubCard = g_adminScrubCard = false;
+    }
     settingsReady = true; // signal background tasks the settings are loaded
     Serial.printf("[SETTINGS] autoGenerateMedia = %s\n", settings.autoGenerateMedia ? "true" : "false");
     startNetwork();  // hotspot or WiFi Mode (station), decided by settings + the one-shot flag

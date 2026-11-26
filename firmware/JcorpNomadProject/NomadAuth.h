@@ -410,17 +410,22 @@ static bool authPlainMatches(const String &pw) {
   authSha((const uint8_t *)pw.c_str(), pw.length(), h);
   return nomadSecretEquals(pw, settings.adminPassword) || nomadSecretEquals(authHex(h, 32), settings.adminPassword);
 }
-static void authStoreRecord(const String &rec) {
+// A new admin record: into Nomad's NVS (NomadSecrets.h, decision D6), every session ends.
+// The settings file is saved too, which keeps it free of the record (or, if NVS failed, keeps
+// the record there rather than lose it). False when neither took it.
+static bool authStoreRecord(const String &rec) {
   settings.adminPassword = rec;
+  const bool nvs = nomadAdminSave(rec);
+  const bool card = saveSettings();
   authEndAll();
-  saveSettings();
   authSaveKept();
+  return nvs || card;
 }
-static void authSetPlain(const String &pw) {
+static bool authSetPlain(const String &pw) {
   uint8_t salt[16], k[32];
   authRandom(salt, sizeof(salt));
   authDerive(pw, salt, AUTH_ITER, k);
-  authStoreRecord(authRecordString(AUTH_ITER, salt, k));
+  return authStoreRecord(authRecordString(AUTH_ITER, salt, k));
 }
 
 static void authSend(AsyncWebServerRequest *request, int code, const String &body) {
@@ -564,7 +569,10 @@ void nomadAuthRegister(AsyncWebServer &server) {
     }
     setupEnd(false);
     g_setupBurns = 0;
-    authStoreRecord(authRecordString(iter, salt, key));   // ends every session, saves
+    if (!authStoreRecord(authRecordString(iter, salt, key))) {   // ends every session, saves
+      authSend(request, 500, "{\"error\":\"Couldn't save the password on Nomad\"}");
+      return;
+    }
     g_mainPageDirty = true;
     webLogf(reset ? "warning" : "success", reset ? "Admin password reset with the code from the screen: every device signs in again"
                                                  : "Admin password set with the code from the screen");
@@ -700,12 +708,12 @@ void nomadAuthRegister(AsyncWebServer &server) {
     const uint32_t iter = d["iter"] | 0u;
     if (authUnhex(String((const char *)(d["salt"] | "")), salt, 16) && authUnhex(String((const char *)(d["key"] | "")), key, 32) &&
         iter >= 1000 && iter <= AUTH_MAX_NEW_ITER) {
-      authStoreRecord(authRecordString(iter, salt, key));
+      if (!authStoreRecord(authRecordString(iter, salt, key))) { authSend(request, 500, "{\"error\":\"Couldn't save the password on Nomad\"}"); return; }
     } else {
       const String pw = String((const char *)(d["password"] | ""));
       const char *problem = authPlainProblem(pw);
       if (problem) { authSend(request, 400, String("{\"error\":\"") + problem + "\"}"); return; }
-      authSetPlain(pw);
+      if (!authSetPlain(pw)) { authSend(request, 500, "{\"error\":\"Couldn't save the password on Nomad\"}"); return; }
     }
     webLogf("info", "Admin password changed: every device signs in again");
     // this device stays signed in

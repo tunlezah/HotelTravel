@@ -8,6 +8,11 @@
 //   sta_ssid  string  the home network's name (absent: none)
 //   sta_pass  string  its password (absent: an open network)
 //   sta_auto  u8      join on every start (settings.staPersist)
+//   adm_v     u8      1 = the admin record has moved off the card (decision D6)
+//   adm_rec   string  the admin record, v2$<iter>$<salt>$<key> (absent: no admin password)
+//
+// The admin record is password-equivalent: the sign-in accepts its key as the credential, so it
+// can't sit on a card anyone can read either. Backups and exports never carry either secret.
 //
 // This keeps the secret off the card. It does not resist someone holding the device with a
 // computer: the S3's USB port reads the flash without a button. Flash encryption would need
@@ -19,8 +24,12 @@ static const char *const NOMAD_SEC_NS = "nomadsec";
 
 // What the card's settings.json held for WiFi Mode at start-up (loadSettings), handed to
 // nomadStaBoot once. g_staScrubCard: the file still holds them, rewrite it without.
-static String g_cardStaSsid, g_cardStaPass;
+static String g_cardStaSsid, g_cardStaPass, g_cardAdminRec;
 static bool g_cardStaAuto = false, g_cardHadSta = false, g_staScrubCard = false;
+static bool g_cardHadAdmin = false, g_adminScrubCard = false;
+// Each secret is in NVS (the normal case). Only if a move failed does the card keep it, and
+// then saveSettings() keeps writing it there rather than lose it.
+static bool g_staInNvs = true, g_adminInNvs = true;
 
 // NVS -> settings. False when nothing could be read (no network stored is still true).
 bool nomadStaLoad() {
@@ -86,6 +95,7 @@ void nomadStaBoot() {
   }
   if (v == 0 && moved && p.begin(NOMAD_SEC_NS, false)) { p.putUChar("v", 1); p.end(); }
   if (moved) nomadStaLoad();                         // what NVS holds is what runs
+  g_staInNvs = moved;
   g_staScrubCard = moved && g_cardHadSta;
   g_cardStaPass = "";                                // not kept in RAM longer than needed
   // a settings file that couldn't be read is kept beside it as .bad: it may hold the password
@@ -93,4 +103,41 @@ void nomadStaBoot() {
     if (SD_MMC.exists("/config/settings.json.bad")) SD_MMC.remove("/config/settings.json.bad");
     xSemaphoreGive(sdMutex);
   }
+}
+
+// ---- the admin record (decision D6)
+
+// rec -> NVS ("" removes it), read back and compared
+bool nomadAdminSave(const String &rec) {
+  Preferences p;
+  if (!p.begin(NOMAD_SEC_NS, false)) return false;
+  bool ok;
+  if (rec.length()) { p.putString("adm_rec", rec); ok = p.getString("adm_rec", "") == rec; }
+  else { if (p.isKey("adm_rec")) p.remove("adm_rec"); ok = !p.isKey("adm_rec"); }
+  if (ok) p.putUChar("adm_v", 1);
+  p.end();
+  if (ok) g_adminInNvs = true;
+  return ok;
+}
+
+// At start-up, after loadSettings(). Once per chip, a record an older version kept in
+// settings.json moves into NVS; after that the card's copy is ignored (editing the card can't
+// set or clear the admin password), and the file is rewritten without it.
+void nomadAdminBoot() {
+  Preferences p;
+  uint8_t moved = 0;
+  String rec;
+  if (p.begin(NOMAD_SEC_NS, true)) { moved = p.getUChar("adm_v", 0); rec = p.getString("adm_rec", ""); p.end(); }
+  bool ok = true;
+  if (!moved) {
+    const bool cardHas = g_cardAdminRec.length() && g_cardAdminRec != "null";
+    rec = cardHas ? g_cardAdminRec : String("");
+    ok = nomadAdminSave(rec);                        // also marks the move done (adm_v)
+    if (cardHas) webLogf(ok ? "info" : "error", ok ? "Admin password moved from the card to Nomad"
+                                                   : "Couldn't save the admin password on Nomad: kept on the card for now");
+  }
+  settings.adminPassword = rec;
+  g_adminInNvs = ok;
+  g_adminScrubCard = ok && g_cardHadAdmin;
+  g_cardAdminRec = "";
 }
