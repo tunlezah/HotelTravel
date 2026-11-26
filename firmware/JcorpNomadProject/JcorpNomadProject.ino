@@ -6426,8 +6426,9 @@ String getMimeType(const String &path) {
 // test is equality. The body is read by NomadPageBody.h.
 // gzSibling: send filePath + ".gz" as filePath, with Content-Encoding: gzip.
 #include "NomadPageBody.h"
+// csp: a Content-Security-Policy for the 200 reply, or nullptr (plan 6.3 §4.4)
 static void sendSdFile(AsyncWebServerRequest *request, const String &filePath, const String &mime,
-                       const char *cacheControl, bool gzSibling = false) {
+                       const char *cacheControl, bool gzSibling = false, const char *csp = nullptr) {
     if (mime == "text/html") {
         const int page = pageIndexForFile(filePath);
         if (page >= 0 && (g_hiddenMask & (1u << page))) { sendPageOff(request, page); return; }
@@ -6476,6 +6477,7 @@ static void sendSdFile(AsyncWebServerRequest *request, const String &filePath, c
     // no Accept-Ranges here, the library already sends "none" and this reply is always
     // the whole file
     if (gzSibling) response->addHeader("Content-Encoding", "gzip");
+    if (csp) response->addHeader("Content-Security-Policy", csp);
     usageNoteSent(size);
     request->send(response);
 }
@@ -7254,7 +7256,10 @@ Serial.println("SD Card initialized successfully!");
       // Same-origin fetches (the PDF.js worker, wasm) need no CORS; none is sent, so no
       // other site can read the card (plan 6.5 §4.3). OPTIONS is the front handler's.
       const String assetMime = mimeForPath(url);
-      sendSdFile(request, url, assetMime, nomadCacheFor(url, assetMime));
+      // pdf.js's worker gets its data by message and fetches nothing: its own policy says so,
+      // so a bug in it can't make same-origin requests the admin's sign-in would carry
+      const bool pdfWorker = url.startsWith("/assets/pdf.worker.");
+      sendSdFile(request, url, assetMime, nomadCacheFor(url, assetMime), false, pdfWorker ? "default-src 'none'" : nullptr);
     });
 
     // Captive triggers for Apple & Android devices. no-cache: a cached copy
@@ -7393,7 +7398,12 @@ Serial.println("SD Card initialized successfully!");
             // table. Otherwise those reach the browser as text/plain and download.
             const bool userBucket = filePath.startsWith("/Gallery/") || filePath.startsWith("/Files/");
             String mime = userBucket ? mimeForPath(filePath) : getMimeType(filePath);
-            sendSdFile(request, filePath, mime, nomadCacheFor(filePath, mime));
+            // HTML or SVG from people's folders (not the interface, the assets or the games
+            // shelf) opens with no script, on an origin of its own (NomadGuard.h)
+            const bool markup = mime.startsWith("text/html") || mime.startsWith("image/svg+xml") || mime.startsWith("application/xhtml+xml") ||
+                                mime.startsWith("text/xml") || mime.startsWith("application/xml");
+            sendSdFile(request, filePath, mime, nomadCacheFor(filePath, mime), false,
+                       nomadDocNeedsSandbox(filePath, markup) ? "sandbox" : nullptr);
             return;
         }
 

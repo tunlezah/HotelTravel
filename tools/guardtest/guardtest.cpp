@@ -297,6 +297,20 @@ int main() {
     T(nomadUiUploadsOff(true, 0, true, false, nullptr));             // no reset pointer
   }
 
+  // --- HTML and SVG from people's folders open sandboxed (plan 6.3 §4.4)
+  T(nomadDocNeedsSandbox("/Files/a.html", true));
+  T(nomadDocNeedsSandbox("/Gallery/x.svg", true));
+  T(nomadDocNeedsSandbox("/files/a.html", true));
+  T(nomadDocNeedsSandbox("//Games/x.html", true));          // an odd spelling is never trusted
+  T(nomadDocNeedsSandbox("/games/x.html", true));
+  T(nomadDocNeedsSandbox("/Workshop/Readme.html", true));
+  T(!nomadDocNeedsSandbox("/Games/2048.html", true));       // the games shelf runs as the interface
+  T(!nomadDocNeedsSandbox("/maps-basic.html", true));       // a root file: the interface
+  T(!nomadDocNeedsSandbox("/assets/x.html", true));
+  T(!nomadDocNeedsSandbox("/EmulatorJS/index.html", true));
+  T(!nomadDocNeedsSandbox("/Files/a.html", false));         // not markup: nothing to sandbox
+  T(!nomadDocNeedsSandbox("/Gallery/x.jpg", false));
+
   // --- what needs the password typed again (plan 6.3 §4.5): the pages' code, the root's layout
   T(nomadWriteNeedsConfirm("/admin.js"));
   T(nomadWriteNeedsConfirm("/assets/x.css"));

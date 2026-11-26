@@ -386,6 +386,18 @@ static inline NomadWriteVerdict nomadWriteVerdict(const String &raw, NomadWriteV
   return nameOk ? NW_OK : NW_TYPE;
 }
 
+// A page or picture that can carry script, served from where people keep files rather than
+// from the interface or the games shelf (plan 6.3 §4.4): the browser shows it on an origin of
+// its own with no script (CSP sandbox), so it can't read Nomad's storage or act as the admin.
+// Only the exact spellings the interface links to count as trusted; an odd spelling ("//Games",
+// "/games") is sandboxed, never trusted. markup: the reply's type is HTML, XHTML, SVG or XML.
+// No allocation.
+static inline bool nomadDocNeedsSandbox(const String &path, bool markup) {
+  if (!markup) return false;
+  if (path.length() > 1 && path.indexOf('/', 1) < 0) return false;            // a root file: the interface
+  return !(path.startsWith("/assets/") || path.startsWith("/EmulatorJS/") || path.startsWith("/Games/"));
+}
+
 // A write a signed-in admin may make, but only with the password typed in the last few minutes
 // (plan 6.3 §4.5): what the pages load code from or a browser would run (the interface,
 // .html/.js/.svg anywhere, /Games included), anything that might be an 8.3 alias of one, and
