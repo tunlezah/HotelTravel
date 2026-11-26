@@ -78,9 +78,15 @@ static const size_t FW_KEY_COUNT = FW_KEYS_LISTED;
 #ifndef NOMAD_FW_BASE
 #define NOMAD_FW_BASE NOMAD_UPDATE_BASE
 #endif
-#ifndef NOMAD_FW_CHANNEL
-#define NOMAD_FW_CHANNEL NOMAD_UPDATE_CHANNEL
+// the channel firmware comes from: a bench build may force one (NOMAD_FW_CHANNEL); otherwise
+// the device's own setting (nomadUpdateChannel, NomadUpdate.h), which the admin can change
+static inline const char *fwChannel() {
+#ifdef NOMAD_FW_CHANNEL
+  return NOMAD_FW_CHANNEL;
+#else
+  return nomadUpdateChannel();
 #endif
+}
 #ifndef NOMAD_FW_PULL_ANY_MODE
 #define NOMAD_FW_PULL_ANY_MODE 0   // 1: allow a pull without WiFi Mode (bench only)
 #endif
@@ -295,6 +301,9 @@ static void fwPullWork(bool older) {
   vTaskDelay(pdMS_TO_TICKS(1500));   // let replies already going finish
   String err;
   const String base = NOMAD_FW_BASE;
+  // the channel as it is now: an admin switching it mid-pull can't mix one channel's list
+  // with another's files
+  const String chan = fwChannel();
   WiFiClientSecure tls;
   WiFiClient plain;
   tls.setInsecure();
@@ -306,7 +315,7 @@ static void fwPullWork(bool older) {
   uint32_t size = 0;
   do {
     // cache buster, so a proxy can't hand back an old list
-    const String list = base + NOMAD_FW_CHANNEL + "/firmware.json?t=" + String(esp_random());
+    const String list = base + chan + "/firmware.json?t=" + String(esp_random());
     if (!http.begin(https ? (WiFiClient &)tls : plain, list)) { err = "Couldn't reach nomadflash."; break; }
     int code = http.GET();
     if (code != 200) { err = "nomadflash answered " + String(code) + " for the firmware list."; http.end(); break; }
@@ -315,7 +324,7 @@ static void fwPullWork(bool older) {
     http.end();
     if (de) { err = "The firmware list from nomadflash is unreadable."; break; }
     JsonObject b = m["boards"][NOMAD_BOARD_ID];
-    if (b.isNull()) { err = "nomadflash has no firmware for this board (" NOMAD_BOARD_ID ") on the " NOMAD_FW_CHANNEL " channel."; break; }
+    if (b.isNull()) { err = "nomadflash has no firmware for this board (" NOMAD_BOARD_ID ") on the " + chan + " channel."; break; }
     version = String((const char *)(b["version"] | ""));
     url = String((const char *)(b["url"] | ""));
     size = b["size"] | 0;
@@ -470,7 +479,10 @@ static void nomadFirmwareRegister(AsyncWebServer &server) {
     DynamicJsonDocument d(1024);
     d["version"] = NOMAD_FW_VERSION;
     d["board"] = NOMAD_BOARD_ID;
-    d["channel"] = NOMAD_FW_CHANNEL;
+    d["channel"] = fwChannel();
+#ifndef NOMAD_FW_CHANNEL
+    { JsonArray cs = d.createNestedArray("channels"); cs.add("stable"); cs.add("experimental"); }
+#endif
     const esp_partition_t *run = esp_ota_get_running_partition();
     d["slot"] = run ? run->label : "?";
     d["spare"] = esp_ota_get_next_update_partition(nullptr) != nullptr;

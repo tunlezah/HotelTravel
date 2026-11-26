@@ -4,7 +4,8 @@
 // device would cost ~40 KB of the internal heap the streaming path is short of. The device's
 // part is to say what it has, and to accept a file only if it is the one the manifest names.
 //
-//   GET  /api/update/env            mode, firmware, channel, manifest URL (anyone)
+//   GET  /api/update/env            mode, firmware, channel, manifest URL, source (anyone)
+//   POST /api/update/channel?name=stable|experimental   which channel this Nomad follows (admin)
 //   POST /api/update/hash           body: one path per line, hashes them on a task (admin)
 //   GET  /api/update/hash           {"state":"running","done":n,"total":m} | {"state":"done","files":{...}}
 //   POST /api/update/stage?path=P&size=N&sha256=H   body: the file (admin). Written beside the
@@ -31,6 +32,7 @@
 #include "NomadSD.h"
 #include "NomadGuard.h"
 #include "NomadUpdateConfig.h"   // this fork's version, update site, channel and keys: wins over the defaults below
+#include <Preferences.h>
 
 // Upstream's defaults, kept so its version and URL bumps merge cleanly. NomadUpdateConfig.h
 // above defines all three first, so none of these apply (plan decision D4).
@@ -43,6 +45,27 @@
 #ifndef NOMAD_UPDATE_BASE
 #define NOMAD_UPDATE_BASE "https://nomadflash.jcorptech.net/update/v1/"
 #endif
+
+// The update channel (plan U §4.4, decision D2). One build serves both channels, so moving a
+// release from experimental to stable is just moving a pointer on the site. Read from NVS once
+// (primed in nomadUpdateRegister, during setup) and kept as a byte; written only when the
+// admin changes it (POST /api/update/channel).
+static const char *const NOMAD_CHANNELS[] = { "stable", "experimental" };
+static volatile uint8_t g_updChan = 0xFF;          // index into NOMAD_CHANNELS; 0xFF: not read yet
+static uint8_t nomadChannelIndex(const String &c) {
+  for (uint8_t i = 0; i < 2; i++) if (c == NOMAD_CHANNELS[i]) return i;
+  return 0xFF;
+}
+static const char *nomadUpdateChannel() {
+  if (g_updChan == 0xFF) {
+    uint8_t i = 0xFF;
+    Preferences p;
+    if (p.begin("nomadfw", true)) { i = nomadChannelIndex(p.getString("chan", "")); p.end(); }
+    if (i == 0xFF) i = nomadChannelIndex(NOMAD_UPDATE_CHANNEL);
+    g_updChan = (i == 0xFF) ? 0 : i;               // an unknown default ("main") means stable
+  }
+  return NOMAD_CHANNELS[g_updChan];
+}
 
 static const char *NOMAD_STAGE_SUFFIX = ".nomad-new";
 static const char *NOMAD_OLD_SUFFIX = ".nomad-old";
@@ -321,9 +344,9 @@ static void nomadUpdateRecover() {
 
 // Where the phone fetches the signed interface manifest: <base><channel>/ui-manifest.txt (plan
 // decision D3). A function rather than a macro because the channel becomes an admin setting
-// (U); until then it is the build's default.
+// (U), read at the time of asking.
 static String nomadUiManifestUrl() {
-  return String(NOMAD_UPDATE_BASE NOMAD_UPDATE_CHANNEL "/ui-manifest.txt");
+  return String(NOMAD_UPDATE_BASE) + nomadUpdateChannel() + "/ui-manifest.txt";
 }
 
 // routes
@@ -331,15 +354,34 @@ static String nomadUiManifestUrl() {
 // Needs escapeJsonString, webLogf, g_staMode and checkAdminAuth from the sketch, so it is
 // included after them.
 static void nomadUpdateRegister(AsyncWebServer &server) {
+  nomadUpdateChannel();   // read the channel from NVS now, in setup, not on the network task
   server.on("/api/update/env", HTTP_GET, [](AsyncWebServerRequest *r) {
     String j = "{\"mode\":\"" + String(g_staMode ? "station" : "hotspot") + "\"";
-    j += ",\"firmware\":\"" NOMAD_FW_VERSION "\",\"channel\":\"" NOMAD_UPDATE_CHANNEL "\"";
+    j += ",\"firmware\":\"" NOMAD_FW_VERSION "\",\"channel\":\"" + String(nomadUpdateChannel()) + "\"";
     j += ",\"manifest\":\"" + nomadUiManifestUrl() + "\"";
+    j += ",\"source\":\"" NOMAD_UPDATE_SOURCE "\",\"flash\":\"" NOMAD_FLASH_URL "\",\"channels\":[\"stable\",\"experimental\"]";
 #if NOMAD_BENCH
     j += ",\"testMode\":true";
 #endif
     j += "}";
     r->send(200, "application/json", j);
+  });
+
+  // Which channel this Nomad follows (admin). Stored in NVS only when it changes.
+  server.on("/api/update/channel", HTTP_POST, [](AsyncWebServerRequest *r) {
+    if (!checkAdminAuth(r)) { r->send(401, "application/json", "{\"error\":\"admin\"}"); return; }
+    const String name = r->hasParam("name") ? r->getParam("name")->value() : (r->hasParam("name", true) ? r->getParam("name", true)->value() : String());
+    const uint8_t i = nomadChannelIndex(name);
+    if (i == 0xFF) { r->send(400, "application/json", "{\"error\":\"The channel is stable or experimental\"}"); return; }
+    if (i != g_updChan) {
+      Preferences p;
+      if (!p.begin("nomadfw", false)) { r->send(500, "application/json", "{\"error\":\"Couldn't save the channel\"}"); return; }
+      p.putString("chan", NOMAD_CHANNELS[i]);
+      p.end();
+      g_updChan = i;
+      webLogf("info", "Update channel: %s", NOMAD_CHANNELS[i]);
+    }
+    r->send(200, "application/json", String("{\"channel\":\"") + NOMAD_CHANNELS[i] + "\"}");
   });
 
   server.on("/api/update/hash", HTTP_GET, [](AsyncWebServerRequest *r) {

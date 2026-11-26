@@ -259,7 +259,7 @@ static String supportJson() {
   d["v"] = 1;
   d["version"] = NOMAD_FW_VERSION;
   d["board"] = NOMAD_BOARD_ID;
-  d["channel"] = NOMAD_FW_CHANNEL;
+  d["channel"] = fwChannel();
   // whose updates this Nomad takes: the site and the keys' short ids
   d["updateBase"] = NOMAD_UPDATE_BASE;
   {
