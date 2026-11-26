@@ -18,6 +18,7 @@
 #include <cstring>
 #include <algorithm>
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -247,10 +248,131 @@ static void goodPaths() {
   T(nzim::frameScriptAt((const uint8_t *)p3, strlen(p3)) == 0);
 }
 
+// ---------------------------------------------------------------- crafted clusters (6.4 §7.1)
+
+// an archive whose cluster 0 unpacks to `unpacked` (zstd, info 5 or 0x15 for 8-byte offsets,
+// or 1/0x11 for an uncompressed cluster), plus one ordinary cluster after it
+static Bytes oneCluster(const Bytes &unpacked, uint8_t info = 5, bool withSize = true) {
+  Bytes payload = (info & 0x0F) == 5 ? zstdRaw(unpacked, withSize) : unpacked;
+  std::vector<Cluster> cs = {{info, payload}, {5, zstdRaw(blobTable({str("ok")}))}};
+  std::vector<Entry> es = {{'C', "a", 0, -1, 0, 0}, {'C', "b", 0, -1, 1, 0}};
+  return writeZim(es, cs, MIMES);
+}
+static Bytes words(std::initializer_list<uint64_t> v, int os, size_t tail = 0) {
+  Bytes b;
+  for (uint64_t x : v) { if (os == 8) add64(b, x); else add32(b, (uint32_t)x); }
+  b.resize(b.size() + tail, 'x');
+  return b;
+}
+static int crafted(const Bytes &unpacked, uint32_t blob, uint8_t info = 5, std::string *out = nullptr) {
+  Open o(oneCluster(unpacked, info));
+  if (o.r != nzim::OK) return 100 + o.r;
+  nzim::Clusters k(4);
+  return readBlob(k, o.a, 0, blob, out);
+}
+static void showLen(const char *what, int r, const std::string &got) {
+  if (r == nzim::OK) printf("      %s returned OK with %zu bytes\n", what, got.size());
+}
+
+// V1: os 4, first 0xFFFFFFF8, blob 0x20000000: the table read lands 2 GB past the buffer
+static void v1() { std::string g; int r = crafted(words({0xFFFFFFF8u}, 4, 12), 0x20000000u, 5, &g); showLen("V1", r, g); T(r == nzim::BAD); }
+// V2: offsets [8, 4000] in a cluster that unpacks to 18 bytes: 3992 bytes of whatever the
+// buffer held before (another cluster, another archive) would go out
+static void v2() { std::string g; int r = crafted(words({8, 4000}, 4, 10), 0, 5, &g); showLen("V2", r, g); T(r == nzim::BAD); }
+// V3: blob 0xFFFFFFFF: b + 2 wraps to 1 in 32 bits
+static void v3() { std::string g; int r = crafted(words({8, 12}, 4, 4), 0xFFFFFFFFu, 5, &g); showLen("V3", r, g); T(r == nzim::BAD); }
+// V4: first 0x100 in a cluster that unpacks to 4 bytes: the rest of the table is unwritten buffer
+static void v4() { std::string g; int r = crafted(words({0x100}, 4), 0, 5, &g); showLen("V4", r, g); T(r == nzim::BAD); }
+// V5: an uncompressed cluster's end offset UINT64_MAX (1 + e wraps), and a table past the cluster
+static void v5() {
+  Open o(oneCluster(words({16, UINT64_MAX}, 8, 8), 0x11));
+  uint64_t off = 0, size = 0;
+  int r = o.a.rawBlob(0, 0, off, size);
+  if (r == nzim::OK) printf("      V5 rawBlob returned OK with size %llu\n", (unsigned long long)size);
+  T(r == nzim::BAD);
+  Open o2(oneCluster(words({8, 10}, 4, 2), 0x01));
+  T(o2.a.rawBlob(0, 1000, off, size) == nzim::BAD);            // the pair is past the cluster
+  T(o2.a.rawBlob(0, 0, off, size) == nzim::OK && size == 2);   // and the real one still reads
+}
+// V6: a misaligned first offset, a first offset under two entries, a blob starting inside the
+// table, offsets going down
+static void v6() {
+  T(crafted(words({6, 8}, 4, 4), 0) == nzim::BAD);
+  T(crafted(words({4}, 4, 8), 0) == nzim::BAD);
+  std::string g;
+  int r = crafted(words({12, 4, 8}, 4, 4), 1, 5, &g); showLen("V6 st<first", r, g);
+  T(r == nzim::BAD);
+  T(crafted(words({12, 10, 8}, 4, 4), 0) == nzim::BAD);
+  T(crafted(words({12, 13, 14}, 4, 2), 1, 5, &g) == nzim::OK && g == "x");   // a good one beside them
+}
+// V7: V1-V4 with 8-byte offsets
+static void v7() {
+  std::string g; int r;
+  r = crafted(words({0xFFFFFFF0u}, 8, 16), 0x10000000u, 0x15, &g); showLen("V7.1", r, g); T(r == nzim::BAD);
+  r = crafted(words({16, 4000}, 8, 10), 0, 0x15, &g); showLen("V7.2", r, g); T(r == nzim::BAD);
+  r = crafted(words({16, 24}, 8, 8), 0xFFFFFFFFu, 0x15, &g); showLen("V7.3", r, g); T(r == nzim::BAD);
+  r = crafted(words({0x100}, 8), 0, 0x15, &g); showLen("V7.4", r, g); T(r == nzim::BAD);
+}
+// V8: a frame that says it unpacks to 64 MB: refused before any buffer is placed, so the arena
+// (and the other clusters in it) stay where they are
+static void v8() {
+  Bytes f = zstdRaw(words({8, 9}, 4, 1));
+  put32(f, 5, 64u << 20);                                   // the declared size, a lie
+  std::vector<Cluster> cs = {{5, f}, {5, zstdRaw(blobTable({str("ok")}))}};
+  std::vector<Entry> es = {{'C', "a", 0, -1, 0, 0}, {'C', "b", 0, -1, 1, 0}};
+  Open o(writeZim(es, cs, MIMES));
+  g_largestFree = 8u << 20;                                 // about what an S3 has free
+  nzim::Clusters k(4);
+  T(k.claim());
+  const size_t arena = k.arenaSize();
+  std::string g;
+  T(readBlob(k, o.a, 1, 0, &g) == nzim::OK && g == "ok");
+  int r = readBlob(k, o.a, 0, 0);
+  if (r != nzim::BAD) printf("      V8 returned %d, arena %zu -> %zu\n", r, arena, k.arenaSize());
+  T(r == nzim::BAD);
+  T(k.arenaSize() == arena);
+  T(k.held() == 1);                                         // cluster 1 is still there
+}
+// V9: frameScriptAt on buffers exactly as long as the text, so ASan sees a read one past it
+static void v9() {
+  const char *tests[] = {"<head", "<html", "<!doctype", "<", "\xFF", ""};
+  for (const char *t : tests) {
+    size_t n = strlen(t);
+    uint8_t *b = (uint8_t *)malloc(n ? n : 1);
+    memcpy(b, t, n);
+    T(nzim::frameScriptAt(b, n) == 0);
+    free(b);
+  }
+  uint8_t *b = (uint8_t *)malloc(6);
+  memcpy(b, "<head>", 6);
+  T(nzim::frameScriptAt(b, 6) == 6);
+  free(b);
+}
+// V12: a cluster of size 0, a cluster pointer past the archive, a dirent index past the end
+static void v12() {
+  Bytes z = oneCluster(words({8, 9}, 4, 1));
+  const uint64_t cp = nzim::u64(z.data() + 48);
+  Bytes zeroSize = z;
+  put64(zeroSize, cp, nzim::u64(z.data() + cp + 8));       // cluster 0 starts where 1 does
+  Open a(zeroSize);
+  uint64_t off, size; uint8_t info;
+  T(a.a.clusterExtent(0, off, size, info) == nzim::BAD);
+  Bytes past = z;
+  put64(past, cp, z.size() + 100);
+  Open b(past);
+  T(b.a.clusterExtent(0, off, size, info) == nzim::BAD);
+  Open c(z);
+  nzim::Dirent d;
+  T(c.a.direntByIndex(c.a.entryCount, d) == nzim::BAD);
+  T(c.a.direntByIndex(c.a.entryCount - 1, d) == nzim::OK);
+}
+
 struct Case { const char *name; std::function<void()> run; };
 static std::vector<Case> cases() {
   return {
     {"good", goodPaths},
+    {"V1", v1}, {"V2", v2}, {"V3", v3}, {"V4", v4}, {"V5", v5}, {"V6", v6},
+    {"V7", v7}, {"V8", v8}, {"V9", v9}, {"V12", v12},
   };
 }
 

@@ -162,6 +162,7 @@ public:
   }
 
   int direntByIndex(uint32_t i, Dirent &d) {
+    if (i >= entryCount) return BAD;   // past the list: it would read whatever follows it
     uint8_t p[8];
     if (!read(urlPtrPos + (uint64_t)i * 8, p, 8)) return IO_ERROR;
     return direntAt(u64(p), d);
@@ -218,8 +219,10 @@ public:
     if (!read(clusterPtrPos + (uint64_t)c * 8, p, last ? 8 : 16)) return IO_ERROR;
     off = u64(p);
     uint64_t next = last ? (checksumPos ? checksumPos : total) : u64(p + 8);
-    if (next < off) return BAD;
+    if (off >= total || next < off) return BAD;
+    if (next > total) next = total;
     size = next - off;
+    if (size == 0) return BAD;          // not even the info byte: the next cluster's would be read
     if (!read(off, &info, 1)) return IO_ERROR;
     return OK;
   }
@@ -232,11 +235,15 @@ public:
     if (r != OK) return r;
     int comp = info & 0x0F;
     if (comp != 0 && comp != 1) return NOT_FOUND;
-    size_t os = (info & 0x10) ? 8 : 4;
+    const uint64_t os = (info & 0x10) ? 8 : 4;
+    // the blob's offset pair has to be inside the cluster. All in 64 bits: no card read is
+    // added, only arithmetic
+    if (csize < 1 || 1 + ((uint64_t)b + 2) * os > csize) return BAD;
     uint8_t t[16];
-    if (!read(coff + 1 + (uint64_t)b * os, t, os * 2)) return IO_ERROR;
+    if (!read(coff + 1 + (uint64_t)b * os, t, (size_t)os * 2)) return IO_ERROR;
     uint64_t s = os == 8 ? u64(t) : u32(t), e = os == 8 ? u64(t + 8) : u32(t + os);
-    if (e < s || 1 + e > csize) return BAD;
+    // no wrap (1 + e did, for e = UINT64_MAX), inside the cluster, and a length a reply can carry
+    if (e < s || e > csize - 1 || e - s > 0xFFFFFFFEull) return BAD;
     off = coff + 1 + s; size = e - s;
     return OK;
   }
@@ -331,8 +338,18 @@ public:
   // take the arena now (at boot, while PSRAM is in one piece) rather than on first use
   bool claim() { return ensureArena(); }
 
+  // no libzim cluster is anywhere near this; it was xz's old cap. A cluster or a blob that says
+  // it is bigger is refused before any buffer is placed for it
+  static const uint64_t MAX_CLUSTER = 32ull << 20;
+
   // blob b of cluster c: data points into a slot, valid while the slot is pinned (it
   // is, on OK. unpin() when the last byte is out)
+  //
+  // Every number here comes from the archive, so every test is in 64 bits and against the
+  // bytes actually unpacked (ob.pos), never against the buffer's size: past ob.pos the buffer
+  // holds whatever an earlier cluster, or another archive, left there. libzim's own rules:
+  // the first offset is aligned and at least two entries long, it says how many blobs there
+  // are, and the offsets never go down.
   int blob(Archive &a, uint32_t c, uint32_t b, const uint8_t *&data, size_t &len, Slot *&slot) {
     slot = nullptr;
     Slot *s = find(a, c);
@@ -343,26 +360,36 @@ public:
         if (r != OK) return r;
       }
       s->used = ++_tick;
-      // the offset table first, then as far as this blob ends
-      int r = unpackTo(*s, (size_t)(b + 2) * s->os);
-      if (r == TOO_BIG && !s->pins) { need = s->cap * 2; drop(*s); s = nullptr; continue; }
-      if (r != OK) { drop(*s); return r; }
+      const uint64_t os = s->os;
+      // 1. the first offset, which says how long the offset table is
+      int r = unpackTo(*s, (size_t)os);
+      if (r != OK || s->ob.pos < os) { drop(*s); return r == OK ? BAD : r; }
       const uint8_t *t = s->buf;
-      uint64_t first = s->os == 8 ? u64(t) : u32(t);
-      if (first % s->os || (uint64_t)(b + 2) * s->os > first) { drop(*s); return BAD; }
-      uint64_t st = s->os == 8 ? u64(t + (size_t)b * 8) : u32(t + (size_t)b * 4);
-      uint64_t en = s->os == 8 ? u64(t + (size_t)(b + 1) * 8) : u32(t + (size_t)(b + 1) * 4);
-      if (en < st) { drop(*s); return BAD; }
-      if (en > s->cap) {
-        // past the buffer (one big script in an unprepared archive): again, with room for it
+      const uint64_t first = os == 8 ? u64(t) : u32(t);
+      if (first % os || first < 2 * os || (uint64_t)b + 2 > first / os) { drop(*s); return BAD; }
+      // 2. the table as far as this blob's pair
+      const uint64_t tableEnd = ((uint64_t)b + 2) * os;          // <= first: blob b is in the table
+      if (tableEnd > s->cap) {                                   // a table longer than the buffer
+        if (tableEnd > MAX_CLUSTER) { drop(*s); return BAD; }
         if (s->pins) return BUSY;
-        need = (size_t)en + 4096;
-        drop(*s); s = nullptr;
-        continue;
+        need = (size_t)tableEnd + 4096; drop(*s); s = nullptr; continue;
+      }
+      r = unpackTo(*s, (size_t)tableEnd);
+      if (r == TOO_BIG && !s->pins) { need = s->cap * 2; drop(*s); s = nullptr; continue; }
+      if (r != OK || s->ob.pos < tableEnd) { drop(*s); return r == OK ? BAD : r; }   // ended inside its own table
+      const size_t at = (size_t)((uint64_t)b * os);              // < tableEnd <= cap: fits any size_t
+      const uint64_t st = os == 8 ? u64(t + at) : u32(t + at);
+      const uint64_t en = os == 8 ? u64(t + at + 8) : u32(t + at + 4);
+      if (en < st || st < first) { drop(*s); return BAD; }       // backwards, or inside the table
+      // 3. the blob itself
+      if (en > s->cap) {                                         // one big script in an unprepared archive
+        if (en > MAX_CLUSTER) { drop(*s); return BAD; }
+        if (s->pins) return BUSY;
+        need = (size_t)en + 4096; drop(*s); s = nullptr; continue;
       }
       r = unpackTo(*s, (size_t)en);
-      if (r != OK) { drop(*s); return r; }
-      data = s->buf + st; len = (size_t)(en - st);
+      if (r != OK || s->ob.pos < en) { drop(*s); return r == OK ? BAD : r; }   // past the cluster's end
+      data = s->buf + (size_t)st; len = (size_t)(en - st);
       s->pins++;
       slot = s;
       return OK;
@@ -555,7 +582,12 @@ private:
       size_t hn = size - 1 < sizeof(hdr) ? (size_t)(size - 1) : sizeof(hdr);
       if (!a.read(off + 1, hdr, hn)) { drop(*s); return IO_ERROR; }
       unsigned long long fcs = ZSTD_getFrameContentSize(hdr, hn);
-      if (fcs != ZSTD_CONTENTSIZE_UNKNOWN && fcs != ZSTD_CONTENTSIZE_ERROR) known = (size_t)fcs;
+      if (fcs != ZSTD_CONTENTSIZE_UNKNOWN && fcs != ZSTD_CONTENTSIZE_ERROR) {
+        // a frame that says it is bigger than any real cluster: refuse it before place()
+        // gives up the arena, and everything in it, for a buffer that could never fit
+        if (fcs > MAX_CLUSTER) { drop(*s); return BAD; }
+        known = (size_t)fcs;
+      }
     }
     size_t want = need ? need : known ? known : LEGACY;
     if (known && want < known) want = known;
@@ -638,7 +670,7 @@ private:
       }
     }
     if (s.ob.pos >= need) return OK;
-    return s.done ? OK : BAD;                   // asked past the end: the caller checks offsets
+    return s.done ? OK : BAD;                   // asked past the end: OK with ob.pos short; blob() checks ob.pos
   }
 };
 
@@ -745,7 +777,7 @@ inline size_t frameScriptAt(const uint8_t *p, size_t n) {
   if (n > 16384) n = 16384;
   auto findTag = [&](const char *tag) -> size_t {
     size_t tl = strlen(tag);
-    for (size_t i = 0; i + tl < n; i++) {
+    for (size_t i = 0; i + 1 + tl < n; i++) {   // so p[i + 1 + tl] below always exists
       if (p[i] != '<') continue;
       size_t k = 0;
       while (k < tl && tolower(p[i + 1 + k]) == tag[k]) k++;
