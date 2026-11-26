@@ -60,6 +60,7 @@ Mk5 is mostly a stability pass. I went through the whole thing looking for ways 
 </p>
 
 - **First run (this fork):** Nomad makes its own WiFi password and shows it on the screen, and the admin page stays locked until you set an admin password with a code from the screen. Before, everyone on the WiFi was admin until a password was set. A forgotten admin password is reset with the BOOT button, no PC needed.
+- **Visitor uploads are off until you turn them on (this fork):** Admin, Pages, Upload. With it on, visitors can add photos to Gallery and files to Files and write recipes in Cookbook, and that's all: films, archives, maps and everything else can only be changed by the signed-in admin. A card that had uploads on from an older version starts with them off, and the admin page says so once.
 - **Fancy Screens:** Starting up, indexing, card scans, USB mode, card problems, updates and shutting down each get a full screen page now instead of text in the corner. Indexing shows what it's on and a live count, and a card scan draws a ring of what's on the card by type. The main page keeps its layout with cleaner text and icons. This does add a bit of load during tasks, but I deemed it manageable. 
 - **QR code to join:** The main screen can show a QR code in place of the Jcorp logo. Scan it and your phone joins the hotspot, no typing. In WiFi Mode it opens Nomad's address instead. Turn it on or off in the admin panel under Screen.
 - **Card full:** The storage bar turns red and says Card full as well as disabling uploads. Uploads also stop a little before the card fills, so settings can still save.
@@ -102,7 +103,7 @@ I also got to test away from the dorm this time. With less traffic around, Nomad
 - **Music Player:** Background playback with no gap between songs, subdirectory playlists and a Queue.
 - **Movies & Shows:** Season and special folder support, Up next, seek previews and resume on every episode.
 - **Digital Library:** EPUB, PDF, a Comic/Webtoon reader, audiobooks, and read aloud for e-books.
-- **Gallery & Files:** Photo viewer with folders and thumbnails, and Files opens docs, slides and sheets.
+- **Gallery & Files:** Photo viewer with folders and thumbnails, and Files opens docs, slides and sheets. Visitors can add to them when you turn uploads on in the admin panel (off by default).
 - **Captive Portal:** Joining the hotspot opens Nomad on its own.
 - **Mobile-Friendly UI:** Built for phones first.
 
