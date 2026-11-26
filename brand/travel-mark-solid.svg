@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 160" width="120" height="160">
+  <title>Travel (device main screen)</title>
+  <!-- The same mark without the play button: the connected-users count is drawn in the case. -->
+  <g fill="#0878f9"><path d="M44 6 h32 a8 8 0 0 1 8 8 v26 h-10 v-24 h-28 v24 h-10 v-26 a8 8 0 0 1 8 -8 z M30 40 h60 a18 18 0 0 1 18 18 v68 a18 18 0 0 1 -18 18 h-60 a18 18 0 0 1 -18 -18 v-68 a18 18 0 0 1 18 -18 z"/><circle cx="36" cy="150" r="7"/><circle cx="84" cy="150" r="7"/></g>
+</svg>

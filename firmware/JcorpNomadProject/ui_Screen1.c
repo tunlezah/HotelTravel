@@ -120,7 +120,7 @@ void ui_Screen1_screen_init(void)
     lv_obj_clear_flag(ui_Image2, LV_OBJ_FLAG_SCROLLABLE);      /// Flags
 
     ui_Image3 = lv_img_create(ui_Screen1);
-    lv_img_set_src(ui_Image3, &ui_img_1859342711);
+    lv_img_set_src(ui_Image3, &nomad_logo_main);   // coloured in NomadMain.cpp
     lv_obj_set_width(ui_Image3, LV_SIZE_CONTENT);   /// 83
     lv_obj_set_height(ui_Image3, LV_SIZE_CONTENT);    /// 110
     lv_obj_set_x(ui_Image3, 0);
