@@ -152,23 +152,6 @@ static int partsRead(Arc *arc, uint64_t off, uint8_t *buf, size_t n, uint32_t wa
 
 // the archive list
 
-static std::string jsonStr(const char *s, size_t &i, size_t n) {   // at the opening quote
-  std::string o;
-  for (i++; i < n && s[i] != '"'; i++) {
-    if (s[i] == '\\' && i + 1 < n) {
-      char c = s[++i];
-      if (c == 'u' && i + 4 < n) {
-        unsigned v = strtoul(std::string(s + i + 1, 4).c_str(), nullptr, 16);
-        i += 4;
-        if (v < 0x80) o += (char)v;
-        else if (v < 0x800) { o += (char)(0xC0 | (v >> 6)); o += (char)(0x80 | (v & 63)); }
-        else { o += (char)(0xE0 | (v >> 12)); o += (char)(0x80 | ((v >> 6) & 63)); o += (char)(0x80 | (v & 63)); }
-      } else o += c == 'n' ? '\n' : c == 't' ? '\t' : c;
-    } else o += s[i];
-  }
-  return o;
-}
-
 // idx -> part paths, from the manifest the admin panel's indexer writes. Read again
 // when its size changes (the card was re-indexed). Open archives from before are let go
 static void checkManifest() {
@@ -194,30 +177,10 @@ static void checkManifest() {
   g_gen++;
 }
 
-// archive idx's part paths, from the manifest text
+// archive idx's part paths, from the manifest text (NomadZimCore.h: bounded, host-tested)
 static std::vector<std::string> partsOf(int idx) {
-  std::vector<std::string> out;
-  if (!g_manBuf) return out;
-  const char *s = g_manBuf; size_t n = g_manLen;
-  const char *arr = strstr(s, "\"archives\"");
-  for (const char *at = arr ? strstr(arr, "\"idx\"") : nullptr; at; ) {
-    const char *next = strstr(at + 5, "\"idx\"");
-    if (atoi(strchr(at, ':') + 1) == idx) {
-      const char *parts = strstr(at, "\"parts\"");
-      if (parts && (!next || parts < next)) {
-        const char *end = strchr(parts, ']');
-        for (const char *p = strstr(parts, "\"path\""); p && end && p < end; p = strstr(p + 6, "\"path\"")) {
-          const char *q = strchr(p + 6, '"');
-          if (!q || q > end) break;
-          size_t i = q - s;
-          out.push_back(jsonStr(s, i, n));
-        }
-      }
-      break;
-    }
-    at = next;
-  }
-  return out;
+  if (!g_manBuf) return {};
+  return nzim::manifestParts(g_manBuf, g_manLen, idx);
 }
 
 // on the unzip task, which owns the unpacked clusters that may point into it

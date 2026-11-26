@@ -367,12 +367,67 @@ static void v12() {
   T(c.a.direntByIndex(c.a.entryCount - 1, d) == nzim::OK);
 }
 
+// V10: the manifest parser, on text in a buffer exactly its length (no NUL after it), so ASan
+// sees any read past the end
+static std::vector<std::string> parts(const std::string &text, int idx) {
+  char *b = (char *)malloc(text.size() ? text.size() : 1);
+  memcpy(b, text.data(), text.size());
+  std::vector<std::string> r = nzim::manifestParts(b, text.size(), idx);
+  free(b);
+  return r;
+}
+static void v10() {
+  // what the card tools write (JSON.stringify(..., null, 2)), two archives, one split
+  const std::string good =
+    "{\n  \"version\": 2,\n  \"archives\": [\n    {\n      \"idx\": 0,\n      \"id\": \"wiki\",\n"
+    "      \"parts\": [\n        {\n          \"path\": \"/Archive/wiki.zimaa\",\n          \"size\": 4000000000\n        },\n"
+    "        {\n          \"path\": \"/Archive/wiki.zimab\",\n          \"size\": 12\n        }\n      ]\n    },\n"
+    "    {\n      \"idx\": 1,\n      \"parts\": [ { \"path\": \"/Archive/a]\\\"b.zim\", \"size\": 1 } ]\n    }\n  ]\n}\n";
+  std::vector<std::string> p0 = parts(good, 0), p1 = parts(good, 1);
+  T(p0.size() == 2 && p0[0] == "/Archive/wiki.zimaa" && p0[1] == "/Archive/wiki.zimab");
+  T(p1.size() == 1 && p1[0] == "/Archive/a]\"b.zim");                   // a ] and a quote inside a name
+  T(parts(good, 2).empty());
+  T(parts("{\"archives\":[{\"idx\":0,\"parts\":[{\"path\":\"/Archive/\\u00e9.zim\"}]}]}", 0)[0] == "/Archive/\xc3\xa9.zim");
+  // every prefix of the good text: a power cut at any byte gives no parts or the right ones,
+  // and never a read past the end
+  bool prefixesOk = true;
+  for (size_t n = 0; n < good.size(); n++) {
+    std::vector<std::string> q = parts(good.substr(0, n), 0);
+    if (!q.empty() && q != p0) prefixesOk = false;
+  }
+  T(prefixesOk);
+  const char *bad[] = {
+    "{\"archives\":[{\"idx\"",                                                  // cut after "idx"
+    "{\"archives\":[{\"idx\" 0,\"parts\":[{\"path\":\"/Archive/x.zim\"}]}]}",       // no colon
+    "{\"archives\":[{\"idx\":\"x\",\"parts\":[{\"path\":\"/Archive/x.zim\"}]}]}",   // not a number
+    "{\"archives\":[{\"idx\":0.5,\"parts\":[{\"path\":\"/Archive/x.zim\"}]}]}",     // not a whole number
+    "{\"archives\":[{\"idx\":0,\"parts\":[{\"path\":\"/Archive/x\\u0000/../config/settings.json\"}]}]}",
+    "{\"archives\":[{\"idx\":0,\"name\":\"a\"},{\"idx\":1,\"parts\":[{\"path\":\"/Archive/b.zim\"}]}]}",  // the next archive's parts
+    "{\"archives\":[{\"idx\":0,\"parts\":[{\"path\":5}]}]}",                         // not a string
+    "{\"archives\":[{\"idx\":0,\"parts\":[{\"path\":\"\"}]}]}",                     // empty
+    "{\"archives\":[{\"idx\":0,\"parts\":[{\"path\":\"/Archive/x.zim\"},{\"path\":\"/Arch",   // cut in a path
+    "{\"archives\":[{\"idx\":0,\"parts\":[{\"path\":\"/Archive/x.zim\"}",           // cut before the ]
+    "{\"archives\":[{\"idx\":0,\"parts\":[{\"path\":\"/Archive/x\\u12\"}]}]}",      // a broken escape
+    "{\"idx\":0,\"parts\":[{\"path\":\"/Archive/x.zim\"}]}",                         // no "archives"
+  };
+  for (const char *b : bad) {
+    std::vector<std::string> q = parts(b, 0);
+    if (!q.empty()) printf("      V10 gave %zu part(s) for: %s\n", q.size(), b);
+    T(q.empty());
+  }
+  std::string many = "{\"archives\":[{\"idx\":0,\"parts\":[";
+  for (int i = 0; i < 65; i++) many += std::string(i ? "," : "") + "{\"path\":\"/Archive/x.zim" + (char)('a' + i / 26) + (char)('a' + i % 26) + "\"}";
+  T(parts(many + "]}]}", 0).empty());                                       // 65 parts
+  T(parts("{\"archives\":[{\"idx\":0,\"parts\":[{\"path\":\"/Archive/" + std::string(300, 'a') + ".zim\"}]}]}", 0).empty());
+  T(parts("{\"archives\":[{\"idx\":0,\"parts\":[{\"path\":\"/Archive/" + std::string(240, 'a') + ".zim\"}]}]}", 0).size() == 1);
+}
+
 struct Case { const char *name; std::function<void()> run; };
 static std::vector<Case> cases() {
   return {
     {"good", goodPaths},
     {"V1", v1}, {"V2", v2}, {"V3", v3}, {"V4", v4}, {"V5", v5}, {"V6", v6},
-    {"V7", v7}, {"V8", v8}, {"V9", v9}, {"V12", v12},
+    {"V7", v7}, {"V8", v8}, {"V9", v9}, {"V10", v10}, {"V12", v12},
   };
 }
 

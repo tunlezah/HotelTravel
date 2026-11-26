@@ -770,6 +770,117 @@ inline Answer resolve(Archive &a, int archiveIdx, const std::string &path, const
   return ans;
 }
 
+// ---------------------------------------------------------------- the archive list
+
+// /Archive/.nomad-zim/manifest.json, which the card tools write, names each archive's part
+// files. It is a file on the card, so it is read as untrusted text: every search stays inside
+// [s, s+n) and never relies on a terminating NUL, a cut-short file (a power cut while
+// indexing) gives "no parts" rather than a crash, and a value that isn't what the tools write
+// spoils the answer. Which paths may then be opened is NomadGuard.h's nomadZimPartsOk.
+
+static const size_t MANIFEST_MAX_PARTS = 64;     // NomadGuard.h's NOMAD_ZIM_MAX_PARTS
+static const size_t MANIFEST_MAX_PATH = 255;
+static const size_t NPOS = (size_t)-1;
+
+// where needle starts in [from, to), or NPOS
+inline size_t findIn(const char *s, size_t from, size_t to, const char *needle) {
+  const size_t k = strlen(needle);
+  for (size_t i = from; i < to && to - i >= k; i++)
+    if (s[i] == needle[0] && memcmp(s + i, needle, k) == 0) return i;
+  return NPOS;
+}
+
+// the JSON string whose opening quote is at s[i], decoded, with i left on its closing quote.
+// false if it doesn't end before n or has a broken escape. \u0000 decodes to a NUL, which the
+// caller refuses
+inline bool jsonStr(const char *s, size_t &i, size_t n, std::string &o) {
+  o.clear();
+  for (i++; i < n; i++) {
+    const char c = s[i];
+    if (c == '"') return true;
+    if (c != '\\') { o += c; continue; }
+    if (++i >= n) return false;
+    const char e = s[i];
+    if (e == 'u') {
+      if (n - i < 5) return false;
+      unsigned v = 0;
+      for (int k = 1; k <= 4; k++) {
+        const char h = s[i + k];
+        if (!isxdigit((unsigned char)h)) return false;
+        v = v * 16 + (unsigned)(isdigit((unsigned char)h) ? h - '0' : (tolower((unsigned char)h) - 'a' + 10));
+      }
+      i += 4;
+      if (v < 0x80) o += (char)v;
+      else if (v < 0x800) { o += (char)(0xC0 | (v >> 6)); o += (char)(0x80 | (v & 63)); }
+      else { o += (char)(0xE0 | (v >> 12)); o += (char)(0x80 | ((v >> 6) & 63)); o += (char)(0x80 | (v & 63)); }
+    } else {
+      o += e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e == 'b' ? '\b' : e == 'f' ? '\f' : e;
+    }
+  }
+  return false;
+}
+
+// archive idx's part paths, in the order listed. Empty when the archive isn't there, the text
+// is cut short, or anything about its parts isn't what the card tools write.
+inline std::vector<std::string> manifestParts(const char *s, size_t n, int idx) {
+  std::vector<std::string> out;
+  auto ws = [&](size_t i, size_t to) { while (i < to && isspace((unsigned char)s[i])) i++; return i; };
+  const size_t arr = findIn(s, 0, n, "\"archives\"");
+  if (arr == NPOS) return out;
+  for (size_t at = findIn(s, arr, n, "\"idx\""); at != NPOS;) {
+    const size_t next = findIn(s, at + 5, n, "\"idx\"");
+    const size_t limit = next == NPOS ? n : next;      // this archive's text ends where the next begins
+    // "idx", optional space, ':', optional space, a whole number ending in , } or space
+    size_t p = ws(at + 5, limit);
+    long v = -1;
+    if (p < limit && s[p] == ':') {
+      p = ws(p + 1, limit);
+      size_t d = p;
+      long num = 0;
+      while (d < limit && d - p < 9 && isdigit((unsigned char)s[d])) num = num * 10 + (s[d++] - '0');
+      if (d > p && (d == limit || s[d] == ',' || s[d] == '}' || isspace((unsigned char)s[d]))) v = num;
+    }
+    if (v != idx) { at = next; continue; }
+    // its "parts": ':' then an array, read token by token so a ']' or '"path"' inside a
+    // string can't end it early
+    const size_t parts = findIn(s, p, limit, "\"parts\"");
+    if (parts == NPOS) return out;
+    size_t i = ws(parts + 7, limit);
+    if (i >= limit || s[i] != ':') return out;
+    i = ws(i + 1, limit);
+    if (i >= limit || s[i] != '[') return out;
+    int depth = 0;
+    std::string str;
+    while (i < limit) {
+      const char c = s[i];
+      if (c == '"') {
+        if (!jsonStr(s, i, limit, str)) { out.clear(); return out; }
+        i++;
+        if (depth == 2 && str == "path") {               // a key in one of the part objects
+          i = ws(i, limit);
+          if (i >= limit || s[i] != ':') { out.clear(); return out; }
+          i = ws(i + 1, limit);
+          if (i >= limit || s[i] != '"' || !jsonStr(s, i, limit, str)) { out.clear(); return out; }
+          i++;
+          if (str.empty() || str.size() > MANIFEST_MAX_PATH || strlen(str.c_str()) != str.size() ||
+              out.size() >= MANIFEST_MAX_PARTS) { out.clear(); return out; }
+          out.push_back(str);
+        }
+        continue;
+      }
+      if (c == '[' || c == '{') depth++;
+      else if (c == ']' || c == '}') {
+        if (--depth == 0) return out;                    // the end of the parts array
+        if (depth < 0) { out.clear(); return out; }
+      }
+      i++;
+    }
+    out.clear();                                         // cut short inside the array
+    return out;
+  }
+  return out;
+}
+
 // where zim-frame.js goes into a page: after <head>, else <html>, else the doctype, else
 // the very start (zim-sw.js withFrameScript, same rules). Only the first 16 KB are looked at
 inline size_t frameScriptAt(const uint8_t *p, size_t n) {
