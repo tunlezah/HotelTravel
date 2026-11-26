@@ -822,7 +822,8 @@ async function archiveSearch(term, limit = 12) {
     subtype: 'zim',
     archive: h.archiveId,
     // deep link straight to the article by its known location - no lookup on open
-    path: '/archive?a=' + h.archiveIdx + '&c=' + h.cluster + '&b=' + h.blob +
+    // numbers only: the index is a file on the card, and this becomes a link
+    path: '/archive?a=' + (Number(h.archiveIdx) || 0) + '&c=' + (Number(h.cluster) || 0) + '&b=' + (Number(h.blob) || 0) +
           '&t=' + encodeURIComponent(h.title),
     preview: null
   }));

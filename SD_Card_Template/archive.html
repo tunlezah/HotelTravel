@@ -486,8 +486,8 @@ function renderLibrary(archives){
     return `<li class="zim-row" onclick="openArchive(${idx})">
       <span class="name" title="${escapeHtml(a.name||a.id)}">${escapeHtml(a.name||a.id)}</span>
       <span class="meta">
-        <span>${(a.articleCount||0).toLocaleString()} articles</span>
-        <span>${formatSize(a.totalSize||0)}</span>
+        <span>${(Number(a.articleCount)||0).toLocaleString()} articles</span>
+        <span>${formatSize(Number(a.totalSize)||0)}</span>
         ${a.split?'<span class="tag">SPLIT</span>':''}
       </span>
     </li>`;
@@ -826,10 +826,31 @@ function loadCssOnce(href){
    instead of downloading. content arrives as bytes, so every viewer works from a blob */
 const _docBlobUrls = [];
 function releaseDocBlobs(){ while(_docBlobUrls.length){ try{ URL.revokeObjectURL(_docBlobUrls.pop()); }catch(e){} } }
+// A blob: URL has this page's origin, so a blob an archive supplies must never be a type a
+// browser would run if it were opened in a tab (HTML, SVG, XML, script). Only media, raster
+// pictures, PDFs and EPUBs keep their type; anything else is plain bytes (a download).
+function safeBlobType(mime){
+  const t = String(mime || '').toLowerCase().split(';')[0].trim();
+  if (/^(video|audio)\/[a-z0-9.+-]+$/.test(t)) return t;
+  if (/^image\/(png|jpeg|gif|webp|avif|bmp)$/.test(t)) return t;
+  if (t === 'application/pdf' || t === 'application/epub+zip') return t;
+  return 'application/octet-stream';
+}
 function docBlobUrl(data, mime){
-  const u = URL.createObjectURL(new Blob([data], { type: mime || 'application/octet-stream' }));
+  const u = URL.createObjectURL(new Blob([data], { type: safeBlobType(mime) }));
   _docBlobUrls.push(u);
   return u;
+}
+// a picture from an archive for an <img>: SVG as a data: URL (opaque if opened on its own,
+// and an <img> never runs its script); everything else as a blob of a safe type
+function zimImageUrl(data, mime){
+  if (/^image\/svg\+xml/i.test(String(mime || ''))) {
+    let bin = '';
+    const b = data instanceof Uint8Array ? data : new Uint8Array(data);
+    for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+    return { url: 'data:image/svg+xml;base64,' + btoa(bin), blob: false };
+  }
+  return { url: URL.createObjectURL(new Blob([data], { type: safeBlobType(mime) })), blob: true };
 }
 
 function mimeFromName(u){
@@ -936,7 +957,9 @@ async function openZimDoc(hit, content){
     return;
   }
   if (mime.indexOf('image/') === 0){
-    body.innerHTML = '<img src="'+url+'" style="max-width:100%;display:block;margin:0 auto;border-radius:8px" alt="">';
+    const im = zimImageUrl(content.data, mime);
+    if (im.blob) _docBlobUrls.push(im.url);
+    body.innerHTML = '<img src="'+im.url+'" style="max-width:100%;display:block;margin:0 auto;border-radius:8px" alt="">';
     return;
   }
   if (mime.indexOf('epub') >= 0){
@@ -1031,7 +1054,7 @@ async function playVideo(hit, src){
     const idx = await getIndex();
     showOverlay('Loading video…');
     const res = await idx.openResource(hit.archiveIdx, hit.url || articleSlug(hit.title), src, decompressors);
-    const url = URL.createObjectURL(new Blob([res.data], { type: res.mimeType || 'video/webm' }));
+    const url = docBlobUrl(res.data, res.mimeType || 'video/webm');
     mv.innerHTML = '';
     const video = document.createElement('video');
     video.setAttribute('playsinline',''); video.controls = true; video.src = url;
@@ -1833,8 +1856,9 @@ function inlineImages(cdoc, hit) {
       const res = await idx.openResource(hit.archiveIdx, hit.url || articleSlug(hit.title), ref, decompressors);
       if (_imgStop) return true;
       im.removeAttribute('data-zim-src');
-      const url = URL.createObjectURL(new Blob([res.data], { type: res.mimeType || 'image/webp' }));
-      _imgBlobUrls.push(url); im.src = url;
+      const pic = zimImageUrl(res.data, res.mimeType || 'image/webp');
+      if (pic.blob) _imgBlobUrls.push(pic.url);
+      im.src = pic.url;
       return true;
     } catch (e) {
       const msg = (e && e.message || '').toLowerCase();
