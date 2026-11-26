@@ -92,6 +92,7 @@ I also got to test away from the dorm this time. With less traffic around, Nomad
 - **exFAT & FAT32:** Any card format, auto detected at boot. Cards over 32GB and files over 4GB both work.
 - **WiFi Mode:** Join an existing WiFi network instead of running the hotspot, with automatic fallback so you can't lock yourself out. Also the fix for TV sticks that won't do anything on a network with no internet.
 - **TV Support (DLNA):** Shows up as a media server for smart TVs, VLC, Kodi and friends, with cover art and seeking.
+- **Play on TV (this fork):** Movies and Shows get a TV button: Travel plays the film on a Chromecast on the same network and the phone becomes the remote (pause, seek, volume, subtitles, next episode). Travel does the casting itself, so it works from any phone browser, iPhones included, with no app. WiFi Mode only, off until the admin turns it on (Admin, Pages). See [docs/play-on-tv.md](docs/play-on-tv.md).
 - **Offline Encyclopedia:** ZIM archives (Wikipedia, Gutenberg, TED and others) served by Travel itself, with fast search.
 - **Offline Maps:** Vector map packs with place search, Nearby, and turn by turn directions with voice and rerouting.
 - **Offline Translation:** In-browser translation between installed language pairs, with a conversation mode, no internet ever.

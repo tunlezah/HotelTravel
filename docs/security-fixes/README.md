@@ -103,6 +103,8 @@ Nomad runs on a USB-powered ESP32-S3 with:
 
 1. **No new always-on work.** No new tasks that stay running, no timers, no polling loops, and no radio traffic the device starts by itself. Work that must happen later is done lazily, on the next request that needs it. (6.6's "lazy drop" is the pattern.)
 2. **No TLS on the device**, except a one-off the admin starts (the existing firmware pull, which pauses media to afford ~40 KB of internal RAM). Internet work belongs to the phone's browser.
+
+   *Exception to rules 1 and 2, the owner's (2026-11-27): Play on TV* ([docs/play-on-tv.md](../play-on-tv.md)). Travel itself speaks the Cast protocol (TLS to a Chromecast on the local network) because no phone browser can, an iPhone's least. It is kept small: off until the admin turns it on; a task and a connection only while a film is being cast or a remote is open (20 s after the last status request it hangs up and the task ends); its TLS memory in PSRAM through an mbedTLS allocator that looks at the calling task, so the internal heap the stream needs is untouched.
 3. **Expensive crypto only at one-off moments, never on the async network task.** That means PBKDF2, ECDSA verify and whole-file hashing, and only at setup, login or update. Run it on a short-lived task that exits:
    - priority at or below the streaming task
    - internal stack only when it writes flash or NVS
@@ -195,7 +197,7 @@ Upstream's `#ifndef` defaults in `NomadUpdate.h` are **left in place as dead cod
 - Firmware uses numeric `5.0.1`, `5.0.2`, … (U O5). `fwCompare` reads four numeric parts, so no suffixes like `-rc1`.
 - Interface builds carry 6.6's monotonic `build` number (`YYYYMMDDNN`) as well as the version string.
 
-**D11. `/zimview/` is the one CORS exception.**
+**D11. `/zimview/` is the one CORS exception** (and, since 2026-11-27, Play on TV's: `Access-Control-Allow-Origin: https://www.gstatic.com`, the Chromecast player's origin, on the one film and subtitle being cast, only while Play on TV is on; [docs/play-on-tv.md](../play-on-tv.md), C8).
 - **Why it's needed.** 6.4 isolates archive pages by sending `Content-Security-Policy: sandbox …` *without* `allow-same-origin`, which gives each page an opaque origin. The archive's own fetches, fonts and module scripts then arrive with `Origin: null` and need `Access-Control-Allow-Origin: *`. 6.5 removes CORS `*` everywhere else.
 - **What applies on `/zimview/*` only:**
   - GET/HEAD replies (redirects included) carry `Access-Control-Allow-Origin: *` with **no credentials, ever**
