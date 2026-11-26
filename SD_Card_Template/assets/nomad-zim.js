@@ -1,3 +1,4 @@
+/* nomad-zim-format: 1 */
 /* nomad-zim.js - pure-JS ZIM reader for Nomad.
  * The ESP32 only serves raw byte ranges (same handler as movies), all the ZIM smarts
  * (header parse, title lookups, cluster decompress) run here in the browser.

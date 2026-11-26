@@ -25,30 +25,111 @@
  * bodies - so no decompression is needed and it stays fast. Redirects are
  * resolved to their target's cluster/blob so device opens are a single hop.
  *
- * Reuses the device's own reader (SD_Card_Template/assets/nomad-zim.js) so the
- * offsets written here are guaranteed to match how the device reads them.
+ * Reads the ZIMs with the device's own reader, nomad-zim.js. The copy beside
+ * this file is the card template's assets/nomad-zim.js, put here when the tools
+ * zip is built, so the offsets written here match how the device reads them.
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
+const vm = require('vm');
 const { spawnSync } = require('child_process');
 
-// Load the SAME nomad-zim.js the device runs, so the cluster/blob offsets we
-// record here are read back identically on the device. Preference: the card's
-// own /assets/nomad-zim.js (guaranteed to match that card), then the Manager's
-// template, then an explicit override.
-function loadNomadZim(cardRoot) {
-  const candidates = [
-    process.env.NOMAD_ZIM_JS,
-    cardRoot && path.join(cardRoot, 'assets', 'nomad-zim.js'),
-    path.resolve(__dirname, '../sd_template/assets/nomad-zim.js'),
-    path.resolve(__dirname, 'nomad-zim.js'),
-  ].filter(Boolean);
-  for (const c of candidates) if (fs.existsSync(c)) { return { mod: require(c), from: c }; }
-  throw new Error('nomad-zim.js not found (need it on the card at /assets/, in sd_template/assets/, or via NOMAD_ZIM_JS). Tried:\n  ' + candidates.join('\n  '));
+// The ZIM reader is loaded ONLY from this folder, never from the card (plan 6.4 §4.3.2).
+// A card someone hands you can carry any assets/nomad-zim.js, and require()-ing that would
+// run it on this PC with your rights. Before our own copy runs, its sha256 must match
+// pins.json beside it, which the tools' build (tools/card-tools/build-zip.sh) writes. A
+// mismatch means the tools folder changed after it was made, so it is refused.
+//
+// NOMAD_ZIM_JS=<file> loads another copy without that check. It is for developers testing
+// a reader, and it says so every time it is used.
+//
+// The card's own copy is still read, as text and never run, for the format number on its
+// first line, "/* nomad-zim-format: N */". If the card's number differs from ours, the
+// card's interface and these tools come from different releases, and we say which to update.
+// ZIM offsets are facts of the ZIM format, so matching the format number is what matters.
+const FORMAT_MARKER = /^﻿?\/\* nomad-zim-format: ([0-9]{1,6}) \*\/\r?$/;
+const CARD_READER_MAX = 2 * 1024 * 1024;   // a real reader is about 60 KB; never read more
+
+function sha256(buf) { return crypto.createHash('sha256').update(buf).digest('hex'); }
+
+// The format number on a reader's first line, or null when it has none.
+function formatOf(buf) {
+  let end = buf.indexOf(10);
+  if (end < 0 || end > 200) end = Math.min(buf.length, 200);
+  const m = FORMAT_MARKER.exec(buf.subarray(0, end).toString('utf8'));
+  return m ? parseInt(m[1], 10) : null;
 }
-let NomadZim; // populated in main() from the card's own reader
+
+// Run checked source as a CommonJS module. It runs from the bytes that were hashed, not
+// from a second read of the file, so nothing can swap the file between check and load.
+function runModule(src, file) {
+  const wrapped = '(function (exports, require, module, __filename, __dirname) {' + src + '\n})';
+  const fn = vm.runInThisContext(wrapped, { filename: file });
+  const mod = { exports: {} };
+  fn.call(mod.exports, mod.exports, require, mod, file, path.dirname(file));
+  return mod.exports;
+}
+
+function loadNomadZim() {
+  const override = process.env.NOMAD_ZIM_JS;
+  if (override) {
+    const file = path.resolve(override);
+    log('WARNING: NOMAD_ZIM_JS is set, so ' + file + ' is loaded without checking it against ' +
+        'pins.json. That is only for developers testing a reader. Unset it to use the tools\' own copy.');
+    return { mod: require(file), from: file, format: formatOf(fs.readFileSync(file)) };
+  }
+  const file = path.join(__dirname, 'nomad-zim.js');
+  const damaged = (why) => new Error('The tools folder is damaged (' + why + '), so the search ' +
+    'builder will not run. Download the tools again.');
+  let pins, src;
+  try { pins = JSON.parse(fs.readFileSync(path.join(__dirname, 'pins.json'), 'utf8')); }
+  catch (e) { throw damaged('zim/pins.json is missing or unreadable'); }
+  const want = pins && typeof pins['nomad-zim.js'] === 'string' ? pins['nomad-zim.js'] : '';
+  if (!/^[0-9a-f]{64}$/.test(want)) throw damaged('zim/pins.json has no sha256 for nomad-zim.js');
+  try { src = fs.readFileSync(file); }
+  catch (e) { throw damaged('zim/nomad-zim.js is missing'); }
+  if (sha256(src) !== want) throw damaged('zim/nomad-zim.js does not match zim/pins.json');
+  return { mod: runModule(src.toString('utf8'), file), from: file, format: formatOf(src) };
+}
+
+// Compare the card's reader format with ours. Read at most CARD_READER_MAX bytes of a plain
+// file; anything else (missing, a folder, a device, too big) is skipped. Never run it.
+function checkCardReader(cardRoot, ours) {
+  const file = path.join(cardRoot, 'assets', 'nomad-zim.js');
+  let fd = null, theirs;
+  try {
+    if (!fs.statSync(file).isFile()) return;
+    // O_NONBLOCK: a FIFO swapped in after the stat must not hang the open
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return;
+    if (st.size > CARD_READER_MAX) {
+      log('Note: this card\'s assets/nomad-zim.js is over 2 MB, so it is not a Nomad reader. Its version was not checked.');
+      return;
+    }
+    const buf = Buffer.alloc(st.size);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    theirs = formatOf(buf.subarray(0, n));
+  } catch (e) {
+    return;                          // no reader on the card: nothing to compare
+  } finally {
+    if (fd !== null) try { fs.closeSync(fd); } catch (e) {}
+  }
+  if (ours === null || theirs === ours) return;
+  const t = theirs === null ? 'none' : String(theirs);
+  if (theirs !== null && theirs > ours) {
+    log(`WARNING: this card's interface is newer than these tools (ZIM reader format ${t}, the tools have ${ours}). ` +
+        'Update the tools: download them again from the Nomad releases page.');
+  } else {
+    log(`WARNING: this card's interface is older than these tools (ZIM reader format ${t}, the tools have ${ours}). ` +
+        'Update the card\'s interface so it reads the index these tools build.');
+  }
+}
+
+let NomadZim; // populated in main() from the tools' own, checked reader
 
 const FORMAT_VERSION = 2;   // v2: words.dat sharded by first char (FAT32 <4GB/file)
 const SKIP_STEP = 512;               // sample the skip table every N lines
@@ -246,9 +327,12 @@ async function main() {
   const archiveDir = path.join(cardRoot, 'Archive');
   if (!fs.existsSync(archiveDir)) { log('No /Archive directory on card: ' + archiveDir); process.exit(1); }
 
-  const zimLib = loadNomadZim(cardRoot);
+  let zimLib;
+  try { zimLib = loadNomadZim(); }
+  catch (err) { log(err.message); process.exit(3); }
   NomadZim = zimLib.mod;
   log('Reader: ' + zimLib.from);
+  checkCardReader(cardRoot, zimLib.format);
 
   const archives = discoverArchives(archiveDir);
   if (!archives.length) { log('No ZIM files found under /Archive.'); process.exit(1); }
