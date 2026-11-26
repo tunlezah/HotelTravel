@@ -98,6 +98,7 @@ I also got to test away from the dorm this time. With less traffic around, Nomad
 - **Workshop:** 3D-print model library with an in-browser STL/3MF/OBJ preview.
 - **Subtitles:** Sidecar subtitle files attach themselves to a video by filename, with selectable language tracks.
 - **Firmware Updates:** Update from the admin panel with a signed build, no PC needed, and it rolls back on its own if the new one fails.
+- **Interface Updates (this fork):** Admin panel, Overview, Interface update, Check for updates (in WiFi Mode). Nomad installs only interface builds signed by this project's key: it checks the signed list itself, then takes each file only if it matches. No re-copying the SD template.
 - **Admin Panel:** Device controls, library indexing, per page switches, Activity, card health, themes and a WiFi QR code, behind a sign in.
 - **Themes:** 28 built in, plus a Theme Customizer for making your own.
 - **File Browser:** Upload, rename, delete, download, and inline file editing. (Recommended to use a PC)

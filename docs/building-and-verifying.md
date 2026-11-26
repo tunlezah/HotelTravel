@@ -90,6 +90,36 @@ python3 -I tools/nomadfw.py header --format fw-release --pub me-2026a=$HOME/.nom
 
 `nomadfw.py verify` checks a `.nomadfw` exactly as the firmware does, plus the PC-side checks. `nomadfw.py info` shows what an app image says about itself.
 
+## Releasing an interface update
+
+The web interface (everything in `SD_Card_Template` that Nomad's updater may write: root files
+with an extension, `assets/` and `EmulatorJS/`) is released as a signed list, `ui-manifest.txt`,
+next to the files themselves (plan 6.6, decisions D1-D3). Nomad checks the list's signature
+against the keys compiled into its firmware (`NomadReleaseKeys.h`, the same keys as firmware
+updates), then takes each file only if its bytes hash to what the list says.
+
+```bash
+python3 -I tools/ui-manifest.py build --template SD_Card_Template --channels "experimental stable" \
+    --build 2026120101 --version 5.0.2 --min-firmware 5.0.1 --previous old/ui-manifest.txt \
+    --removed tools/ui-removed.txt --unsigned --copy-files --out dist/ui
+```
+
+- `--build` must rise with every release (YYYYMMDDNN); Nomad refuses an older build unless the
+  admin ticks "Allow older builds".
+- `--channels` lists the channels the build may be installed from: a release signed for
+  `experimental stable` can be promoted without signing it again.
+- `--previous` adds every file the last release had and this one doesn't to the list of files
+  Nomad deletes; `tools/ui-removed.txt` keeps a permanent list of those too.
+- `--unsigned` writes `ui-manifest.txt.unsigned`; the owner signs it offline with
+  `python3 -I tools/ui-manifest.py sign dist/ui/ui-manifest.txt.unsigned --key KEY.pem
+  --trust firmware/JcorpNomadProject/NomadReleaseKeys.h --out dist/ui/ui-manifest.txt`, which
+  checks the new signature against the keys the firmware trusts before writing anything.
+- `python3 -I tools/ui-manifest.py check FILE` parses a list exactly as Nomad does and names the
+  key that signed it.
+
+The release scripts (U) put the signed list at `update/v1/<channel>/ui-manifest.txt` on the
+project's Pages site, with the files under `update/v1/ui/<version>/`.
+
 ## Decoding a crash
 
 ```bash
