@@ -229,11 +229,15 @@ if [ "$DOCKER" = 1 ] && [ -z "$INSIDE" ]; then
   [ -n "$EXPECT_CHANNEL" ] && args+=(--expect-channel "$EXPECT_CHANNEL")
   for d in "${DEFINES[@]+"${DEFINES[@]}"}"; do args+=(--define "$d"); done
   [ "$NO_OTA" = 1 ] && args+=(--no-ota)
-  # the host's user, so the files it writes in the mounted folders stay the host's
+  # The host's user, so the files it writes in the mounted folders stay the host's. The
+  # toolchain is mounted at /work/toolchain, not /toolchain: a prefix map that changes nothing
+  # (/toolchain=/toolchain) makes GCC write the line tables differently (each main source file
+  # listed once instead of twice), and the .elf, and so the image's ELF hash, would differ from
+  # a native build's.
   docker run --rm --user "$(id -u):$(id -g)" --network bridge \
-    -e NOMAD_TOOLCHAIN=/toolchain -e HOME=/tmp -e SOURCE_DATE_EPOCH -e GITHUB_REF_NAME \
+    -e NOMAD_TOOLCHAIN=/work/toolchain -e HOME=/tmp -e SOURCE_DATE_EPOCH -e GITHUB_REF_NAME \
     -e NOMAD_BUILD_COMMIT="$COMMIT_FULL" -e NOMAD_BUILD_COMMIT_SHORT="$COMMIT" \
-    -v "$TC:/toolchain" -v "$B:/work/build" -v "$OUT:/work/out" \
+    -v "$TC:/work/toolchain" -v "$B:/work/build" -v "$OUT:/work/out" \
     nomad-build:local bash /work/build/src/tools/build.sh "${args[@]}"
   exit $?
 fi
