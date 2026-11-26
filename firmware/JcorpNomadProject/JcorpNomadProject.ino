@@ -4848,7 +4848,7 @@ public:
     if (r->contentType().startsWith("multipart/")) return false; // /upload: streamed to a part file
     const String &u = r->url();
     if (u == "/api/update/stage" || u == "/api/firmware/stage") return false;
-    if (u == "/api/update/hash") return len > 32768;
+    if (u == "/api/update/manifest") return len > 384u * 1024u;   // NOMAD_UI_MANIFEST_MAX, in PSRAM
     return len > (u == "/save" ? 256u * 1024u : 16u * 1024u);
   }
   void handleRequest(AsyncWebServerRequest *r) override {
