@@ -3,7 +3,8 @@
 # - host-tests: the PC-side suites (path rules, the firmware's own trailer check against
 #   nomadfw.py, the build script's rules, shellcheck) and a check that no private key is in git.
 # - build: both boards with tools/build.sh --reproducible (--release on v* tags), from the
-#   pinned toolchain; the outputs are kept as an artifact.
+#   pinned toolchain; sizes and SHA-256s in the job summary, the outputs kept as an artifact
+#   on tags and manual runs.
 # - reproduce (tags and manual runs): rebuilds in the container at other paths and requires
 #   identical bytes.
 # - draft-release (tags): puts the outputs in a DRAFT release. Nothing here signs: the owner
@@ -93,12 +94,16 @@ jobs:
             cat dist/SHA256SUMS
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+      # Kept only where a later job needs it (reproduce, draft-release): the outputs are about
+      # 90 MB (two 30 MB ELFs), and uploading them on every push filled the account's artifact
+      # storage. Ordinary pushes have the sizes and every SHA-256 in the job summary above.
+      - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
         with:
           name: firmware
           path: dist/
           if-no-files-found: error
-          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 90 || 7 }}
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 90 || 3 }}
 
   reproduce:
     # a second build in the container, at other paths, as another user: same bytes or fail
