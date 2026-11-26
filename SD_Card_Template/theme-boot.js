@@ -316,7 +316,7 @@
   // data-nomad="theme" flips light and dark as this browser's own choice, data-nomad=
   // "settings" opens the Appearance panel. One listener for the page, nothing per button.
   // The panel's script is fetched the first time someone opens it, not before.
-  var SETTINGS_JS = '/nomad-settings.js?v=2';
+  var SETTINGS_JS = '/nomad-settings.js?v=3';
   var loading = null;
   function openSettings(from) {
     if (!loading) {

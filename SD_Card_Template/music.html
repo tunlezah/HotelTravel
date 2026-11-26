@@ -7,14 +7,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <title>Nomad • Music</title>
 <link rel="stylesheet" href="master.css">
-<script src="/theme-boot.js?v=8"></script>
+<script src="/theme-boot.js?v=9"></script>
 <script src="/nomad-icons.js?v=1"></script>
 <script src="theme-manager.js?v=7"></script>
 <script src="/nomad-utils.js?v=54"></script>
 <style>
   /* dvh, not vh: 100vh on a phone includes the strip under the address bar, which hides the
      player's controls */
-  body{margin:0;padding:0;display:flex;flex-direction:column;height:100vh;height:100dvh;background:var(--bg);font-family:Inter,Arial,sans-serif;overflow:hidden;}
+  body{margin:0;padding:0;display:flex;flex-direction:column;height:100vh;height:100dvh;background:var(--bg);font-family: var(--font-primary);overflow:hidden;}
 
   /* the header is master.css's component; the player page doesn't scroll it away */
   body[data-page="music"] .nx-header{flex-shrink:0;}
@@ -29,7 +29,7 @@
   .tab-control-btn{height:34px;min-width:34px;padding:0 9px;background:var(--card);border:1px solid var(--black-alpha-10);border-radius:8px;
     color:var(--primary);font-weight:700;font-size:.82rem;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;
     white-space:nowrap;transition:background .15s,color .15s;}
-  .tab-control-btn:hover,.tab-control-btn.active{background:var(--primary);color:var(--color-white);}
+  .tab-control-btn:hover,.tab-control-btn.active{background:var(--primary);color:var(--color-on-primary);}
 
   .iframe-container{flex:1;position:relative;overflow:hidden;min-height:0;}
   .iframe-container iframe{position:absolute;top:0;left:0;width:100%;height:100%;border:none;display:none;}
@@ -50,7 +50,7 @@
   .controls{display:flex;justify-content:center;align-items:center;}
   .controls-center{display:flex;align-items:center;gap:12px;}
   .control-btn{width:42px;height:42px;display:inline-flex;align-items:center;justify-content:center;padding:0;border-radius:12px;border:0;
-    background:var(--primary);color:var(--color-white);cursor:pointer;box-shadow:0 4px 12px var(--black-alpha-6);transition:transform .1s;}
+    background:var(--primary);color:var(--color-on-primary);cursor:pointer;box-shadow:0 4px 12px var(--black-alpha-6);transition:transform .1s;}
   .control-btn:active{transform:scale(0.94);}
   .control-btn.secondary{background:var(--card);color:var(--primary);border:1px solid var(--black-alpha-10);box-shadow:none;}
   .control-btn.play{width:50px;height:50px;border-radius:50%;}
@@ -78,7 +78,7 @@
   .np-body{flex:1;min-height:0;overflow:auto;width:100%;max-width:520px;margin:0 auto;padding:4px 20px 24px;box-sizing:border-box;
     display:flex;flex-direction:column;gap:14px;}
   .np-art{width:min(58vw,260px);aspect-ratio:1;margin:2px auto 0;border-radius:22px;display:grid;place-items:center;color:var(--color-white);flex-shrink:0;
-    background:linear-gradient(145deg,var(--primary),color-mix(in srgb,var(--primary) 55%,#000));box-shadow:0 14px 34px var(--black-alpha-12);}
+    background:linear-gradient(145deg,var(--primary),var(--color-primary-strong));box-shadow:0 14px 34px var(--black-alpha-12);}
   .np-art svg{width:34%;height:34%;opacity:.9;}
   @media (max-height:600px){ .np-art{width:min(26vh,130px);border-radius:16px;} }
   .np-text{text-align:center;min-width:0;}
@@ -91,11 +91,11 @@
   .np-controls .control-btn.play{width:64px;height:64px;}
   .np-controls .control-btn:not(.play){width:46px;height:46px;}
   .np-controls .control-btn.edge{width:40px;height:40px;}
-  .np-controls .control-btn.secondary.on{background:var(--primary);color:#fff;border-color:var(--primary);}
+  .np-controls .control-btn.secondary.on{background:var(--primary);color:var(--color-on-primary);border-color:var(--primary);}
   .np-pills{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;}
   .np-pill{height:36px;padding:0 14px;border-radius:18px;border:1px solid var(--black-alpha-10);background:var(--card);color:var(--text);
     font:inherit;font-size:.86rem;font-weight:700;display:inline-flex;align-items:center;gap:6px;cursor:pointer;}
-  .np-pill.on{background:var(--primary);color:var(--color-white);border-color:transparent;}
+  .np-pill.on{background:var(--primary);color:var(--color-on-primary);border-color:transparent;}
   .np-panel{background:var(--card);border:1px solid var(--black-alpha-6);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:12px;}
   .np-panel[hidden]{display:none;}
   .snd-row{display:flex;align-items:center;gap:12px;}
@@ -105,7 +105,7 @@
   .snd-presets{display:flex;gap:6px;flex-wrap:wrap;}
   .snd-presets button{height:30px;padding:0 10px;border-radius:15px;border:1px solid var(--black-alpha-10);background:transparent;color:var(--text);
     font:inherit;font-size:.78rem;font-weight:700;cursor:pointer;}
-  .snd-presets button.on{background:var(--primary);color:var(--color-white);border-color:transparent;}
+  .snd-presets button.on{background:var(--primary);color:var(--color-on-primary);border-color:transparent;}
   .snd-band{display:grid;grid-template-columns:52px 1fr 44px;align-items:center;gap:8px;font-size:.76rem;font-weight:700;color:var(--muted);}
   .snd-band input{width:100%;accent-color:var(--primary);}
   .snd-band b{text-align:right;color:var(--text);font-variant-numeric:tabular-nums;}
@@ -131,7 +131,7 @@
     left:50%;
     transform:translateX(-50%);
     background:var(--primary);
-    color:var(--color-white);
+    color:var(--color-on-primary);
     padding:12px 24px;
     border-radius:8px;
     font-weight:700;
@@ -152,7 +152,7 @@
     left:50%;
     transform:translateX(-50%);
     background:var(--primary);
-    color:var(--color-white);
+    color:var(--color-on-primary);
     padding:12px 20px;
     border-radius:8px;
     font-weight:700;

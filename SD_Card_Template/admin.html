@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
     <link rel="stylesheet" href="/master.css">
-    <script src="/theme-boot.js?v=8"></script>
+    <script src="/theme-boot.js?v=9"></script>
 <script src="/nomad-icons.js?v=1"></script>
   <meta charset="UTF-8">
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
@@ -140,7 +140,7 @@
 
     .btn-primary {
       background: var(--primary);
-      color: white;
+      color:var(--color-on-primary);
     }
 
     .btn-success {
@@ -262,7 +262,7 @@
     .form-control:focus {
       outline: none;
       border-color: var(--primary);
-      box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+      box-shadow: var(--focus-ring);
     }
 
     /* brightness slider - the blue fill is a gradient JS sets on the background directly
@@ -712,7 +712,11 @@
   /* the top: header and sections in one block */
   .adm-top{position:sticky;top:0;z-index:50;background:var(--primary);box-shadow:0 2px 10px rgba(0,0,0,.12);}
   header.adm-header{position:static;box-shadow:none;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;
-    padding:6px 12px;min-height:0;height:44px;box-sizing:border-box;max-width:1200px;margin:0 auto;}
+    padding:6px 12px;min-height:0;height:52px;box-sizing:border-box;max-width:1200px;margin:0 auto;}
+  .adm-head-right{align-items:center;}
+  .adm-head-right .nx-btn{width:40px;height:40px;}
+  .adm-theme-note{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+  .adm-theme-note p{margin:0;flex:1 1 260px;color:var(--muted);font-size:.9rem;}
   header.adm-header h1{display:block;margin:0;font-size:1.05rem;font-weight:800;flex:1;white-space:nowrap;}
   header.adm-header .menu-button{width:auto;order:-1;padding:5px 11px;font-size:.85rem;font-weight:700;white-space:nowrap;border-radius:999px;}
   .adm-head-right{display:flex;gap:6px;}
@@ -723,7 +727,7 @@
   .adm-tabs::-webkit-scrollbar{display:none;}
   .adm-tabs button{flex:0 0 auto;border:0;background:rgba(255,255,255,.14);color:var(--header-text,#fff);border-radius:999px;padding:6px 13px;
     font-weight:700;font-size:.85rem;cursor:pointer;opacity:.85;}
-  .adm-tabs button.active{background:#fff;color:var(--primary);opacity:1;}
+  .adm-tabs button.active{background:var(--color-on-primary);color:var(--color-primary);opacity:1;}
 
   /* the sections */
   .container{padding:var(--adm-gap);}
@@ -743,7 +747,7 @@
   .adm-sections .btn,.adm-safe .btn{min-height:var(--adm-ctl);padding:0 14px;border-radius:10px;font-size:.88rem;font-weight:700;justify-content:center;width:auto;}
   .adm-sections .btn-secondary,.adm-safe .btn-secondary{background:var(--card-bg);color:var(--text);border:1px solid var(--card-border);}
   .adm-sections .btn-secondary:hover,.adm-safe .btn-secondary:hover{border-color:var(--primary);color:var(--primary);}
-  .adm-sections .btn-danger{background:var(--card-bg);color:#e5484d;border:1px solid color-mix(in srgb,#e5484d 45%,transparent);}
+  .adm-sections .btn-danger{background:var(--card-bg);color:#e5484d;border:1px solid rgba(229, 72, 77, 0.45);}
   .adm-sections .btn-danger:hover{background:#e5484d;color:#fff;}
   .adm-sections .card > .btn{width:100%;}
   .adm-sections .toggle-switch{width:46px;height:26px;flex:0 0 auto;}
@@ -753,8 +757,8 @@
   .adm-hint{font-size:.8rem;color:var(--muted);margin:0 0 10px;line-height:1.45;}
   .adm-msg{font-size:.8rem;color:var(--muted);margin-top:8px;}
   .adm-msg:empty{display:none;}
-  .adm-safe{margin:0 0 14px;padding:12px 14px;border-radius:12px;border:1px solid color-mix(in srgb,#f59e0b 60%,var(--card-border));
-    background:color-mix(in srgb,#f59e0b 12%,var(--card-bg, var(--bg)));display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;}
+  .adm-safe{margin:0 0 14px;padding:12px 14px;border-radius:12px;border:1px solid rgba(245, 158, 11, 0.6);
+    background:rgba(245, 158, 11, 0.12);display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;}
   .adm-safe[hidden]{display:none;}
   .adm-safe b{display:block;}
   .adm-safe span{display:block;font-size:.85rem;color:var(--muted);margin-top:2px;}
@@ -811,7 +815,7 @@
   .adm-seg-row{display:flex;align-items:center;gap:10px;}
   .adm-seg{flex:1;display:flex;background:var(--bg);border:1px solid var(--card-border);border-radius:10px;padding:3px;gap:3px;}
   .adm-sections .adm-seg .btn{flex:1;min-height:32px;border:0;background:none;color:var(--muted);border-radius:8px;}
-  .adm-sections .adm-seg .btn.btn-primary{background:var(--primary);color:#fff;}
+  .adm-sections .adm-seg .btn.btn-primary{background:var(--primary);color:var(--color-on-primary);}
   .adm-swatch{width:40px;height:40px;flex:0 0 40px;border:1px solid var(--card-border);border-radius:50%;padding:0;cursor:pointer;
     overflow:hidden;-webkit-appearance:none;appearance:none;background:none;}
   .adm-swatch::-webkit-color-swatch-wrapper{padding:0;}
@@ -825,9 +829,9 @@
   .adm-stat .k{display:block;font-size:.66rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700;}
   .adm-stat .v{display:block;font-weight:800;font-size:.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   /* firmware: marked as the risky one */
-  .adm-sections .card.adm-risky{border-color:color-mix(in srgb,#f59e0b 55%,var(--card-border));}
+  .adm-sections .card.adm-risky{border-color:rgba(245, 158, 11, 0.55);}
   .adm-risk{font-size:.8rem;line-height:1.45;margin:8px 0 10px;padding:8px 10px;border-radius:10px;
-    background:color-mix(in srgb,#f59e0b 12%,transparent);color:var(--text);}
+    background:rgba(245, 158, 11, 0.12);color:var(--text);}
   #fw-actions .adm-check{margin-top:2px;}
   /* popups (the WiFi QR code) */
   .adm-pop{position:fixed;top:0;right:0;bottom:0;left:0;inset:0;z-index:9000;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;}
@@ -838,7 +842,7 @@
   .adm-pop-card h2{margin:0;font-size:1rem;font-weight:800;flex:1;}
   .adm-pop .btn{min-height:38px;padding:0 14px;border-radius:10px;font-size:.88rem;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;}
   .adm-pop .btn-secondary{background:var(--card-bg,var(--card));color:var(--text);border:1px solid var(--card-border);}
-  .adm-pop .btn-primary{background:var(--primary);color:#fff;border:1px solid var(--primary);}
+  .adm-pop .btn-primary{background:var(--primary);color:var(--color-on-primary);border:1px solid var(--primary);}
   .adm-pop .btn.adm-ic{width:38px;padding:0;}
   .adm-pop .adm-ic svg{width:17px;height:17px;}
   .adm-pop .adm-seg{display:flex;gap:3px;padding:3px;border-radius:10px;background:var(--bg);border:1px solid var(--card-border);}
@@ -869,22 +873,22 @@
   .adm-facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0 4px;font-size:.84rem;}
   .adm-facts dt{color:var(--muted);font-weight:600;}
   .adm-facts dd{margin:0;font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere;}
-  .adm-badge.good{background:color-mix(in srgb,#16a34a 16%,transparent);color:#16a34a;}
-  .adm-badge.warn{background:color-mix(in srgb,#f59e0b 20%,transparent);color:#b45309;}
-  .adm-badge.bad{background:color-mix(in srgb,#e5484d 18%,transparent);color:#e5484d;}
+  .adm-badge.good{background:rgba(22, 163, 74, 0.16);color:#16a34a;}
+  .adm-badge.warn{background:rgba(245, 158, 11, 0.2);color:#b45309;}
+  .adm-badge.bad{background:rgba(229, 72, 77, 0.18);color:#e5484d;}
   body.dark .adm-badge.warn{color:#fbbf24;}
   /* activity */
   .act-list{display:flex;flex-direction:column;gap:8px;}
   .act-row{border:1px solid var(--card-border);border-radius:12px;padding:10px 12px;display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;}
   .act-title{font-weight:700;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .act-sub{grid-column:1 / -1;font-size:.76rem;color:var(--muted);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .act-bar{grid-column:1 / -1;height:6px;border-radius:999px;background:color-mix(in srgb,var(--muted) 22%,transparent);overflow:hidden;}
+  .act-bar{grid-column:1 / -1;height:6px;border-radius:999px;background:rgba(128, 128, 140, 0.22);overflow:hidden;}
   .act-bar > i{display:block;height:100%;background:var(--primary);border-radius:999px;transition:width .6s;}
   .act-meta{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:.76rem;color:var(--muted);font-variant-numeric:tabular-nums;}
   .act-state{font-size:.72rem;font-weight:800;padding:2px 8px;border-radius:999px;white-space:nowrap;}
-  .act-state.on{background:color-mix(in srgb,#16a34a 16%,transparent);color:#16a34a;}
-  .act-state.idle{background:color-mix(in srgb,var(--muted) 18%,transparent);color:var(--muted);}
-  .act-state.stopped{background:color-mix(in srgb,#e5484d 16%,transparent);color:#e5484d;}
+  .act-state.on{background:rgba(22, 163, 74, 0.16);color:#16a34a;}
+  .act-state.idle{background:rgba(128, 128, 140, 0.18);color:var(--muted);}
+  .act-state.stopped{background:rgba(229, 72, 77, 0.16);color:#e5484d;}
   .act-actions{grid-column:1 / -1;display:flex;justify-content:flex-end;gap:6px;}
   .adm-sections .act-actions .btn{min-height:32px;padding:0 12px;font-size:.8rem;}
   /* pages: a row a page, a box per thing it can do */
@@ -893,7 +897,7 @@
   .perm-table th:first-child,.perm-table td:first-child{text-align:left;}
   .perm-table td{padding:6px 2px;border-top:1px solid var(--card-border);text-align:center;}
   .perm-table td:first-child{font-weight:600;}
-  .perm-table .perm-all td{font-weight:800;color:var(--primary);border-top:0;background:color-mix(in srgb,var(--primary) 6%,transparent);}
+  .perm-table .perm-all td{font-weight:800;color:var(--primary);border-top:0;background:rgba(var(--primary-rgb), 0.06);}
   .perm-table .perm-all td:first-child{border-radius:8px 0 0 8px;padding-left:8px;}
   .perm-table .perm-all td:last-child{border-radius:0 8px 8px 0;}
   .perm-table .na{color:var(--muted);opacity:.45;}
@@ -1006,6 +1010,8 @@
       <div class="adm-head-right">
         <button id="cpu-temp" class="adm-chip" title="Temperature">--&deg;C</button>
         <button id="account-btn" class="adm-chip" hidden onclick="showSection('device')">Signed in</button>
+        <button type="button" class="nx-btn" data-nomad="theme" aria-label="Dark mode" aria-pressed="false" title="Light or dark"><span class="nx-ic nx-ic-sun" aria-hidden="true"></span><span class="nx-ic nx-ic-moon" aria-hidden="true"></span></button>
+        <button type="button" class="nx-btn" data-nomad="settings" aria-label="Appearance and settings" aria-haspopup="dialog" title="Appearance and settings"><span class="nx-ic nx-ic-gear" aria-hidden="true"></span></button>
       </div>
     </header>
     <nav class="adm-tabs" id="adm-tabs" aria-label="Admin sections">
@@ -1344,6 +1350,13 @@
         <div id="nf-host" class="nf-host"></div>
       </div>
 
+      <!-- the Appearance panel (the header's gear) does this for everyone now; the old
+           editor stays below until it is retired -->
+      <div class="card adm-theme-note" data-sec="theme">
+        <p>Everyone can pick their own look from the gear in the header. To set the look every device starts with, pick it there and press <b>Save as everyone's default</b>, or use the editor below.</p>
+        <button type="button" class="btn btn-primary" data-nomad="settings" aria-haspopup="dialog">Open Appearance</button>
+      </div>
+
       <!-- theme editor at its full height, no scroll of its own -->
       <div class="adm-wide adm-bare" data-sec="theme">
         <iframe id="theme-iframe" data-src="/theme-customization-ui.html?embed=1" title="Theme" class="adm-theme-frame" scrolling="no"></iframe>
@@ -1371,7 +1384,7 @@
 
   <!-- version query busts the firmware's max-age file caching (bump when admin.js changes) -->
   <script src="/nomad-utils.js?v=54"></script>
-  <script src="/assets/nomad-files.js?v=5"></script>
+  <script src="/assets/nomad-files.js?v=6"></script>
   <script src="/assets/nomad-crypto.js?v=1"></script>
   <script src="admin.js?v=65"></script>
 </body>

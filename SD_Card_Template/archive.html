@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0" />
 <title>Nomad • Archive</title>
 <link rel="stylesheet" href="/master.css">
-<script src="/theme-boot.js?v=8"></script>
+<script src="/theme-boot.js?v=9"></script>
 <script src="/theme-manager.js?v=7"></script>
 <script src="/nomad-icons.js?v=1"></script>
 <script src="/nomad-utils.js?v=54"></script>
@@ -123,7 +123,7 @@ main {
 }
 .zim-row .meta .tag {
   background: var(--primary);
-  color: #fff;
+  color:var(--color-on-primary);
   padding: 2px 8px;
   border-radius: 10px;
   font-size: 0.72rem;
@@ -166,7 +166,7 @@ main {
   white-space: nowrap;
   transition: background 0.2s, color 0.2s;
 }
-#reader-back-btn:hover { background: var(--primary) !important; color: white !important; }
+#reader-back-btn:hover { background: var(--primary) !important; color:var(--color-on-primary) !important; }
 
 #article-title {
   flex: 1;
@@ -348,7 +348,7 @@ main {
   cursor: pointer;
   transition: background 0.15s;
 }
-.nav-btn:hover { background: var(--primary); color: #fff; }
+.nav-btn:hover { background: var(--primary); color:var(--color-on-primary); }
 .nav-btn:disabled { opacity: 0.3; cursor: not-allowed; }
 
 @media (max-width: 600px) {

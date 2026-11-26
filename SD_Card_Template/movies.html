@@ -9,9 +9,9 @@
 <title>Nomad • Movies</title>
 <link rel="stylesheet" href="/assets/plyr.css" />
 <link rel="stylesheet" href="/master.css">
-<script src="/theme-boot.js?v=8"></script>
+<script src="/theme-boot.js?v=9"></script>
 <script src="/nomad-icons.js?v=1"></script>
-<script src="/assets/nomad-marks.js?v=1"></script>
+<script src="/assets/nomad-marks.js?v=2"></script>
 <script src="/nomad-utils.js?v=54"></script>
 <script>document.addEventListener('DOMContentLoaded', () => NomadPlyr.ready());</script>
 <script src="/assets/plyr.min.js"></script>
@@ -49,7 +49,7 @@
   }
   .toolbar input[type="search"]{flex:1 1 220px;padding:.5rem .75rem;border:1px solid var(--line);border-radius:var(--radius);font-size:0.95rem;background:var(--card);color:var(--text)}
   .toolbar select, .toolbar .view-btn{padding:.48rem .7rem;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:var(--radius);font-size:0.9rem;cursor:pointer}
-  .view-btn.active{background:var(--primary);color:var(--color-white);border-color:var(--primary-dark);}
+  .view-btn.active{background:var(--primary);color:var(--color-on-primary);border-color:var(--primary-dark);}
 
   main{flex:1;display:flex;flex-direction:column;max-width:1200px;width:100%;margin:0 auto;padding:1rem}
   .grid-wrapper{flex:1;overflow-y:auto;padding-bottom:12px}
@@ -115,7 +115,7 @@
   .modal button { width:100%; font-weight:600; }
   .modal button:not(.cancel):not(.secondary) {
     background:var(--primary);
-    color:var(--color-white);
+    color:var(--color-on-primary);
   }
   /* resume = outlined accent, download/cancel = outlined muted. tokens flip for dark on their own */
   .modal button.secondary { background:transparent; color:var(--primary); border:1px solid var(--primary); }
@@ -144,7 +144,7 @@
     border-radius:var(--radius);
     cursor:pointer;
     background:var(--primary);
-    color:var(--color-white);
+    color:var(--color-on-primary);
     transition:filter .18s ease;
   }
   .video-modal-content .close-btn:hover { filter:brightness(0.96); }
@@ -254,15 +254,6 @@ const THEME_KEY = 'nomad_dark_mode';
 function applyThemeFlag(dark){
   if(dark) document.body.classList.add('dark');
   else document.body.classList.remove('dark');
-
-  // Keep search readable: enforce white bg + black text (menu wants this behavior)
-  const search = document.querySelector('.search-input');
-  if(search){
-    try {
-      search.style.background = '#fff';
-      search.style.color = '#000';
-    } catch(e){ /* ignore style errors */ }
-  }
 
   // Resume badges - same style for both themes
   document.querySelectorAll('.badge-resume').forEach(b => {

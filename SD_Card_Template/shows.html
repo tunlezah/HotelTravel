@@ -8,9 +8,9 @@
 <title>Nomad • Shows</title>
 <link rel="stylesheet" href="/assets/plyr.css" />
 <link rel="stylesheet" href="/master.css">
-<script src="/theme-boot.js?v=8"></script>
+<script src="/theme-boot.js?v=9"></script>
 <script src="/nomad-icons.js?v=1"></script>
-<script src="/assets/nomad-marks.js?v=1"></script>
+<script src="/assets/nomad-marks.js?v=2"></script>
 <script src="/nomad-utils.js?v=54"></script>
 <script>document.addEventListener('DOMContentLoaded', () => NomadPlyr.ready());</script>
 <script src="/assets/plyr.min.js"></script>
@@ -38,7 +38,7 @@
   }
   .toolbar input[type="search"]{flex:1 1 220px;padding:.5rem .75rem;border:1px solid var(--line);border-radius:var(--radius);font-size:0.95rem;background:var(--card);color:var(--text)}
   .toolbar select, .toolbar .view-btn{padding:.48rem .7rem;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:var(--radius);font-size:0.9rem;cursor:pointer}
-  .view-btn.active{background:var(--primary);color:var(--color-white);border-color:var(--primary-dark);}
+  .view-btn.active{background:var(--primary);color:var(--color-on-primary);border-color:var(--primary-dark);}
 
   main{flex:1;display:flex;flex-direction:column;max-width:1200px;width:100%;margin:0 auto;padding:1rem}
   .grid-wrapper{flex:1;overflow-y:auto;padding-bottom:12px}
@@ -91,7 +91,7 @@
   }
 
   .modal button,.episode-modal button,.video-modal button{padding:10px 12px;font-size:0.98rem;border-radius:var(--radius);border:0;cursor:pointer}
-  .modal button:not(.cancel):not(.secondary){background:var(--primary);color:var(--color-white);width:100%}
+  .modal button:not(.cancel):not(.secondary){background:var(--primary);color:var(--color-on-primary);width:100%}
   .modal button.secondary{background:transparent;color:var(--primary);border:1px solid var(--primary);width:100%}
   .modal button.cancel{background:transparent;color:var(--text);border:1px solid var(--line);width:100%}
   /* action modal: even spacing between stacked buttons (like movies/books). scoped to #actionModal so the episode picker is untouched */
@@ -103,7 +103,7 @@
   .episode-modal button.cancel{background:var(--card);color:var(--text);border:1px solid var(--line);width:100%}
   .episode-list{max-height:60vh;overflow-y:auto;text-align:left;padding:6px}
   .episode-list .ep-row{display:flex;align-items:center;gap:6px;padding:6px;border-bottom:1px solid var(--line)}
-  .episode-list .ep-row button{flex:1;background:var(--primary);border:0;color:var(--color-white);text-align:center;padding:8px;border-radius:var(--radius);cursor:pointer;font-weight:700;font-size:0.95rem}
+  .episode-list .ep-row button{flex:1;background:var(--primary);border:0;color:var(--color-on-primary);text-align:center;padding:8px;border-radius:var(--radius);cursor:pointer;font-weight:700;font-size:0.95rem}
   /* how far along each episode is. currentColor, so it reads on the light and dark buttons alike */
   .episode-list .ep-row button{position:relative;overflow:hidden;display:flex;align-items:center;gap:8px;text-align:left;min-height:40px}
   .ep-row .ep-name{flex:1;min-width:0}
@@ -113,7 +113,7 @@
   .ep-row .ep-bar i{position:relative;display:block;height:100%;background:currentColor}
   .ep-row.watched .ep-name{opacity:.7}
   #episodeResumeBanner .banner-done{display:flex;align-items:center;justify-content:center;gap:6px;font-weight:600;opacity:.8}
-  .season-toggle{display:flex;align-items:center;justify-content:space-between;padding:8px;background:var(--primary);color:var(--color-white);border-radius:var(--radius);margin:6px 0;cursor:pointer;font-weight:700}
+  .season-toggle{display:flex;align-items:center;justify-content:space-between;padding:8px;background:var(--primary);color:var(--color-on-primary);border-radius:var(--radius);margin:6px 0;cursor:pointer;font-weight:700}
   .season-content{padding-left:6px;padding-right:6px;margin-bottom:6px}
 
   .video-container{ width:100%; display:flex;flex-direction:column;align-items:center;gap:8px; }
@@ -127,7 +127,7 @@
     border-radius:var(--radius);
     cursor:pointer;
     background:var(--primary);
-    color:var(--color-white);
+    color:var(--color-on-primary);
     transition:filter .18s ease;
   }
   .video-actions button:hover{ filter:brightness(0.96); }
@@ -140,7 +140,7 @@
   .up-next button{ border:0; background:none; color:inherit; font:inherit; cursor:pointer; }
   .up-next .un-go{ flex:1; min-width:0; display:flex; align-items:center; gap:10px; padding:0; text-align:left; }
   .up-next .un-play{ flex:none; width:32px; height:32px; border-radius:50%; display:grid; place-items:center;
-    background:var(--primary); color:#fff; font-size:.72rem; padding-left:2px; transition:transform .15s; }
+    background:var(--primary); color:var(--color-on-primary); font-size:.72rem; padding-left:2px; transition:transform .15s; }
   .up-next .un-go:hover .un-play, .up-next .un-go:focus-visible .un-play{ transform:scale(1.08); }
   .up-next .un-txt{ min-width:0; display:flex; flex-direction:column; gap:1px; line-height:1.25; }
   .up-next .un-when{ font-size:.72rem; opacity:.75; white-space:nowrap; }
@@ -239,127 +239,10 @@ const SUB_EXTS = ['.srt','.vtt','.ass','.ssa','.sub'];
 
 const THEME_KEY = 'nomad_dark_mode';
 
+// dark or light: a class on <body>. The colours are the theme's (master.css variables, set
+// by theme-boot.js), so nothing here paints by hand any more
 function applyThemeFlag(dark){
-  try {
-    dark = !!dark;
-    // class hook 
-    document.body.classList.toggle('dark', dark);
-
-    // the page's colours come from the theme (theme-boot.js sets them on <html>)
-
-    // Keep search readable 
-    const searchEl = document.querySelector('.toolbar input[type="search"], #searchInput');
-    if(searchEl){
-      // keep highly readable for the menu UI
-      if(dark){
-        searchEl.style.background = '#071421';
-        searchEl.style.color = '#eaf6ff';
-        searchEl.style.borderColor = 'rgba(255,255,255,0.04)';
-      } else {
-        searchEl.style.background = '#fff';
-        searchEl.style.color = '#000';
-        searchEl.style.borderColor = '#d6d9e6';
-      }
-    }
-
-    // Header and toolbar surfaces
-    const header = document.querySelector('header');
-    if(header) header.style.background = '';
-    const toolbar = document.querySelector('.toolbar');
-    if(toolbar){
-      toolbar.style.background = dark ? '#0d1722' : 'var(--bg)';
-      toolbar.style.borderBottomColor = dark ? 'rgba(255,255,255,0.04)' : '#e6e9ef';
-    }
-
-    // Cards / thumbs / fallback text
-    document.querySelectorAll('.media-card').forEach(c => {
-      c.style.background = dark ? '#071421' : '#fff';
-      c.style.boxShadow = dark ? '0 8px 24px rgba(0,0,0,0.45)' : 'var(--shadow)';
-    });
-    document.querySelectorAll('.thumb-wrapper').forEach(t => {
-      t.style.background = dark ? '#08121a' : '#efeff5';
-    });
-    document.querySelectorAll('.fallback-text').forEach(f => {
-      f.style.color = dark ? '#eaf6ff' : '#06306f';
-    });
-    document.querySelectorAll('.media-thumb').forEach(img => {
-      // subtle outline in light mode, none in dark
-      img.style.outline = dark ? 'none' : '1px solid rgba(0,0,0,0.04)';
-    });
-
-    // Resume badges
-    document.querySelectorAll('.badge-resume').forEach(b => {
-      b.style.background = dark ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.6)';
-      b.style.color = '#fff';
-    });
-
-    // modal bg + text (action modal uses theme-token CSS, so it's excluded here)
-    document.querySelectorAll('.episode-modal-content, .video-modal-content').forEach(el => {
-      if(dark){
-        el.style.background = '#071722';
-        el.style.color = '#eaf6ff';
-        el.style.border = '1px solid rgba(255,255,255,0.04)';
-        el.style.boxShadow = '0 12px 44px rgba(0,0,0,0.5)';
-      } else {
-        el.style.background = '#fff';
-        el.style.color = '#111';
-        el.style.border = '0';
-        el.style.boxShadow = '0 12px 44px rgba(0,0,0,0.12)';
-      }
-    });
-
-    // Episode list and rows 
-    document.querySelectorAll('.episode-list').forEach(el => {
-      if(dark){
-        el.style.background = '#071722';
-        el.style.color = '#eaf6ff';
-        el.style.borderRadius = '8px';
-        el.style.border = '1px solid rgba(255,255,255,0.03)';
-      } else {
-        el.style.background = '';
-        el.style.color = '';
-        el.style.borderRadius = '';
-        el.style.border = '';
-      }
-    });
-    document.querySelectorAll('.episode-list .ep-row').forEach(r => {
-      r.style.background = 'transparent';
-      r.style.borderBottom = dark ? '1px solid rgba(255,255,255,0.04)' : '1px solid #f4f4f9';
-    });
-    document.querySelectorAll('.episode-list .ep-row button').forEach(b => {
-      if(dark){
-        b.style.background = '#06202b';
-        b.style.color = '#eaf6ff';
-        b.style.border = '1px solid rgba(255,255,255,0.04)';
-      } else {
-        b.style.background = 'var(--primary)';
-        b.style.color = '#fff';
-        b.style.border = '0';
-      }
-    });
-
-    // cancel/secondary buttons are styled by theme-token CSS (dynamic ones too), no JS pass needed
-
-    // Video player and title
-    const videoEl = document.getElementById('videoPlayer');
-    if(videoEl){
-      // black in both themes, it shows around a picture that doesn't fill the box
-      videoEl.style.background = '#000';
-      videoEl.style.outline = dark ? 'none' : '1px solid rgba(0,0,0,0.06)';
-    }
-    const videoTitleEl = document.getElementById('videoTitle');
-    if(videoTitleEl) videoTitleEl.style.color = dark ? '#fff' : 'var(--text, #111)';
-
-    // Resume banner styling
-    const resumeBanner = document.getElementById('episodeResumeBanner');
-    if(resumeBanner){
-      resumeBanner.style.background = dark ? 'transparent' : 'transparent';
-      resumeBanner.style.color = dark ? '#eaf6ff' : '#111';
-    }
-
-  } catch(e){
-    console.warn('applyThemeFlag error', e);
-  }
+  document.body.classList.toggle('dark', !!dark);
 }
 
 // bootstrap from storage
@@ -367,22 +250,6 @@ applyThemeFlag(window.nomadIsDark ? nomadIsDark() : false);
 window.addEventListener('nomad-dark', (ev) => applyThemeFlag(ev.detail));
 
 // another tab changing the theme reaches this page as nomad-dark too (theme-boot.js)
-
-// Re-apply theme when grid children are replaced/added (so newly created cards get inline styles)
-(function attachGridObserver(){
-  try {
-    const gridNode = document.getElementById('grid');
-    if(!gridNode) return;
-    const obs = new MutationObserver(() => {
-      applyThemeFlag(document.body.classList.contains('dark'));
-    });
-    obs.observe(gridNode, { childList: true, subtree: true });
-  } catch(e){
-    // ignore
-  }
-})();
-
-
 
 /* State */
 let shows = [];

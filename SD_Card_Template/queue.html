@@ -7,12 +7,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Queue</title>
 <link rel="stylesheet" href="master.css">
-<script src="/theme-boot.js?v=8"></script>
+<script src="/theme-boot.js?v=9"></script>
 <script src="/nomad-icons.js?v=1"></script>
 <script src="/nomad-utils.js?v=54"></script>
 <script src="theme-manager.js?v=7"></script>
 <style>
-body{margin:0;padding:0;background:var(--bg);font-family:Inter,Arial,sans-serif;}
+body{margin:0;padding:0;background:var(--bg);font-family: var(--font-primary);}
 .toolbar{background:var(--card);padding:.45rem 10px;display:flex;gap:.6rem;align-items:center;justify-content:space-between;border-bottom:1px solid var(--black-alpha-4);position:sticky;top:0;z-index:55;}
 .queue-count{color:var(--muted);font-weight:700;font-size:0.95rem;}
 .btn{padding:.45rem .65rem;border-radius:8px;border:0;background:var(--card);box-shadow:0 2px 8px var(--black-alpha-4);cursor:pointer;font-weight:700;color:var(--text);display:inline-flex;align-items:center;gap:6px;}
@@ -34,7 +34,7 @@ main{padding:8px;max-width:1200px;margin:0 auto;padding-bottom:16px;}
 .queue-context{font-size:0.85rem;color:var(--muted);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .queue-actions{display:flex;gap:6px;flex-shrink:0;}
 .queue-action-btn{width:36px;height:36px;border-radius:8px;border:1px solid var(--black-alpha-8);background:var(--card);color:var(--primary);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all 0.15s;font-weight:700;}
-.queue-action-btn:hover{background:var(--primary);color:var(--color-white);transform:scale(1.08);}
+.queue-action-btn:hover{background:var(--primary);color:var(--color-on-primary);transform:scale(1.08);}
 .queue-action-btn.danger:hover{background:var(--danger);color:var(--color-white);}
 .queue-action-btn:disabled{opacity:0.3;cursor:not-allowed;pointer-events:none;}
 /* drag by the grip to reorder (the arrows stay for anyone who'd rather tap) */

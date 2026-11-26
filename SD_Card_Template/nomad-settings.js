@@ -1,4 +1,4 @@
-// <!-- Version 2 -->
+// <!-- Version 3 -->
 /* The settings panel behind the gear in the header (master.css "The header component").
  * theme-boot.js fetches this file the first time someone opens the panel, so pages don't
  * carry it until then.
@@ -296,7 +296,13 @@
     var row = el('div', 'nxs-row'), b = el('button', 'nxs-btn', 'Use the default');
     b.type = 'button';
     b.setAttribute('data-nxs', 'default');
-    b.addEventListener('click', function () { T.useDefault(); refresh(); say('Back to ' + NAME + "'s default look."); });
+    b.addEventListener('click', function () {
+      T.useDefault();
+      refresh();
+      say('Back to ' + NAME + "'s default look.");
+      // the button is disabled now, which drops the focus: keep it in the panel
+      ui.panel.querySelector('.nxs-x').focus();
+    });
     row.appendChild(b);
     c.appendChild(row);
     if (adminHinted()) {
@@ -369,7 +375,6 @@
     panel.appendChild(head);
     panel.appendChild(body);
     back.addEventListener('click', close);
-    panel.addEventListener('keydown', onKey);
     document.body.appendChild(back);
     document.body.appendChild(panel);
     ui = { back: back, panel: panel, body: body, status: status };
@@ -424,9 +429,10 @@
     if (e.key !== 'Tab') return;
     var f = focusables();
     if (!f.length) return;
-    var first = f[0], last = f[f.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    var first = f[0], last = f[f.length - 1], at = document.activeElement;
+    if (!ui.panel.contains(at)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
   }
 
   function open(from) {
@@ -436,6 +442,8 @@
     refresh();
     ui.back.classList.add('open');
     ui.panel.classList.add('open');
+    // on the document, not the panel: a button that turns disabled drops the focus to <body>
+    document.addEventListener('keydown', onKey);
     var on = ui.panel.querySelector('input[name="nxs-mode"]:checked') || ui.panel.querySelector('.nxs-x');
     try { on.focus(); } catch (e) {}
     if (opener && opener.setAttribute) opener.setAttribute('aria-expanded', 'true');
@@ -447,6 +455,7 @@
     T.preview(null);
     ui.back.classList.remove('open');
     ui.panel.classList.remove('open');
+    document.removeEventListener('keydown', onKey);
     if (opener && opener.setAttribute) opener.setAttribute('aria-expanded', 'false');
     if (opener && opener.focus) { try { opener.focus(); } catch (e) {} }
   }

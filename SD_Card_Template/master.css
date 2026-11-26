@@ -116,6 +116,9 @@
   --progress-dark: var(--white-alpha-12);
   --time-dark: var(--muted);
   --header-text: var(--color-on-primary);
+  --thumb-bg: var(--color-surface-alt);      /* a cover's place before it loads */
+  --thumb-text: var(--color-text-muted);
+  --thumb-title: var(--color-text);
 
   /* === STATE COLORS === */
   --playing-bg: var(--primary);   /* follows the theme */
@@ -248,6 +251,9 @@ body.dark {
   --text-gray: var(--muted);
   --red: var(--danger);
   --time-dark: var(--muted);
+  --thumb-bg: var(--color-surface-alt);
+  --thumb-text: var(--color-text-muted);
+  --thumb-title: var(--color-text);
   --primary-alpha-5: rgba(var(--primary-rgb), 0.05);
   --primary-alpha-8: rgba(var(--primary-rgb), 0.08);
   --primary-alpha-10: rgba(var(--primary-rgb), 0.1);

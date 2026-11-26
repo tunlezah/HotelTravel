@@ -7,7 +7,7 @@
 <title>Nomad • Toolkit</title>
 <link rel="icon" href="/favicon.ico" type="image/x-icon">
 <link rel="stylesheet" href="/master.css">
-<script src="/theme-boot.js?v=8"></script>
+<script src="/theme-boot.js?v=9"></script>
 <script src="/theme-manager.js?v=7"></script>
 <style>
   /* Every tool runs in the page with no hardware or secure context needed, and keeps its
@@ -20,15 +20,15 @@
   .tk-tabs::-webkit-scrollbar{display:none}
   .tk-tabs button{flex:0 0 auto;border:1px solid var(--card-border);background:var(--card-bg,var(--card));color:var(--text);
     border-radius:999px;padding:8px 14px;font:inherit;font-weight:700;font-size:.88rem;cursor:pointer;white-space:nowrap}
-  .tk-tabs button.on{background:var(--primary);border-color:var(--primary);color:#fff}
+  .tk-tabs button.on{background:var(--primary);border-color:var(--primary);color:var(--color-on-primary)}
   .tk-card{background:var(--card-bg,var(--card));border:1px solid var(--card-border);border-radius:14px;padding:16px;margin-bottom:12px}
   .tk-card h2{margin:0 0 12px;font-size:1rem;font-weight:800;color:var(--text)}
   .tk-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .tk-row.end{justify-content:flex-end}
   .tk-btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--card-border);background:var(--bg);color:var(--text);
     font:inherit;font-weight:700;font-size:.95rem;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;user-select:none}
-  .tk-btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
-  .tk-btn.danger{color:#e5484d;border-color:color-mix(in srgb,#e5484d 40%,transparent)}
+  .tk-btn.primary{background:var(--primary);border-color:var(--primary);color:var(--color-on-primary)}
+  .tk-btn.danger{color:#e5484d;border-color:rgba(229, 72, 77, 0.4)}
   .tk-btn.big{min-height:64px;font-size:1.4rem;min-width:64px}
   .tk-btn.grow{flex:1}
   .tk-in{height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--card-border);background:var(--bg);color:var(--text);font:inherit;font-size:1rem;min-width:0}
@@ -41,8 +41,8 @@
 
   /* timers */
   .tm{border:1px solid var(--card-border);border-radius:12px;padding:12px;margin-bottom:10px;background:var(--bg)}
-  .tm.ring{border-color:#e5484d;box-shadow:0 0 0 3px color-mix(in srgb,#e5484d 30%,transparent);animation:tk-ring .6s steps(2) infinite}
-  @keyframes tk-ring{50%{background:color-mix(in srgb,#e5484d 14%,var(--bg))}}
+  .tm.ring{border-color:#e5484d;box-shadow:0 0 0 3px rgba(229, 72, 77, 0.3);animation:tk-ring .6s steps(2) infinite}
+  @keyframes tk-ring{50%{background:rgba(229, 72, 77, 0.14)}}
   .tm-top{display:flex;gap:8px;align-items:center}
   .tm-top .tk-in{flex:1}
   .tm-time{font-size:2.4rem;font-weight:800;font-variant-numeric:tabular-nums;text-align:center;margin:8px 0}
@@ -74,7 +74,7 @@
   .die.roll{animation:tk-roll .35s ease-out}
   @keyframes tk-roll{0%{transform:rotate(-25deg) scale(.8)}100%{transform:none}}
   .coin{width:130px;height:130px;border-radius:50%;margin:10px auto 14px;display:grid;place-items:center;font-size:1.3rem;font-weight:800;
-    background:color-mix(in srgb,#f5b301 75%,var(--bg));color:#3b2a00;border:4px solid color-mix(in srgb,#b37f00 80%,transparent)}
+    background:rgba(245, 179, 1, 0.75);color:#3b2a00;border:4px solid rgba(179, 127, 0, 0.8)}
   .coin.flip{animation:tk-flip .6s ease-out}
   @keyframes tk-flip{0%{transform:rotateY(0)}100%{transform:rotateY(1080deg)}}
   .cards{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:12px 0;min-height:96px}
@@ -103,12 +103,12 @@
   .calc-out .val{font-size:2.2rem;font-weight:800;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
   .keys{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
   .keys button{min-height:58px;border-radius:12px;border:1px solid var(--card-border);background:var(--bg);color:var(--text);font:inherit;font-size:1.3rem;font-weight:700;cursor:pointer}
-  .keys button.op{background:color-mix(in srgb,var(--primary) 14%,var(--bg));color:var(--primary)}
-  .keys button.eq{background:var(--primary);color:#fff;border-color:var(--primary)}
+  .keys button.op{background:var(--color-primary-soft);color:var(--primary)}
+  .keys button.eq{background:var(--primary);color:var(--color-on-primary);border-color:var(--primary)}
 
   /* metronome */
   .beats{display:flex;gap:10px;justify-content:center;margin:14px 0}
-  .beat{width:22px;height:22px;border-radius:50%;background:color-mix(in srgb,var(--muted) 30%,transparent)}
+  .beat{width:22px;height:22px;border-radius:50%;background:rgba(128, 128, 140, 0.3)}
   .beat.on{background:var(--primary)}
   .beat.first.on{background:#e5484d}
   input[type=range].tk-range{width:100%;accent-color:var(--primary)}
