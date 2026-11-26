@@ -1960,7 +1960,10 @@ const NomadUpdate = {
       // no cookies and no Referer: the update site needn't learn this Nomad's address
       const ctl = new AbortController();
       const t = setTimeout(() => ctl.abort(), 10000);
-      const r = await fetch(this.manifestUrl, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal });
+      // ?t= misses the site's 10-minute cache: right after a channel moves, a stale list would
+      // name files the site no longer has (file URLs resolve against the list's path, not its query)
+      const listUrl = this.manifestUrl + (this.manifestUrl.includes('?') ? '&' : '?') + 't=' + Date.now();
+      const r = await fetch(listUrl, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal });
       clearTimeout(t);
       if (!r.ok) throw new Error('HTTP ' + r.status);
       buf = await r.arrayBuffer();   // the exact bytes: text() could change them

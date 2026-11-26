@@ -36,7 +36,7 @@ let siteHits = [];
 const site = createServer((req, res) => {
   siteHits.push({ url: req.url, cookie: req.headers.cookie || '', referer: req.headers.referer || '' });
   const h = { 'access-control-allow-origin': '*' };      // as GitHub Pages sends
-  if (req.url === '/update/v1/stable/ui-manifest.txt') { res.writeHead(200, Object.assign(h, { 'content-type': 'text/plain' })); return res.end(LIST); }
+  if (req.url.split('?')[0] === '/update/v1/stable/ui-manifest.txt') { res.writeHead(200, Object.assign(h, { 'content-type': 'text/plain' })); return res.end(LIST); }
   const m = /^\/update\/v1\/ui\/5\.1\/(.*)$/.exec(req.url);
   const p = m && '/' + decodeURIComponent(m[1]);
   if (p && FILES[p]) { res.writeHead(200, h); return res.end(FILES[p]); }
@@ -122,6 +122,7 @@ async function open() {
   check(staged.every((s) => s.admin === '1'), 'stage requests carry the sign-in header');
   check(committed, 'committed');
   check(siteHits.length > 0 && siteHits.every((h) => !h.cookie && !h.referer), 'no cookie and no Referer to the update site');
+  check(siteHits.some((h) => /ui-manifest\.txt\?t=\d+/.test(h.url)), 'the list is fetched past the site cache (?t=)');
   await ctx.close();
 }
 {
