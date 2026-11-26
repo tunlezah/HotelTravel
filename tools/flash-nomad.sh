@@ -37,37 +37,37 @@ find_port() {
 }
 PORT="${3:-$(find_port || true)}"
 
-FQBN="esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB"
-USBC_FLAG=""
-[ "$USBC" = "1" ] && USBC_FLAG=" -DBOARD_USB_C=1"
-CLI="${ARDUINO_CLI:-$(command -v arduino-cli || true)}"
-CORE="$HOME/.arduino15/packages/esp32/hardware/esp32/3.3.3"
-ESPTOOL="$HOME/.arduino15/packages/esp32/tools/esptool_py/5.1.0/esptool"
+BOARD=s3-usba
+[ "$USBC" = "1" ] && BOARD=s3-usbc
+DIST="$BUILD/dist"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
-[ -x "$CLI" ] || { echo "arduino-cli not found (put it on PATH or set ARDUINO_CLI=)" >&2; exit 1; }
-[ -x "$ESPTOOL" ] || { echo "esptool not at $ESPTOOL" >&2; exit 1; }
 [ -n "$PORT" ] && [ -c "$PORT" ] || { echo "no Espressif device found (looked for USB 303a:1001 on /dev/ttyACM* and /dev/ttyUSB*)" >&2; exit 1; }
 echo "==> port $PORT"
 
 echo "==> compile ($([ "$USBC" = 1 ] && echo 'USB-C / 1.47B, backlight GPIO 46' || echo 'USB-A / 1.47, backlight GPIO 48'))"
-# NOMAD_LIBS=dir: use the libraries in dir ahead of the installed ones
-LIBARG=(); [ -n "${NOMAD_LIBS:-}" ] && LIBARG=(--libraries "$NOMAD_LIBS")
-"$CLI" compile "${LIBARG[@]}" --fqbn "$FQBN" --build-path "$BUILD" \
-  --build-property "compiler.cpp.extra_flags=-DLV_CONF_INCLUDE_SIMPLE -I$SKETCH$USBC_FLAG" \
-  --build-property "compiler.c.extra_flags=-DLV_CONF_INCLUDE_SIMPLE -I$SKETCH$USBC_FLAG" \
-  "$SKETCH"
+# tools/build.sh: the pinned toolchain (fetched and checked on first use), an incremental dev
+# build of the working tree, outputs in $DIST. NOMAD_LIBS=dir still works, as an unpinned build
+# against your own arduino-cli and libraries (--no-profile).
+EXTRA=()
+[ -n "${NOMAD_LIBS:-}" ] && EXTRA=(--no-profile)
+"$HERE/build.sh" --board "$BOARD" --sketch "$SKETCH" --build-dir "$BUILD" --out "$DIST" "${EXTRA[@]}"
+# shellcheck disable=SC1091  # written by build.sh: ESPTOOL, ADDR2LINE, PLATFORM
+. "$BUILD/tools.env"
+[ -x "$ESPTOOL" ] || { echo "esptool not at $ESPTOOL" >&2; exit 1; }
+APP="$(ls "$DIST"/nomad-*-"$BOARD".bin)"
+V="$(basename "$APP" "-$BOARD.bin")"
 
-NAME="$(basename "$SKETCH")"
 echo "==> flash $PORT"
-# Only the four app images. The FAT partition holding nothing of ours is left
+# Only the four app images. NVS (settings, firmware status) and the FAT partition are left
 # alone, and so is anything already on the card.
 "$ESPTOOL" --chip esp32s3 --port "$PORT" --baud 921600 \
   --before default-reset --after watchdog-reset \
   write-flash -z --flash-mode dio --flash-freq 80m --flash-size 16MB \
-  0x0     "$BUILD/$NAME.ino.bootloader.bin" \
-  0x8000  "$BUILD/$NAME.ino.partitions.bin" \
-  0xe000  "$CORE/tools/partitions/boot_app0.bin" \
-  0x10000 "$BUILD/$NAME.ino.bin"
+  0x0     "$DIST/$V-$BOARD-bootloader.bin" \
+  0x8000  "$DIST/$V-$BOARD-partitions.bin" \
+  0xe000  "$DIST/boot_app0.bin" \
+  0x10000 "$APP"
 
 echo "==> waiting for the AP (no replug needed)"
 for i in $(seq 1 20); do

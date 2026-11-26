@@ -252,6 +252,9 @@ def write_atomic(path, data):
     d = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(prefix=".nomadfw-", dir=d)
     try:
+        mask = os.umask(0)
+        os.umask(mask)
+        os.fchmod(fd, 0o666 & ~mask)     # mkstemp makes 0600; outputs are ordinary files
         os.write(fd, data)
         os.close(fd)
         os.replace(tmp, path)

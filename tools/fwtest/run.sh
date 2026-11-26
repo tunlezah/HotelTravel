@@ -34,9 +34,8 @@ lib="$cache/libmbedcrypto-3.6.3.a"
 if [ ! -f "$lib" ] || [ -n "${MBEDTLS_DIR:-}" ]; then
   lib="$cache/libmbedcrypto-$$.a"
   objs="$(mktemp -d)"
-  for f in "$mb"/library/*.c; do
-    printf '%s\n' "$f"
-  done | xargs -P "$(nproc 2>/dev/null || echo 2)" -I{} sh -c \
+  # shellcheck disable=SC2016  # the single quotes are the inner sh's script; it expands $1..$3
+  printf '%s\n' "$mb"/library/*.c | xargs -P "$(nproc 2>/dev/null || echo 2)" -I{} sh -c \
       'cc -O1 -I"$1/include" -I"$1/library" -c "$2" -o "$3/$(basename "$2" .c).o"' sh "$mb" {} "$objs"
   ar rcs "$lib" "$objs"/*.o
   rm -rf "$objs"
