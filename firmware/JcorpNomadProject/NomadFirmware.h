@@ -1,5 +1,5 @@
 // NomadFirmware.h - firmware updates without a PC: uploaded as a file from the admin page,
-// or fetched from nomadflash in WiFi Mode.
+// or fetched from the update site (NomadUpdateConfig.h) in WiFi Mode.
 //
 // The file is a .nomadfw: the app image as arduino-cli builds it, then a 512-byte trailer
 //   "NOMADFW1" | image size (u32 LE) | SHA-256 of the image | meta length (u16 LE) | meta JSON
@@ -19,7 +19,7 @@
 //   GET  /api/firmware                    what is running, what is staged, the last result (admin)
 //   POST /api/firmware/begin?size=N[&older=1]   start receiving a file of N bytes (admin)
 //   POST /api/firmware/stage?offset=O     raw body, the next piece, at most 64 KB (admin)
-//   POST /api/firmware/pull[?older=1]     fetch from nomadflash, WiFi Mode only (admin)
+//   POST /api/firmware/pull[?older=1]     fetch from the update site, WiFi Mode only (admin)
 //   POST /api/firmware/abort              drop what is staged (admin)
 //   POST /api/firmware/apply              restart into the staged firmware (admin)
 #ifndef NOMAD_FIRMWARE_H
@@ -68,7 +68,7 @@ static const size_t FW_KEY_COUNT = FW_KEYS_LISTED;
 #if NOMAD_FW_BENCH == 1
 #define NOMAD_FW_BASE "http://192.168.4.2:8981/update/v1/"
 #define NOMAD_FW_PULL_ANY_MODE 1
-#elif NOMAD_FW_BENCH == 2   // real nomadflash, bench-test channel, WiFi Mode only
+#elif NOMAD_FW_BENCH == 2   // the real update site, bench-test channel, WiFi Mode only
 #define NOMAD_FW_CHANNEL "bench-test"
 #endif
 #ifndef NOMAD_FW_BENCH_FAIL
@@ -316,28 +316,28 @@ static void fwPullWork(bool older) {
   do {
     // cache buster, so a proxy can't hand back an old list
     const String list = base + chan + "/firmware.json?t=" + String(esp_random());
-    if (!http.begin(https ? (WiFiClient &)tls : plain, list)) { err = "Couldn't reach nomadflash."; break; }
+    if (!http.begin(https ? (WiFiClient &)tls : plain, list)) { err = "Couldn't reach the update site (" NOMAD_UPDATE_SOURCE ")."; break; }
     int code = http.GET();
-    if (code != 200) { err = "nomadflash answered " + String(code) + " for the firmware list."; http.end(); break; }
+    if (code != 200) { err = "The update site answered " + String(code) + " for the firmware list."; http.end(); break; }
     DynamicJsonDocument m(4096);
     DeserializationError de = deserializeJson(m, http.getStream());
     http.end();
-    if (de) { err = "The firmware list from nomadflash is unreadable."; break; }
+    if (de) { err = "The firmware list from the update site is unreadable."; break; }
     JsonObject b = m["boards"][NOMAD_BOARD_ID];
-    if (b.isNull()) { err = "nomadflash has no firmware for this board (" NOMAD_BOARD_ID ") on the " + chan + " channel."; break; }
+    if (b.isNull()) { err = "The update site has no firmware for this board (" NOMAD_BOARD_ID ") on the " + chan + " channel."; break; }
     version = String((const char *)(b["version"] | ""));
     url = String((const char *)(b["url"] | ""));
     size = b["size"] | 0;
-    if (b["usbOnly"] | false) { err = version + " has to go on over USB, from nomadflash's Flash Firmware tab."; break; }
+    if (b["usbOnly"] | false) { err = version + " has to go on over USB: " NOMAD_FLASH_URL; break; }
     if (!older && fwCompare(version, NOMAD_FW_VERSION) <= 0) { err = "Already up to date (" NOMAD_FW_VERSION ")."; break; }
-    if (!url.length() || !size) { err = "The firmware list from nomadflash is missing the file."; break; }
+    if (!url.length() || !size) { err = "The firmware list from the update site is missing the file."; break; }
     if (!url.startsWith("http")) url = base + url;
     g_fwPullUrl = url;
-    if (!http.begin(https ? (WiFiClient &)tls : plain, url)) { err = "Couldn't reach nomadflash."; break; }
+    if (!http.begin(https ? (WiFiClient &)tls : plain, url)) { err = "Couldn't reach the update site (" NOMAD_UPDATE_SOURCE ")."; break; }
     code = http.GET();
-    if (code != 200) { err = "nomadflash answered " + String(code) + " for the firmware file."; http.end(); break; }
+    if (code != 200) { err = "The update site answered " + String(code) + " for the firmware file."; http.end(); break; }
     // a reply sent without a length (chunked) is fine: the bytes are counted and the trailer checked
-    if (http.getSize() > 0 && (uint32_t)http.getSize() != size) { err = "The firmware file isn't the size nomadflash listed."; http.end(); break; }
+    if (http.getSize() > 0 && (uint32_t)http.getSize() != size) { err = "The firmware file isn't the size the update site listed."; http.end(); break; }
     xSemaphoreTake(g_fwMx, portMAX_DELAY);
     const bool ok = fwBegin(size, older);
     if (ok) g_fw.state = FW_PULLING;
@@ -369,6 +369,16 @@ static void fwPullWork(bool older) {
       fwFail("The download stopped part way. Nothing was changed, try again.");
       xSemaphoreGive(g_fwMx);
     }
+    // The list isn't signed, the file is: it must be the version the list named, or a list
+    // could point at an older signed file ("Allow older" off) under a newer name. The slot is
+    // never booted, since apply needs FW_READY.
+    xSemaphoreTake(g_fwMx, portMAX_DELAY);
+    if (g_fw.state == FW_READY && g_fw.version != version)
+      fwFail("The file is " + g_fw.version + " but the list said " + version + ". Nothing was changed.");
+    xSemaphoreGive(g_fwMx);
+    // what the pull left of internal RAM (TLS is the big user), for the bench log
+    Serial.printf("[FW] pull done: internal free %u, largest %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
   } while (false);
   if (err.length()) {
     xSemaphoreTake(g_fwMx, portMAX_DELAY);
