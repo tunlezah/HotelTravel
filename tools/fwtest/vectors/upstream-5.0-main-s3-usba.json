@@ -1,0 +1,12 @@
+{
+ "source": "https://nomadflash.jcorptech.net/update/v1/firmware/files/s3-usba/nomad-s3-usba-5.0-7ef97018.nomadfw",
+ "fileSha256": "7ef97018b138945341a4394b17475da7a383d6b2652e200aeb4081edb10ceba5",
+ "total": 2218928,
+ "imageSha": "9dc520c6199b3106ae5bd7aa4f70c0f09c8412096f3f77b41c79968db303821e",
+ "meta": {
+  "board": "s3-usba",
+  "version": "5.0",
+  "channel": "main"
+ },
+ "signer": "upstream-key.der"
+}
