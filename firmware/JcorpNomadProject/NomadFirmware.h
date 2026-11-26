@@ -112,6 +112,7 @@ struct FwStage {
   uint8_t trailer[FW_TRAILER];
   String error;
   String version, board, channel;   // from the signed trailer, once checked
+  const char *signer = nullptr;     // the name of the key that signed it (NomadReleaseKeys.h)
 };
 static FwStage g_fw;
 static SemaphoreHandle_t g_fwMx = nullptr;
@@ -146,6 +147,15 @@ static void fwFail(const String &why) {
 
 // what a build with no key says, at the start of an upload or a pull and at the end
 static const char *const FW_NO_KEY_MSG = "This firmware build has no update key, so it can't check what it is given. Update it over USB.";
+
+// a key's short id: the first 8 bytes of SHA-256 over its DER, as hex (the SHA hardware makes
+// this microseconds). Shown so a person can compare it with the one on the release page, and
+// printed the same way by tools/nomadfw.py.
+static void fwKeyId(const NomadPubKey &k, char out[17]) {
+  uint8_t h[32];
+  mbedtls_sha256(k.der, k.len, h, 0);
+  for (int i = 0; i < 8; i++) snprintf(out + i * 2, 3, "%02x", h[i]);
+}
 
 static bool fwBegin(uint32_t total, bool older) {
   // no key: nothing could ever pass the signature check, so refuse now, before the slot is
@@ -185,11 +195,12 @@ static bool fwCheckTrailer(const uint8_t imageSha[32]) {
     case FWT_IMAGE_SHA: fwFail("The firmware doesn't match its own checksum. It was damaged on the way."); return false;
     case FWT_SIG_LEN: fwFail("The firmware isn't signed."); return false;
     case FWT_NO_KEY: fwFail(FW_NO_KEY_MSG); return false;
-    case FWT_BAD_SIG: fwFail("The signature doesn't check out. Only firmware from nomadflash can go on over the air."); return false;
+    case FWT_BAD_SIG: fwFail("The signature doesn't check out. This Nomad only takes firmware signed by " NOMAD_UPDATE_SOURCE "."); return false;
     case FWT_META_LEN:
     case FWT_META_JSON:
     default: fwFail("The firmware's description is unreadable."); return false;
   }
+  g_fw.signer = (signer >= 0 && signer < (int)FW_KEY_COUNT) ? FW_KEYS[signer].name : nullptr;
   g_fw.board = String(meta.board);
   g_fw.version = String(meta.version);
   g_fw.channel = String(meta.channel);
@@ -464,6 +475,17 @@ static void nomadFirmwareRegister(AsyncWebServer &server) {
     d["slot"] = run ? run->label : "?";
     d["spare"] = esp_ota_get_next_update_partition(nullptr) != nullptr;
     d["signed"] = FW_KEY_COUNT > 0;
+    // whose updates this Nomad takes, and each key's short id to check against the release page
+    d["source"] = NOMAD_UPDATE_SOURCE;
+    d["flash"] = NOMAD_FLASH_URL;
+    JsonArray ks = d.createNestedArray("keys");
+    for (size_t i = 0; i < FW_KEY_COUNT; i++) {
+      char id[17];
+      fwKeyId(FW_KEYS[i], id);
+      JsonObject k = ks.createNestedObject();
+      k["name"] = FW_KEYS[i].name;
+      k["id"] = id;
+    }
     d["wifiMode"] = g_staMode && WiFi.status() == WL_CONNECTED;
     d["canPull"] = FW_KEY_COUNT > 0 && (NOMAD_FW_PULL_ANY_MODE || (g_staMode && WiFi.status() == WL_CONNECTED));
     d["proving"] = g_fwProving;
@@ -475,6 +497,7 @@ static void nomadFirmwareRegister(AsyncWebServer &server) {
     if (g_fw.state == FW_READY) {
       JsonObject s = d.createNestedObject("ready");
       s["version"] = g_fw.version; s["board"] = g_fw.board; s["channel"] = g_fw.channel;
+      if (g_fw.signer) s["signer"] = g_fw.signer;
     }
     Preferences p;
     if (p.begin("nomadfw", true)) {

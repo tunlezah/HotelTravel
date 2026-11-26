@@ -260,6 +260,12 @@ static String supportJson() {
   d["version"] = NOMAD_FW_VERSION;
   d["board"] = NOMAD_BOARD_ID;
   d["channel"] = NOMAD_FW_CHANNEL;
+  // whose updates this Nomad takes: the site and the keys' short ids
+  d["updateBase"] = NOMAD_UPDATE_BASE;
+  {
+    JsonArray ks = d["keys"].to<JsonArray>();
+    for (size_t i = 0; i < FW_KEY_COUNT; i++) { char id[17]; fwKeyId(FW_KEYS[i], id); ks.add(id); }
+  }
   // the whole hash (esp_app_get_elf_sha256 gives only a short prefix), so a crash can be
   // matched to its build and decoded later
   const esp_app_desc_t *app = esp_app_get_description();
