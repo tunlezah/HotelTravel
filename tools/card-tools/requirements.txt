@@ -1,5 +1,10 @@
-# What Nomad-Tools needs beyond Python itself. The launchers install these into .venv
-# (a folder beside the tools) the first time, and again whenever this file changes.
+# What Nomad-Tools needs beyond Python itself. This is the list people read and edit.
+# The launchers install from requirements.lock instead: exact versions of these and of
+# everything they pull in, each with the sha256 of every published file, so pip refuses a
+# download that differs (pip's --require-hashes). They install into .venv (a folder beside
+# the tools) the first time, and again whenever the lock changes. After editing this file,
+# make the lock again, in this folder (Python 3.8 is the oldest the tools support):
+#   uv pip compile --universal --generate-hashes --python-version 3.8 requirements.txt -o requirements.lock
 osmium>=4.0        # reading OpenStreetMap extracts: directions, search, addresses, trails
 pmtiles>=3.4       # cutting map tiles out of Protomaps builds
 numpy>=1.24        # road network building
