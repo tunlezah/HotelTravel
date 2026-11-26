@@ -73,7 +73,7 @@ echo "==> waiting for the AP (no replug needed)"
 for i in $(seq 1 20); do
   sleep 5
   if nmcli -t -f SSID device wifi list ${IFACE:+ifname "$IFACE"} --rescan yes 2>/dev/null \
-       | grep -q '^Jcorp_Nomad$'; then
+       | grep -q '^Nomad$'; then
     echo "    up after $((i*5))s"; exit 0
   fi
 done

@@ -894,11 +894,22 @@ String encodeIndexName(const String &path);
 static_assert(sizeof(NOMAD_DEFAULT_AP_PASSWORD) - 1 >= 8 && sizeof(NOMAD_DEFAULT_AP_PASSWORD) - 1 <= 63,
               "NOMAD_DEFAULT_AP_PASSWORD must be 8 to 63 characters (the radio refuses anything else)");
 
+// The hotspot's default name, the one a new or reset card starts with. The admin can change
+// it; this is what the settings default, the load-time fallback and the fallback hotspot
+// use. Override in NomadLocal.h or with -DNOMAD_DEFAULT_AP_SSID='"Name"' (1 to 32 bytes).
+#ifndef NOMAD_DEFAULT_AP_SSID
+#define NOMAD_DEFAULT_AP_SSID "Nomad"
+#endif
+static_assert(sizeof(NOMAD_DEFAULT_AP_SSID) - 1 >= 1 && sizeof(NOMAD_DEFAULT_AP_SSID) - 1 <= 32,
+              "NOMAD_DEFAULT_AP_SSID must be 1 to 32 bytes (the radio refuses anything else)");
+// the original project's default name: a card still holding it gets NOMAD_DEFAULT_AP_SSID
+static const char *const NOMAD_OLD_DEFAULT_SSID = "Jcorp_Nomad";
+
 struct AdminSettings {
   String rgbMode = "off";
   String rgbColor = "#ff0000";
   String adminPassword = "";
-  String wifiSSID = "Jcorp_Nomad";
+  String wifiSSID = NOMAD_DEFAULT_AP_SSID;
   String wifiPassword = NOMAD_DEFAULT_AP_PASSWORD;
   int brightness = 100;            // percent 0-100 (screenBacklight range)
   bool autoGenerateMedia = true;   // check for new files on boot (default on)
@@ -2098,14 +2109,21 @@ bool loadSettings() {
   settings.rgbMode = doc["rgbMode"] | "off";
   settings.rgbColor = doc["rgbColor"] | "#ff0000";
   settings.adminPassword = doc["adminPassword"] | "";
-  settings.wifiSSID = doc["wifiSSID"] | "Jcorp_Nomad";
+  settings.wifiSSID = doc["wifiSSID"] | NOMAD_DEFAULT_AP_SSID;
   settings.wifiPassword = doc["wifiPassword"] | NOMAD_DEFAULT_AP_PASSWORD;
   // The page refuses these, a hand-edited or older file can still hold them, and the radio
   // will not start a hotspot with either: a name of 1-32 bytes, a password of 8-63 (or
   // none, for an open hotspot). Back to the default rather than no hotspot at all.
   if (settings.wifiSSID.length() == 0 || settings.wifiSSID.length() > 32) {
-    settings.wifiSSID = "Jcorp_Nomad";
+    settings.wifiSSID = NOMAD_DEFAULT_AP_SSID;
     g_settingsBootNote = "The hotspot name in the settings file was not usable. The default name is in use.";
+  }
+  // The original project's default name, so a card still holding it gets this build's default
+  // instead. Only in memory, like the password below: the card keeps its file until the next
+  // settings save, which writes the new name.
+  if (settings.wifiSSID == NOMAD_OLD_DEFAULT_SSID && settings.wifiSSID != NOMAD_DEFAULT_AP_SSID) {
+    settings.wifiSSID = NOMAD_DEFAULT_AP_SSID;
+    g_settingsBootNote = "The hotspot had the old default name. It is now called " NOMAD_DEFAULT_AP_SSID ".";
   }
   if (settings.wifiPassword.length() && (settings.wifiPassword.length() < 8 || settings.wifiPassword.length() > 63)) {
     settings.wifiPassword = NOMAD_DEFAULT_AP_PASSWORD;
@@ -5497,7 +5515,7 @@ void startNetwork() {
       // refused: a hotspot under the default name beats none
       Serial.println("[AP] softAP refused the saved name or password, starting with the defaults");
       g_settingsBootNote = "The hotspot would not start with the saved name and password. The defaults are in use.";
-      WiFi.softAP("Jcorp_Nomad", NOMAD_DEFAULT_AP_PASSWORD, 1, 0, MAX_CLIENTS);
+      WiFi.softAP(NOMAD_DEFAULT_AP_SSID, NOMAD_DEFAULT_AP_PASSWORD, 1, 0, MAX_CLIENTS);
     }
     {
       // Read back what the driver actually accepted rather than trusting the request.
