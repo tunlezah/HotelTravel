@@ -660,6 +660,7 @@ function blankArticleFrame(){
   const f = document.getElementById('article-frame');
   if (!f) return;
   _fullOn = false;
+  _appCtx = null;   // an app frame's reads stop being answered
   f.onload = null;
   f.removeAttribute('src');
   f.setAttribute('sandbox', 'allow-same-origin');
@@ -1226,7 +1227,7 @@ function scrollToAnchor(cdoc, frag){
 
 function setFrame(bodyHtml, preloadedCss){
   const frame = document.getElementById('article-frame');
-  _fullOn = false; frame.removeAttribute('src');
+  _fullOn = false; _appCtx = null; frame.removeAttribute('src');
   frame.setAttribute('sandbox', 'allow-same-origin');   // app mode may have widened this
   // a page with its own CSS gets a white canvas whatever the app theme says,
   // reader-dark under site CSS is how black-on-black happens
@@ -1321,29 +1322,10 @@ async function setFrameApp(html, hit, hash){
   const idx = await getIndex();
   const base = hit.url || '';
 
-  // the bridge the shim calls: path -> {buf, mime}, serialized by the shared ZIM
-  // queue like every other read. file taps open the in-archive viewer, not a download
-  window.__zimOpenFile = async (path) => {
-    try {
-      showOverlay('Opening…');
-      const target = await idx.resolveLink(hit.archiveIdx, base, path, decompressors);
-      if (!target) throw new Error('not in this archive');
-      const zim = await idx._zim(hit.archiveIdx, decompressors);
-      const content = await zim.getContentAt(target.cluster, target.blob, target.mimeType);
-      hideOverlay();
-      openZimDoc({ archiveIdx: hit.archiveIdx, title: target.title, url: target.url }, content);
-    } catch(e){
-      hideOverlay();
-      return Promise.reject(e);
-    }
-  };
-  window.__zimBridgeCallLog = [];
-  window.__zimBridge = async (path) => {
-    window.__zimBridgeCallLog.push(path);
-    const res = await idx.openResource(hit.archiveIdx, base, path, decompressors);
-    return { buf: res.data.buffer.slice(res.data.byteOffset, res.data.byteOffset + res.data.byteLength),
-             mime: res.mimeType || '' };
-  };
+  // The app runs in an opaque srcdoc frame (no allow-same-origin): its reads come here as
+  // messages (the listener below, _appCtx) and go through the shared ZIM queue like every
+  // other read. File taps open the in-archive viewer, not a download.
+  _appCtx = { idx, hit, base };
 
   showOverlay('Loading app…');
   let doc = html;
@@ -1384,6 +1366,24 @@ async function setFrameApp(html, hit, hash){
 
   // the runtime shim runs before any app code
   const shim = `<script>(function(){
+    /* the frame is opaque: storage throws there, and many apps read it at start */
+    var memStore = function(){ var d = Object.create(null), s = { getItem: function(k){ k = String(k); return k in d ? d[k] : null; },
+      setItem: function(k, v){ d[String(k)] = String(v); }, removeItem: function(k){ delete d[String(k)]; }, clear: function(){ d = Object.create(null); },
+      key: function(i){ var ks = Object.keys(d); return i >= 0 && i < ks.length ? ks[i] : null; } };
+      Object.defineProperty(s, 'length', { get: function(){ return Object.keys(d).length; } }); return s; };
+    ['localStorage', 'sessionStorage'].forEach(function(n){ try { void window[n].length; } catch(e){ try { Object.defineProperty(window, n, { value: memStore(), configurable: true, writable: true }); } catch(e2){} } });
+    /* reads go to the reader by message: this frame can't reach it any other way. Answers are
+       taken only from the reader itself, at its own origin */
+    var PARENT_ORIGIN = ${JSON.stringify(location.origin)};
+    var pending = {}, nextId = 1;
+    window.addEventListener('message', function(e){
+      if (e.source !== window.parent || e.origin !== PARENT_ORIGIN) return;
+      var d = e.data;
+      if (!d || d.nomadZim !== 1 || d.type !== 'got' || !pending[d.id]) return;
+      var p = pending[d.id]; delete pending[d.id];
+      if (d.err) p.reject(new Error(String(d.err))); else p.resolve({ buf: d.buf, mime: String(d.mime || '') });
+    });
+    var tellParent = function(m){ m.nomadZim = 1; window.parent.postMessage(m, PARENT_ORIGIN); };
     ${hash ? "try { if (location.hash !== '" + hash.replace(/'/g, "\\'") + "') location.hash = '" + hash.replace(/'/g, "\\'") + "'; } catch(e){}" : ''}
     /* a srcdoc document has no real URL, so history.pushState throws SecurityError.
        every SPA router catches that and falls back to location.replace, which walks
@@ -1413,7 +1413,13 @@ async function setFrameApp(html, hit, hash){
       if (typeof RealURL[k] === 'function') SafeURL[k] = RealURL[k].bind(RealURL);
     });
     try { window.URL = SafeURL; } catch(e){}
-    var bridge = function(path){ return window.parent.__zimBridge(path); };
+    var bridge = function(path){
+      return new Promise(function(resolve, reject){
+        var id = nextId++;
+        pending[id] = { resolve: resolve, reject: reject };
+        tellParent({ type: 'get', id: id, path: String(path) });
+      });
+    };
     var strip = function(u){
       u = String(u || '');
       if (/^(https?:)?\\/\\//i.test(u) || /^(data:|blob:)/i.test(u)) return null;
@@ -1544,18 +1550,8 @@ async function setFrameApp(html, hit, hash){
       var p = strip(href);
       if (p == null) return;
       ev.preventDefault(); ev.stopPropagation();
-      // open in the reader's own viewer; fall back to a download only if the
-      // parent could not make sense of it
-      Promise.resolve().then(function(){ return window.parent.__zimOpenFile(p); })
-      .catch(function(){
-        return bridge(p).then(function(r){
-          var url = URL.createObjectURL(new Blob([r.buf], { type: r.mime || 'application/octet-stream' }));
-          var dl = document.createElement('a');
-          dl.href = url;
-          dl.download = decodeURIComponent(p.split('/').pop() || 'file');
-          document.body.appendChild(dl); dl.click(); dl.remove();
-        });
-      }).catch(function(){});
+      // the reader opens it in its own viewer, or offers it as a download
+      tellParent({ type: 'open-file', path: p });
     }, true);
   })();<\/script>`;
 
@@ -1567,21 +1563,62 @@ async function setFrameApp(html, hit, hash){
   if (/<\/head>/i.test(doc)) doc = doc.replace(/<\/head>/i, fitTag + '</head>');
   else doc = fitTag + doc;
 
-  frame.setAttribute('sandbox', 'allow-same-origin allow-scripts allow-downloads');
-  // an app that still redirects itself renders the reader page inside the reader.
-  // bail out to something usable instead of a page with two of everything
+  // no allow-same-origin: the app is an archive's code, a stranger to Nomad (plan 6.4 §4.1.5)
+  frame.setAttribute('sandbox', 'allow-scripts allow-downloads');
+  // An app that still redirects itself would render the reader page inside the reader. The
+  // frame can't be looked into now, so loads are counted: the srcdoc is the first, and a
+  // second means the app went somewhere else. Bail out to something usable.
+  let loads = 0;
   frame.onload = function(){
-    let cdoc = null;
-    try { cdoc = frame.contentDocument; } catch(e){ return; }
-    if (!cdoc) return;
-    if (!cdoc.getElementById('zim-grid')){ fitFrameWidth(cdoc); return; }
+    if (++loads === 1) return;
     frame.onload = null;
+    _appCtx = null;
     frame.srcdoc = '<!DOCTYPE html><html><body></body></html>';
     readerNote("That page is an app that won't run offline.");
     if (_currentArchive && _currentArchive.hasList) browseArchive(_currentArchive);
   };
   frame.srcdoc = doc;
 }
+
+// The app frame's reads and file taps (setFrameApp's shim), answered only for the frame made
+// here and only while it is the live app. The bytes are the archive's own, so nothing sent
+// back is private; the buffer is transferred, not copied.
+var _appCtx = null;   // var: blankArticleFrame may run before this line is reached
+window.addEventListener('message', async (e) => {
+  const f = document.getElementById('article-frame');
+  const ctx = _appCtx;
+  if (!ctx || !f || e.source !== f.contentWindow || e.origin !== 'null') return;
+  const d = e.data;
+  if (!d || d.nomadZim !== 1 || typeof d.path !== 'string') return;
+  if (d.type === 'get') {
+    const say = (m, t) => { try { f.contentWindow.postMessage(Object.assign({ nomadZim: 1, type: 'got', id: d.id }, m), '*', t || []); } catch(err){} };
+    try {
+      const res = await ctx.idx.openResource(ctx.hit.archiveIdx, ctx.base, d.path, decompressors);
+      const buf = res.data.buffer.slice(res.data.byteOffset, res.data.byteOffset + res.data.byteLength);
+      say({ buf, mime: String(res.mimeType || '') }, [buf]);
+    } catch(err){ say({ err: 'not in this archive' }); }
+  } else if (d.type === 'open-file') {
+    try {
+      showOverlay('Opening…');
+      const target = await ctx.idx.resolveLink(ctx.hit.archiveIdx, ctx.base, d.path, decompressors);
+      if (!target) throw new Error('not in this archive');
+      const zim = await ctx.idx._zim(ctx.hit.archiveIdx, decompressors);
+      const content = await zim.getContentAt(target.cluster, target.blob, target.mimeType);
+      hideOverlay();
+      openZimDoc({ archiveIdx: ctx.hit.archiveIdx, title: target.title, url: target.url }, content);
+    } catch(err){
+      // the reader couldn't make sense of it: offer the bytes as a download instead
+      try {
+        const res = await ctx.idx.openResource(ctx.hit.archiveIdx, ctx.base, d.path, decompressors);
+        const a = document.createElement('a');
+        a.href = docBlobUrl(res.data, 'application/octet-stream');
+        a.download = decodeURIComponent(d.path.split('/').pop() || 'file');
+        document.body.appendChild(a); a.click(); a.remove();
+      } catch(err2){}
+      hideOverlay();
+    }
+  }
+});
 
 /* Resolve a clicked link to a ZIM entry and open it. Non-HTML targets route to the
    media handlers, anything unresolvable falls back to a title search */
