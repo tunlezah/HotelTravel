@@ -67,13 +67,11 @@
   const parent = (p) => { p = norm(p); const i = p.lastIndexOf('/'); return i <= 0 ? '/' : p.slice(0, i); };
   const size = (n) => !n && n !== 0 ? '' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
   const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-  function headers(extra) {
-    const h = Object.assign({}, extra || {});
-    try { const t = sessionStorage.getItem('nomad_admin_token') || localStorage.getItem('nomad_admin_token'); if (t) h['X-Admin-Token'] = t; } catch (e) {}
-    return h;
-  }
+  // the admin's sign-in (NomadAdmin, nomad-utils.js): its cookie with X-Nomad-Admin
+  function headers(extra) { return NomadAdmin.headers(extra); }
+  // a page or script, or the card's root: NomadAdmin.fetch asks for the password again first
   async function post(url, fields) {
-    const r = await fetch(url, { method: 'POST', headers: headers({ 'Content-Type': 'application/x-www-form-urlencoded' }), body: new URLSearchParams(fields) });
+    const r = await NomadAdmin.fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields) });
     let msg = '';
     try { msg = await r.text(); try { msg = JSON.parse(msg).error || msg; } catch (e) {} } catch (e) {}
     return { ok: r.ok, status: r.status, msg };

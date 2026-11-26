@@ -17,7 +17,7 @@ const hdr = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../fi
 const html = hdr.slice(hdr.indexOf('R"NOMAD(') + 8, hdr.lastIndexOf(')NOMAD"'));
 
 const CODE = '48291375';
-let codeShown = false, setBody = null, tries = 0;
+let codeShown = false, setBody = null, tries = 0, settingsAsk = null;
 const server = createServer((req, res) => {
   let body = '';
   req.on('data', (c) => { body += c; });
@@ -30,9 +30,13 @@ const server = createServer((req, res) => {
       const d = JSON.parse(new URLSearchParams(body).get('body'));
       if (d.code !== CODE) { tries++; return json(401, { error: 'Wrong code', left: 5 - tries }); }
       setBody = d;
-      return json(200, { status: 'set', token: 'ab'.repeat(32) });
+      res.setHeader('Set-Cookie', 'nomad_admin=' + 'ab'.repeat(32) + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000');
+      return json(200, { status: 'set', ok: true, kept: !!d.remember, days: 30 });
     }
-    if (req.url === '/settings') return json(200, { wifiSSID: 'Nomad', wifiPassword: 'kmpx-rtqe-wnab' });
+    if (req.url === '/settings') {
+      settingsAsk = { header: req.headers['x-nomad-admin'], cookie: req.headers.cookie || '' };
+      return json(200, { wifiSSID: 'Nomad', wifiPassword: 'kmpx-rtqe-wnab' });
+    }
     if (req.url === '/admin') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<p id=adm>admin</p>'); }
     res.writeHead(404); res.end();
   });
@@ -65,8 +69,14 @@ if (setBody) {
   const want = pbkdf2Sync('purple lantern river mug', Buffer.from(setBody.salt, 'hex'), setBody.iter, 32, 'sha256').toString('hex');
   check(setBody.key === want && setBody.iter === 10000 && setBody.salt.length === 32, 'the record is PBKDF2-SHA256 of the password, 10,000 rounds');
 }
-const stored = await page.evaluate(() => localStorage.getItem('nomad_admin_token'));
-check(stored === 'ab'.repeat(32), 'the session is kept as admin.js keeps it');
+check(!!setBody && setBody.cookie === true, 'the page asks for the session as a cookie');
+check(!!settingsAsk && settingsAsk.header === '1' && settingsAsk.cookie.includes('nomad_admin=' + 'ab'.repeat(32)),
+      'the settings check carries the cookie and X-Nomad-Admin');
+const kept = await page.evaluate(() => [localStorage.getItem('nomad_admin_token'), sessionStorage.getItem('nomad_admin_token'),
+                                         localStorage.getItem('nomad_admin_hint')]);
+check(kept[0] === null && kept[1] === null, 'no token is kept in the browser');
+check(kept[2] === '1', 'a kept sign-in leaves the hint NomadAdmin reads');
+check(await page.evaluate(() => document.cookie.indexOf('nomad_admin') < 0), 'the cookie is HttpOnly: no script reads it');
 await browser.close();
 server.close();
 console.log(`${pass} passed, ${fail} failed`);

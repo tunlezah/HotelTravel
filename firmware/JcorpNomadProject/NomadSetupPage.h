@@ -6,7 +6,7 @@
 // interface needs an admin, which would otherwise be a deadlock. Self-contained (no card
 // assets), served straight from flash with no RAM copy.
 //
-// The crypto between CRYPTO-BEGIN/END is admin.js's NomadCrypto, copied verbatim; the rules
+// The crypto between CRYPTO-BEGIN/END is assets/nomad-crypto.js's NomadCrypto, copied verbatim; the rules
 // between RULES-BEGIN/END are the same text as admin.js's. tools/setuptest checks both.
 #pragma once
 static const char kNomadSetupPage[] = R"NOMAD(<!DOCTYPE html>
@@ -193,7 +193,8 @@ function nomadPwProblem(pw, ssid, wifiPw) {
     try {
       var salt = crypto.getRandomValues(new Uint8Array(16)), iter = 10000, keep = $('keep').checked;
       var key = NomadCrypto.pbkdf2(NomadCrypto.utf8(pw), salt, iter);
-      var r = await post('/auth/setup', { code: code, salt: NomadCrypto.hex(salt), iter: iter, key: NomadCrypto.hex(key), remember: keep });
+      // the session comes back as an HttpOnly cookie no page can read (plan 6.3, D7)
+      var r = await post('/auth/setup', { code: code, salt: NomadCrypto.hex(salt), iter: iter, key: NomadCrypto.hex(key), remember: keep, cookie: true });
       var j = await r.json().catch(function () { return {}; });
       if (!r.ok) {
         $('set').disabled = false;
@@ -204,13 +205,14 @@ function nomadPwProblem(pw, ssid, wifiPw) {
         else say('Nomad said no (' + r.status + ').');
         return;
       }
+      // what NomadAdmin (nomad-utils.js) keeps: a hint that this phone signed in, never the token
       try {
-        sessionStorage.removeItem('nomad_admin_token'); localStorage.removeItem('nomad_admin_token');
-        (keep ? localStorage : sessionStorage).setItem('nomad_admin_token', j.token || '');
+        ['nomad_admin_token', 'nomad_admin_hint'].forEach(function (k) { sessionStorage.removeItem(k); localStorage.removeItem(k); });
+        (keep ? localStorage : sessionStorage).setItem('nomad_admin_hint', '1');
       } catch (e) {}
       // guests know the WiFi password: it must not be the admin password too
       try {
-        var s = await (await fetch('/settings', { cache: 'no-store', headers: { 'X-Admin-Token': j.token || '' } })).json();
+        var s = await (await fetch('/settings', { cache: 'no-store', headers: { 'X-Nomad-Admin': '1' } })).json();
         var again = nomadPwProblem(pw, s.wifiSSID, s.wifiPassword);
         if (again) { say(again + ' Set another on the admin page under Admin password.'); $('set').disabled = false; return; }
       } catch (e) {}

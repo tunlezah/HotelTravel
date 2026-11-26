@@ -104,14 +104,13 @@ const ThemeManager = {
   },
 
   // Writing the theme file needs admin (root dotfile, same rule as /config). The editor
-  // runs in the admin page, so the sign-in token is here. No admin password: no header.
+  // runs in the admin page, which signed in: its cookie goes with X-Nomad-Admin (NomadAdmin,
+  // nomad-utils.js), or this tab's token from firmware before cookies.
   adminHeaders() {
-    try {
-      const t = sessionStorage.getItem('nomad_admin_token') || localStorage.getItem('nomad_admin_token');   // kept sign-ins live in localStorage
-      return t ? { 'X-Admin-Token': t } : {};
-    } catch (e) {
-      return {};
-    }
+    if (typeof NomadAdmin !== 'undefined') return NomadAdmin.headers();
+    const h = { 'X-Nomad-Admin': '1' };
+    try { const t = sessionStorage.getItem('nomad_admin_token'); if (t) h['X-Admin-Token'] = t; } catch (e) {}
+    return h;
   },
 
   why(status) {

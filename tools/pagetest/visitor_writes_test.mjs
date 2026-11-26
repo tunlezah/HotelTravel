@@ -101,7 +101,8 @@ const browser = await chromium.launch();
   await ctx.close();
   const v2 = await browser.newPage();
   await v2.goto(base + '/files.html');
-  check(await v2.evaluate(() => Object.keys(NomadUI.authHeaders()).length === 0), 'a visitor sends no sign-in');
+  check(await v2.evaluate(() => !('X-Admin-Token' in NomadUI.authHeaders()) && !NomadUI.canUpload({ uploadsDisabled: true }, 'files')),
+        'a visitor sends no sign-in and gets no upload button');
   await v2.close();
 }
 

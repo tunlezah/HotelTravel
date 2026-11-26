@@ -2,7 +2,7 @@
 //
 //   node tools/setuptest/pagetest.mjs
 //
-// The page lives in the firmware (NomadSetupPage.h). Its CRYPTO block is admin.js's NomadCrypto
+// The page lives in the firmware (NomadSetupPage.h). Its CRYPTO block is assets/nomad-crypto.js's NomadCrypto
 // copied verbatim, so it must give the same PBKDF2 and HMAC as Python's hashlib; its RULES block
 // must be byte-identical to admin.js's (once admin.js has one).
 import { readFileSync } from 'node:fs';
@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const page = readFileSync(join(root, 'firmware/JcorpNomadProject/NomadSetupPage.h'), 'utf8');
 const adminJs = readFileSync(join(root, 'SD_Card_Template/admin.js'), 'utf8');
+// NomadCrypto moved out of admin.js into its own file (plan 6.3 step 8)
+const cryptoJs = readFileSync(join(root, 'SD_Card_Template/assets/nomad-crypto.js'), 'utf8');
 const block = (src, name) => {
   const m = src.match(new RegExp('/\\*' + name + '-BEGIN\\*/([\\s\\S]*?)/\\*' + name + '-END\\*/'));
   return m ? m[1] : null;
@@ -29,7 +31,7 @@ check(H(NomadCrypto.pbkdf2(U('passwd'), U('salt'), 1)) === '55ac046e56e3089fec16
 const k = NomadCrypto.pbkdf2(U('correct horse battery'), bytes(0, 16), 10000);
 check(H(k) === '5fe0c82de56e5fd98d1c202f10378395aaae0985130fbadd92465776c0b297f4', 'PBKDF2 at 10,000 rounds');
 check(H(NomadCrypto.hmac(k, bytes(16, 32))) === 'b0b5dce4dcd5410232ef6d137da3937e5668dec67a3efaebad128c3505478d56', 'HMAC with that key');
-check(adminJs.includes(crypto.trim()), "the page's crypto is admin.js's, verbatim");
+check(cryptoJs.includes(crypto.trim()), "the page's crypto is assets/nomad-crypto.js's, verbatim");
 
 const rules = block(page, 'RULES');
 check(rules !== null, 'the page has a RULES block');
