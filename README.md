@@ -59,6 +59,7 @@ Mk5 is mostly a stability pass. I went through the whole thing looking for ways 
   <img src="NomadMk5Update.gif" alt="Nomad's screen updating its firmware" width="280">
 </p>
 
+- **First run (this fork):** Nomad makes its own WiFi password and shows it on the screen, and the admin page stays locked until you set an admin password with a code from the screen. Before, everyone on the WiFi was admin until a password was set. A forgotten admin password is reset with the BOOT button, no PC needed.
 - **Fancy Screens:** Starting up, indexing, card scans, USB mode, card problems, updates and shutting down each get a full screen page now instead of text in the corner. Indexing shows what it's on and a live count, and a card scan draws a ring of what's on the card by type. The main page keeps its layout with cleaner text and icons. This does add a bit of load during tasks, but I deemed it manageable. 
 - **QR code to join:** The main screen can show a QR code in place of the Jcorp logo. Scan it and your phone joins the hotspot, no typing. In WiFi Mode it opens Nomad's address instead. Turn it on or off in the admin panel under Screen.
 - **Card full:** The storage bar turns red and says Card full as well as disabling uploads. Uploads also stop a little before the card fills, so settings can still save.
@@ -196,12 +197,14 @@ If you would rather not deal with the library alignment and scary software, use 
 2. Copy `/SD_Card_Template/` files onto the card. Any exFAT or FAT32 card works as-is, you only need to format if the card is brand new or broken.
 3. Place media in `/Movies`, `/Shows`, `/Books`, `/Music`, `/Gallery`, `/Files`, `/Games`, `/Cookbook`, `/Workshop`. (ZIMs, Maps and Translate packs get prepped with Nomad Tools, see below.)
 4. Insert the SD card and plug Nomad into a USB port.
-5. Connect to Wi-Fi `Nomad` (older builds called it `Jcorp_Nomad`) with the hotspot password you set before compiling. In this fork the source ships with the placeholder `CHANGEBEFORECOMPILE`. Set your own in `firmware/JcorpNomadProject/NomadLocal.h` (git ignores it) as `#define NOMAD_DEFAULT_AP_PASSWORD "your-password"`, 8 to 63 characters. Builds from the original project's browser flasher still use `password`.
-6. Open the browser interface.
-7. Open the admin panel (gear icon) → **Library index** → **Start scan**.
+5. Look at Nomad's screen: it shows its WiFi name (`Nomad`) and password, and a QR code. Scan the code with your phone's camera, or join the WiFi and type the password. A build from this repository's source makes its own password the first time it starts (12 letters in three groups, like `kmpx-rtqe-wnab`, typed with the dashes) and keeps it. To compile in a password of your own instead, put `#define NOMAD_DEFAULT_AP_PASSWORD "your-password"` (8 to 63 characters) in `firmware/JcorpNomadProject/NomadLocal.h`, which git ignores.
+6. Open the browser interface (most phones open it by themselves; otherwise go to `http://nomad.lan/`).
+7. Open the admin panel (gear icon). The first time, it asks you to set an admin password: tap **Show the code on Nomad's screen**, type the 8-digit code that appears on Nomad's screen, and choose a password of 10 or more characters (a few words in a row works well). Until then nobody, including you, can change Nomad's settings. Then go to **Library index** → **Start scan**.
 8. The first scan may take a few minutes on a big card.
 9. Return to Menu page and enjoy your media!
 10. Optional: to serve your home network (and TVs) instead of running a hotspot, open the admin panel → **WiFi Mode** and join your network from there.
+
+**Forgot a password?** The WiFi password is on the screen's QR code, and in the admin panel under Hotspot. For the admin password: unplug Nomad, plug it back in, and once the main screen shows, hold the BOOT button for 10 seconds (within 2 minutes of plugging in). Nomad shows a reset code and its WiFi details. Open the admin panel, choose "set a new password", and type the code within 10 minutes. Your old password keeps working until then. Don't hold BOOT while plugging in: that starts the chip's flashing mode (unplug and try again).
 
 ---
 
