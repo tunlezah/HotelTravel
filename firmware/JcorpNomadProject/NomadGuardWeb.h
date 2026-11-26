@@ -12,6 +12,7 @@
 
 #include "src/AsyncWebServer/ESPAsyncWebServer.h"   // carried here, with Nomad's limits (src/AsyncWebServer/README.md)
 #include "NomadGuard.h"
+#include "NomadNetGuard.h"   // the names Nomad answers to, writes from elsewhere (plan 6.5)
 
 // A missing hook fails closed: not admin, no password known (so not signed in), every
 // visitor page off.
@@ -83,27 +84,82 @@ static inline NomadWriteVerdict nomadGuardDecide(const String &path, NomadWriteV
   return nomadWriteVerdict(path, verb, admin, admin && nomadGuardPasswordSet(), on);
 }
 
-// A write the browser was made to send by some other site. A form POST is a "simple"
-// request with no preflight, so in WiFi Mode any page open on a laptop on the same
-// network could otherwise empty the card. Browsers mark these: Sec-Fetch-Site says
-// cross-site, or Origin names a different host than the request. Pages served from here
-// pass, including through a captive-portal hostname (Origin and Host are both that name).
+// A write the browser was made to send by some other page. A form POST is a "simple"
+// request with no preflight, so in WiFi Mode any page open on a laptop on the same network
+// could otherwise empty the card. Nomad's pages only ever write to themselves: anything but
+// Sec-Fetch-Site same-origin (or none, a typed address), or an Origin that isn't this Host,
+// came from somewhere else (NomadNetGuard.h). Origin null (a sandboxed frame, a file:// page)
+// and same-site are refused in both modes.
 static inline bool nomadCrossSiteWrite(AsyncWebServerRequest *r) {
   const WebRequestMethodComposite m = r->method();
   if (m == HTTP_GET || m == HTTP_HEAD || m == HTTP_OPTIONS) return false;
-  if (r->hasHeader("Sec-Fetch-Site") && r->header("Sec-Fetch-Site").equalsIgnoreCase("cross-site"))
-    return true;
-  if (!r->hasHeader("Origin")) return false;
-  const String &o = r->header("Origin");
-  // An opaque origin comes from a sandboxed frame or a file:// page. On the hotspot
-  // nothing outside can serve one. On a home network anything can.
-  if (o == "null") return nomadGuardStaMode();
-  const int s = o.indexOf("://");
-  String host = s >= 0 ? o.substring(s + 3) : o;
-  const int slash = host.indexOf('/');
-  if (slash >= 0) host = host.substring(0, slash);
-  return !host.equalsIgnoreCase(r->host());
+  const AsyncWebHeader *fs = r->getHeader("Sec-Fetch-Site"), *o = r->getHeader("Origin");
+  return nomadWriteFromElsewhere(fs ? fs->value().c_str() : nullptr, o ? o->value().c_str() : nullptr,
+                                 r->host().c_str(), r->host().length());
 }
+
+// ---------------------------------------------------------------------------------
+// The front handler (plan 6.5 §4.2). Asked first, as soon as a request's headers are in:
+// upload and body handlers act on chunks as they arrive, before any middleware, so this is
+// the one place a refusal reaches all of them. A request it takes has its body skipped unread.
+//   - a Host Nomad doesn't own (DNS rebinding, a router's name for Nomad, a captive probe
+//     host): GET and HEAD go to http://<address>/, anything else is 421. Nomad's content is
+//     never served under a name it doesn't own.
+//   - OPTIONS: 204 with Allow and nothing else; no preflight is ever granted (no CORS).
+//   - a write from elsewhere: 403.
+static volatile uint32_t g_nomadHostRefused = 0, g_nomadCrossRefused = 0;
+static char g_nomadLastBadHost[40] = "";   // for /api/support only
+
+// the refused Host, at most 39 bytes, anything outside A-Z a-z 0-9 . : - as '?'
+static inline void nomadNoteBadHost(const String &h) {
+  size_t i = 0;
+  for (; i < sizeof(g_nomadLastBadHost) - 1 && i < h.length(); ++i) {
+    const char c = h.charAt(i);
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == ':' || c == '-';
+    g_nomadLastBadHost[i] = ok ? c : '?';
+  }
+  g_nomadLastBadHost[i] = 0;
+}
+static inline bool nomadHostRefused(AsyncWebServerRequest *r) {
+  uint8_t self[4] = { 0, 0, 0, 0 };
+  if (r->client()) { const IPAddress a = r->client()->localIP(); for (int i = 0; i < 4; ++i) self[i] = a[i]; }
+  return !nomadHostIsOurs(r->host().c_str(), r->host().length(), self);
+}
+
+class NomadFrontHandler : public AsyncWebHandler {
+ public:
+  bool canHandle(AsyncWebServerRequest *r) const override {
+    if (nomadHostRefused(r)) { g_nomadHostRefused++; nomadNoteBadHost(r->host()); return true; }
+    if (r->method() == HTTP_OPTIONS) return true;
+    if (nomadCrossSiteWrite(r)) { g_nomadCrossRefused++; return true; }
+    return false;
+  }
+  void handleRequest(AsyncWebServerRequest *r) override {
+    if (nomadHostRefused(r)) {
+      const WebRequestMethodComposite m = r->method();
+      const IPAddress self = r->client() ? r->client()->localIP() : IPAddress();
+      if ((m == HTTP_GET || m == HTTP_HEAD) && self != IPAddress()) {
+        // Only the address goes into the header: never anything from the request.
+        AsyncWebServerResponse *res = r->beginResponse(302);
+        if (!res) { r->send(421); return; }
+        res->addHeader("Location", "http://" + self.toString() + "/");
+        res->addHeader("Cache-Control", "no-store");
+        r->send(res);
+      } else {
+        nomadGuardSend(r, 421, "Misdirected request");
+      }
+      return;
+    }
+    if (r->method() == HTTP_OPTIONS) {
+      AsyncWebServerResponse *res = r->beginResponse(204);
+      if (!res) { r->send(204); return; }
+      res->addHeader("Allow", "GET, HEAD, POST, OPTIONS");
+      r->send(res);
+      return;
+    }
+    nomadGuardSend(r, 403, "Cross-site request refused");
+  }
+};
 
 static inline String nomadParamValue(AsyncWebServerRequest *r, const char *name) {
   if (r->hasParam(name, true)) return r->getParam(name, true)->value();
@@ -231,8 +287,10 @@ static inline void nomadLoginResult(uint32_t ip, bool ok) {
 
 // ---------------------------------------------------------------------------------
 
+// Call before any other handler is added: the front handler has to be asked first.
 static inline void installNomadGuard(AsyncWebServer &server, const NomadGuardHooks &hooks) {
   g_nomadGuardHooks = hooks;
+  server.addHandler(new NomadFrontHandler());
   // A file served as text/plain must not be sniffed into HTML, and no page here
   // should be framed by anything but another page here.
   DefaultHeaders::Instance().addHeader("X-Content-Type-Options", "nosniff");

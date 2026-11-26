@@ -7029,7 +7029,18 @@ Serial.println("SD Card initialized successfully!");
 #endif
     // Captive DNS starts once the server is listening (hotspot only, never on a home network)
     //OPDS Endpoint (LIVE NOW!)
-    server.addHandler(new NomadLimitHandler());   // first, so it is asked before every route
+    // Path rules for every request, routes and catch-all alike, and the front handler that
+    // refuses foreign Hosts, OPTIONS and writes from elsewhere before any body (NomadGuardWeb.h).
+    // First, so it is asked before every other handler.
+    installNomadGuard(server, NomadGuardHooks{
+    [](AsyncWebServerRequest *request) { return checkAdminAuth(request); },
+    []() { return nomadAdminPasswordSet(); },
+    // the switches bind visitors only: a signed-in admin may write anywhere but /config
+    [](const char *page) { return visitorPageOn(page); },
+    []() { return g_staMode; },
+    [](AsyncWebServerRequest *request) { return checkAdminConfirmed(request); },
+  });
+    server.addHandler(new NomadLimitHandler());   // next, so it is asked before every route
     server.on("/opds/root.xml", HTTP_GET, handleOPDSRoot);
     server.on("/opds/books.xml", HTTP_GET, handleOPDSBooks);
     // DLNA/UPnP MediaServer lives in NomadDLNA.cpp: SSDP discovery, device description
@@ -7113,6 +7124,9 @@ Serial.println("SD Card initialized successfully!");
       j += ",\"dnsAnswered\":" + String((unsigned long)a);
       j += ",\"dnsNxdomain\":" + String((unsigned long)nx);
       j += ",\"dnsLastName\":\"" + last + "\"";
+      // requests refused for naming another host, and writes other pages sent (6.5)
+      j += ",\"hostRefused\":" + String((unsigned long)g_nomadHostRefused);
+      j += ",\"crossRefused\":" + String((unsigned long)g_nomadCrossRefused);
       j += "}";
       request->send(200, "application/json", j);
     });
@@ -8664,15 +8678,6 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
   });
 
 
-// Path rules for every request, routes and catch-all alike (NomadGuardWeb.h)
-  installNomadGuard(server, NomadGuardHooks{
-    [](AsyncWebServerRequest *request) { return checkAdminAuth(request); },
-    []() { return nomadAdminPasswordSet(); },
-    // the switches bind visitors only: a signed-in admin may write anywhere but /config
-    [](const char *page) { return visitorPageOn(page); },
-    []() { return g_staMode; },
-    [](AsyncWebServerRequest *request) { return checkAdminConfirmed(request); },
-  });
   // With the card gone every card request would wait out its lock timeout on the network
   // task. They are answered at once, in a form the pages and players retry on.
   server.addMiddleware([](AsyncWebServerRequest *request, ArMiddlewareNext next) {

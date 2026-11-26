@@ -328,6 +328,9 @@ static String supportJson() {
   net["mode"] = g_staMode ? "wifi" : "hotspot";
   net["phones"] = getConnectedUserCount();
   net["dlna"] = settings.dlnaEnabled && !g_safeMode;
+  net["hostRefused"] = g_nomadHostRefused;     // a foreign Host (rebinding, a router's own name)
+  net["crossRefused"] = g_nomadCrossRefused;   // writes other pages made a browser send
+  net["lastBadHost"] = g_nomadLastBadHost;     // why a router's name for Nomad redirects
 
   if (g_crash.stored) {
     JsonObject c = d["crash"].to<JsonObject>();
