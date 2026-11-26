@@ -1059,11 +1059,18 @@
         <div class="adm-stat"><span class="k">Index</span><span id="strip-index" class="v">Idle</span></div>
       </div>
       <div class="card update-card" data-sec="overview" id="update-card" hidden>
-        <h2>Update</h2>
+        <h2>Interface update</h2>
+        <div id="update-installed" class="adm-sub"></div>
         <div class="update-row">
           <span class="update-summary" id="update-summary"></span>
           <button class="btn btn-primary" id="update-btn" hidden>Update</button>
         </div>
+        <div id="update-date" class="adm-sub" hidden></div>
+        <div class="adm-btn-row">
+          <button class="btn btn-secondary" id="update-check" title="Needs WiFi Mode on a network with internet">Check for updates</button>
+          <button class="btn btn-secondary" id="update-cancel" hidden>Cancel</button>
+        </div>
+        <label class="adm-check"><input type="checkbox" id="update-older"> Allow older builds</label>
         <div class="progress" id="update-progress" hidden><div class="progress-bar" id="update-bar" style="width: 0%"></div></div>
         <ul class="update-list" id="update-list"></ul>
       </div>
@@ -1221,7 +1228,7 @@
       </div>
       <div class="card" data-sec="network">
         <h2>WiFi Mode</h2>
-        <button id="btn-wifimode" class="btn btn-primary" title="Needed for updates from nomadflash">Join a WiFi network&hellip;</button>
+        <button id="btn-wifimode" class="btn btn-primary" title="Needed for online updates">Join a WiFi network&hellip;</button>
       </div>
 
       <div class="card" data-sec="device">
@@ -1257,12 +1264,18 @@
       <div class="card" data-sec="device" id="fw-card">
         <h2>Firmware</h2>
         <div id="fw-now" class="adm-sub">Asking Nomad&hellip;</div>
+        <div id="fw-source" class="adm-hint"></div>
+        <label id="fw-chan-wrap" class="adm-check" hidden>Update channel
+          <select id="fw-chan" class="form-control" style="width:auto;display:inline-block;margin-left:6px">
+            <option value="stable">Stable</option><option value="experimental">Experimental</option>
+          </select>
+        </label>
         <p class="adm-risk">Keep Nomad plugged in while it updates.</p>
         <div id="fw-last" class="adm-msg"></div>
         <div id="fw-actions">
           <div class="adm-btn-row">
-            <button id="fw-pull" class="btn btn-secondary" title="Needs WiFi Mode on a network with internet">Check nomadflash</button>
-            <button id="fw-pick" class="btn btn-secondary" title=".nomadfw from nomadflash, works offline">Upload a file&hellip;</button>
+            <button id="fw-pull" class="btn btn-secondary" title="Needs WiFi Mode on a network with internet">Check for updates</button>
+            <button id="fw-pick" class="btn btn-secondary" title=".nomadfw from the Releases page, works offline">Upload a file&hellip;</button>
           </div>
           <input type="file" id="fw-file" accept=".nomadfw" hidden>
           <label class="adm-check"><input type="checkbox" id="fw-older"> Allow older versions</label>
@@ -1380,7 +1393,7 @@
   <script src="/nomad-utils.js?v=54"></script>
   <script src="/assets/nomad-files.js?v=5"></script>
   <script src="/assets/nomad-crypto.js?v=1"></script>
-  <script src="admin.js?v=63"></script>
+  <script src="admin.js?v=64"></script>
 </body>
 </html>
 

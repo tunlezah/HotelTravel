@@ -12,4 +12,5 @@ node "$here/links_test.mjs"
 [ -e "$here/zim_isolation_test.mjs" ] && node "$here/zim_isolation_test.mjs"   # plan 6.4 steps 6-9; SKIP without Playwright
 [ -e "$here/zim_app_bridge_test.mjs" ] && node "$here/zim_app_bridge_test.mjs"   # plan 6.4 step 10; SKIP without Playwright
 [ -e "$here/reader_csp_test.mjs" ] && node "$here/reader_csp_test.mjs"   # plan 6.3 steps 3-4; SKIP without Playwright
+[ -e "$here/ui_update_test.mjs" ] && node "$here/ui_update_test.mjs"   # plan 6.6 step 7; SKIP without Playwright
 exit 0

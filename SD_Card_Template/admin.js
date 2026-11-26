@@ -1233,9 +1233,10 @@ function attachAuthHandlers() {
           const weak = document.getElementById('weak-pw-note');
           if (weak) weak.hidden = !nomadPwProblem(inputPw.trim(), '', '');
           passwordInput.value = '';
-          // signed in: what was held back before (the hotspot password) loads now
+          // signed in: what was held back before (the hotspot password, the update card) loads now
           loadSettings();
           if (typeof refreshSessionInfo === 'function') refreshSessionInfo();
+          NomadUpdate.init();
         } else if (r.status === 409) {
           location.replace('/setup');       // no admin password yet: set one with the screen code
         } else if (r.status === 429) {
@@ -1283,7 +1284,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Load settings and authenticate
   await loadSettings();
   refreshSessionInfo();
-  NomadUpdate.init();   // draws the Update card only on home WiFi with the server reachable
+  NomadUpdate.init();   // the Update card: fetches nothing outside until Check for updates
   
   // initial data (refreshConsole is kicked off by the adaptive poll loop below)
   fetchSD();
@@ -1843,17 +1844,25 @@ async function computeLibraryStats() {
 // delayed start so the admin page's initial settings/status fetches finish first
 setTimeout(computeLibraryStats, 2500);
 
-// Interface updates. The Update card shows only on home WiFi with the update server
-// reachable; in hotspot mode nothing is fetched from outside. The phone downloads each file
-// and stages it (/api/update/stage, kept only if size and SHA-256 match the manifest), then
-// /api/update/commit swaps them all in at once. Device side: NomadUpdate.h; server side:
-// tools/ui-manifest.py.
+// Interface updates (plan 6.6 §4.7). Nothing is fetched from outside until the admin presses
+// Check for updates, and only in WiFi Mode. The phone fetches the signed list and hands Nomad
+// the exact bytes; Nomad checks the signature against the keys in its firmware (a phone can't:
+// crypto.subtle needs https) and says which files differ. The phone then fetches each one and
+// stages it by its index in the list (/api/update/stage); Nomad keeps a file only if it hashes
+// to the signed sha, and swaps them all in at commit. Device side: NomadUpdate.h; the list is
+// made by tools/ui-manifest.py.
+// the flash page, for firmware too old to say where it is
+const NOMAD_FLASH_PAGE = 'https://tunlezah.github.io/nomad/flash/';
 const NomadUpdate = {
   el: {},
-  manifest: null,
+  env: null,
   manifestUrl: '',
-  pending: [],
-  at: 0,          // the file a stopped run carries on from: the ones before it are staged
+  base: '',
+  files: [],      // [{size, sha, path}] parsed from the list, in its order (the indexes Nomad uses)
+  pending: [],    // the indexes to fetch
+  removes: 0,
+  ready: null,
+  at: 0,          // where a stopped run carries on: the ones before it are staged
 
   // a 503 or a dropped request is asked again with backoff; any other answer is returned as is
   async retry(send, tries = 8) {
@@ -1868,105 +1877,171 @@ const NomadUpdate = {
 
   async init() {
     const $ = id => document.getElementById(id);
-    this.el = { card: $('update-card'), summary: $('update-summary'), btn: $('update-btn'),
-                list: $('update-list'), progress: $('update-progress'), bar: $('update-bar') };
+    this.el = { card: $('update-card'), summary: $('update-summary'), btn: $('update-btn'), list: $('update-list'),
+                progress: $('update-progress'), bar: $('update-bar'), check: $('update-check'), older: $('update-older'),
+                cancel: $('update-cancel'), installed: $('update-installed'), date: $('update-date') };
     if (!this.el.card) return;
-    let env;
-    try { env = await (await fetch('/api/update/env', { cache: 'no-store' })).json(); } catch (e) { return; }
-    // ?update=test shows the card in hotspot mode, against ?manifest=, on bench builds only
+    let r, env;
+    try { r = await adminFetch('/api/update/env', { cache: 'no-store' }); } catch (e) { return; }
+    if (!r || !r.ok) return;   // signed out, or firmware without the updater
+    try { env = await r.json(); } catch (e) { return; }
+    this.env = env;
+    this.show();
+    // ?update=test lets a bench build check against ?manifest= in hotspot mode
     const qs = new URLSearchParams(location.search);
     const test = env.testMode && qs.get('update') === 'test';
-    if (env.mode !== 'station' && !test) return;
     this.manifestUrl = (test && qs.get('manifest')) || env.manifest;
-
-    try {
-      const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 6000);
-      const r = await fetch(this.manifestUrl, { cache: 'no-store', signal: ctl.signal });
-      clearTimeout(t);
-      if (!r.ok) return;
-      this.manifest = await r.json();
-    } catch (e) { return; }   // no internet: stay out of the way
-    if (!this.manifest || this.manifest.format !== 1 || !Array.isArray(this.manifest.files)) return;
-
-    this.show();
-    const m = this.manifest;
-    if (this.olderThan(env.firmware, m.minFirmware)) {
-      this.say(`Build ${m.build} needs firmware ${m.minFirmware} · Nomad has ${env.firmware} · `,
-               'https://nomadflash.jcorptech.net', 'Flash it');
+    const { check, cancel } = this.el;
+    check.onclick = () => this.check();
+    cancel.onclick = () => this.cancel();
+    if (env.uiFormat !== 2) {
+      // old firmware takes unsigned lists: never fall back to that
+      this.say("This firmware can't check interface updates safely. Update the firmware first, or copy the SD template from a release.");
+      check.hidden = true;
       return;
     }
-    this.say('Checking files…');
-    const local = await this.localHashes(m.files.map(f => f.path));
-    if (!local) return;
-    this.pending = m.files.filter(f => !local[f.path] || local[f.path][1] !== f.sha256)
-                          .map(f => Object.assign({ isNew: !local[f.path] }, f));
-    this.render();
+    this.el.installed.textContent = env.installed
+      ? `Interface build ${env.installed.build}${env.installed.version ? ' (' + env.installed.version + ')' : ''}, installed by this Nomad.`
+      : 'Interface not installed by this Nomad yet.';
+    if (!env.keys) {
+      this.say("This firmware build has no update key, so it can't check interface updates. Update the firmware over USB: ",
+               env.flash || NOMAD_FLASH_PAGE, 'the flash page');
+      check.disabled = true;
+      return;
+    }
+    const online = env.mode === 'station' || test;
+    check.disabled = !online;
+    check.title = online ? `Fetch the list from ${env.source || 'the update site'} and check it` : 'Needs WiFi Mode on a network with internet';
+    if (['verifying', 'hashing', 'committing'].includes(env.phase)) this.poll();
   },
 
   show() { this.el.card.hidden = false; },
 
+  // text only: nothing the device or the list says is ever HTML
   say(text, href, linkText) {
     const s = this.el.summary;
     s.textContent = text;
     if (href) {
       const a = document.createElement('a');
-      a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = linkText;
+      a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = linkText;
       s.appendChild(a);
     }
-  },
-
-  olderThan(a, b) {
-    const pa = String(a || '0').split(/[.+-]/).map(n => parseInt(n, 10) || 0);
-    const pb = String(b || '0').split(/[.+-]/).map(n => parseInt(n, 10) || 0);
-    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-      if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0);
-    }
-    return false;
   },
 
   size(n) {
     return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
   },
 
-  async localHashes(paths) {
-    const r = await this.retry(() => adminFetch('/api/update/hash', { method: 'POST',
-      headers: { 'Content-Type': 'text/plain' }, body: paths.join('\n') }));
-    if (r.status === 401) { this.say('Sign in to check for updates'); return null; }
-    if (!r.ok) { this.say("Couldn't check files (" + r.status + ')'); return null; }
-    for (let i = 0; i < 600; i++) {
-      await new Promise(res => setTimeout(res, 500));
+  // the list as text, for showing and for knowing which file is which index (Nomad parsed and
+  // checked the same bytes; this side only reads them)
+  parse(buf) {
+    const text = new TextDecoder().decode(buf);
+    const files = [];
+    let count = -1, base = '', date = '';
+    for (const line of text.split('\n')) {
+      if (line.startsWith('f ')) {
+        const a = line.indexOf(' ', 2), b = line.indexOf(' ', a + 1);
+        files.push({ size: +line.slice(2, a), sha: line.slice(a + 1, b), path: line.slice(b + 1) });
+      } else if (line.startsWith('files ')) count = +line.slice(6);
+      else if (line.startsWith('base ')) base = line.slice(5);
+      else if (line.startsWith('date ')) date = line.slice(5);
+    }
+    return { files, count, base, date };
+  },
+
+  async check() {
+    const { check, btn, list, older } = this.el;
+    check.disabled = true;
+    btn.hidden = true;
+    list.innerHTML = '';
+    this.say('Fetching the list…');
+    let buf;
+    try {
+      // no cookies and no Referer: the update site needn't learn this Nomad's address
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 10000);
+      const r = await fetch(this.manifestUrl, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal });
+      clearTimeout(t);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      buf = await r.arrayBuffer();   // the exact bytes: text() could change them
+    } catch (e) {
+      this.say(`Couldn't reach ${this.env.source || 'the update site'}. Is this phone online?`);
+      check.disabled = false;
+      return;
+    }
+    const m = this.parse(buf);
+    if (m.count < 1 || m.count !== m.files.length) { this.say('The list from the update site is malformed.'); check.disabled = false; return; }
+    this.files = m.files;
+    this.base = m.base || 'files/';
+    this.el.date.hidden = !m.date;
+    this.el.date.textContent = m.date ? 'Released ' + m.date : '';
+    const r = await this.retry(() => adminFetch('/api/update/manifest' + (older.checked ? '?older=1' : ''), { method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' }, body: buf }));
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      this.say(j.error || `Nomad couldn't take the list (HTTP ${r.status}).`);
+      check.disabled = false;
+      return;
+    }
+    this.poll();
+  },
+
+  async poll() {
+    const { check } = this.el;
+    for (let i = 0; i < 2400; i++) {
       let j;
       try {   // a busy or dropped poll is just a poll missed
-        const p = await fetch('/api/update/hash', { cache: 'no-store' });
-        if (!p.ok) continue;
+        const p = await adminFetch('/api/update/check', { cache: 'no-store' });
+        if (p.status === 401) return;
+        if (!p.ok) { await new Promise(res => setTimeout(res, 500)); continue; }
         j = await p.json();
-      } catch (e) { continue; }
-      if (j.state === 'done') return j.files;
-      if (j.state === 'error') break;
-      if (j.total) this.say(`Checking files… ${j.done} of ${j.total}`);
+      } catch (e) { await new Promise(res => setTimeout(res, 500)); continue; }
+      if (j.state === 'verifying') this.say('Checking the signature…');
+      else if (j.state === 'hashing') this.say(`Checking files… ${j.done} of ${j.total}`);
+      else if (j.state === 'committing') this.say(`Putting files in place… ${j.done} of ${j.total}`);
+      else if (j.state === 'ready') { this.ready = j; this.render(); check.disabled = false; return j; }
+      else if (j.state === 'done') return j;
+      else if (j.state === 'failed') {
+        if (j.code === 'firmware') this.say(j.error + ' ', '#fw-card', 'Firmware');
+        else this.say(j.error || 'The update was refused.');
+        check.disabled = false;
+        return j;
+      } else { check.disabled = false; return j; }
+      await new Promise(res => setTimeout(res, 500));
     }
-    this.say("Couldn't check files");
+    check.disabled = false;
     return null;
   },
 
   render() {
-    const { list, btn } = this.el;
+    const { list, btn, cancel } = this.el;
+    const j = this.ready;
     list.innerHTML = '';
-    const m = this.manifest;
-    if (!this.pending.length) {
-      this.say(`Up to date · ${m.build}`);
-      btn.hidden = true;
+    if (!this.files.length) {   // the page reloaded mid-update: check again to see the files
+      this.say(`Build ${j.build} is checked. Check for updates again to continue.`);
+      cancel.hidden = false;
       return;
     }
-    const changed = this.pending.filter(f => !f.isNew).length;
-    const added = this.pending.length - changed;
-    const bytes = this.pending.reduce((n, f) => n + f.size, 0);
-    this.say([changed && `${changed} changed`, added && `${added} new`, this.size(bytes), m.build]
-             .filter(Boolean).join(' · '));
-    for (const f of this.pending) {
+    const want = (j.changed || []).concat(j.added || []).filter(i => i >= 0 && i < this.files.length).sort((a, b) => a - b);
+    const added = new Set(j.added || []);
+    this.pending = want;
+    this.removes = (j.remove || []).length;
+    const signer = j.signer ? ` · signed by ${j.signer}` : '';
+    if (!want.length && !this.removes) {
+      this.say(`Up to date · build ${j.build}${signer}`);
+      btn.hidden = true;
+      cancel.hidden = true;
+      return;
+    }
+    const bytes = want.reduce((n, i) => n + this.files[i].size, 0);
+    const changed = want.filter(i => !added.has(i)).length;
+    this.say([changed && `${changed} changed`, added.size && `${added.size} new`,
+              this.removes && `${this.removes} file${this.removes === 1 ? '' : 's'} will be removed`,
+              bytes && this.size(bytes), `build ${j.build}${signer}`].filter(Boolean).join(' · '));
+    for (const i of want) {
+      const f = this.files[i];
       const li = document.createElement('li');
-      if (f.isNew) li.className = 'is-new';
+      if (added.has(i)) li.className = 'is-new';
       const name = document.createElement('span');
       name.textContent = f.path.replace(/^\//, '');
       const sz = document.createElement('span');
@@ -1976,78 +2051,95 @@ const NomadUpdate = {
     }
     btn.hidden = false;
     btn.disabled = false;
-    btn.textContent = `Update ${this.pending.length} file${this.pending.length === 1 ? '' : 's'}`;
+    cancel.hidden = false;
+    btn.textContent = want.length ? `Update ${want.length} file${want.length === 1 ? '' : 's'}` : 'Update';
     this.at = 0;
     btn.onclick = () => this.run();
   },
 
   fileUrl(path) {
-    // base: where the files live relative to the manifest (the flasher points it at the
-    // template it already stages for the SD card tab); files/ is ui-manifest.py's layout
-    const base = new URL(this.manifest.base || 'files/', this.manifestUrl);
+    // base: where the files live relative to the list ("../ui/<version>/", D3)
+    const base = new URL(this.base, this.manifestUrl);
     return new URL(path.replace(/^\//, '').split('/').map(encodeURIComponent).join('/'), base).href;
   },
 
   async run() {
-    const { btn, progress, bar } = this.el;
+    const { btn, progress, bar, cancel, check } = this.el;
     btn.disabled = true;
+    check.disabled = true;
     progress.hidden = false;
-    const files = this.pending;
-    const total = files.reduce((n, f) => n + f.size, 0);
-    // a stopped run carries on where it stopped: the files before that are already staged
-    let done = files.slice(0, this.at).reduce((n, f) => n + f.size, 0);
+    // empty files are made by Nomad at commit
+    const todo = this.pending.filter(i => this.files[i].size > 0);
+    const total = todo.reduce((n, i) => n + this.files[i].size, 0) || 1;
+    let done = todo.slice(0, this.at).reduce((n, i) => n + this.files[i].size, 0);
     bar.style.width = Math.round(done * 100 / total) + '%';
-    for (let i = this.at; i < files.length; i++) {
-      const f = files[i];
-      this.say(`Updating ${i + 1} of ${files.length} · ${f.path.replace(/^\//, '')}`);
-      let ok = false;
-      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+    for (let k = this.at; k < todo.length; k++) {
+      const i = todo[k], f = this.files[i];
+      this.say(`Updating ${k + 1} of ${todo.length} · ${f.path.replace(/^\//, '')}`);
+      let ok = false, refused = false;
+      for (let attempt = 0; attempt < 3 && !ok && !refused; attempt++) {
         if (attempt) await new Promise(res => setTimeout(res, 1500 * attempt));
         try {
-          const r = await fetch(this.fileUrl(f.path), { cache: 'no-store' });
+          const r = await fetch(this.fileUrl(f.path), { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
           const blob = r.ok ? await r.blob() : null;
           if (!blob || blob.size !== f.size) continue;   // a short download: fetch it again
-          const q = `path=${encodeURIComponent(f.path)}&size=${f.size}&sha256=${f.sha256}`;
-          const s = await this.retry(() => adminFetch('/api/update/stage?' + q, { method: 'POST',
+          const s = await this.retry(() => adminFetch(`/api/update/stage?i=${i}&path=${encodeURIComponent(f.path)}`, { method: 'POST',
             headers: { 'Content-Type': 'application/octet-stream' }, body: blob }));
           ok = s.ok;
+          refused = s.status === 409;   // the list Nomad holds went away: check again
         } catch (e) { ok = false; }
       }
       if (!ok) {
         // nothing is replaced until the commit, so the staged files can wait for the retry
-        this.at = i;
+        this.at = k;
         progress.hidden = true;
-        this.say(`Update stopped at ${f.path.replace(/^\//, '')} · nothing was changed`);
-        btn.disabled = false;
+        this.say(refused ? 'Nomad no longer has that list. Check for updates again.'
+                         : `Update stopped at ${f.path.replace(/^\//, '')} · nothing was changed`);
+        btn.disabled = refused;
+        check.disabled = false;
         btn.textContent = 'Try again';
         return;
       }
       done += f.size;
       bar.style.width = Math.round(done * 100 / total) + '%';
     }
+    this.say('Putting files in place…');
     const c = await this.retry(() => adminFetch('/api/update/commit', { method: 'POST' }));
-    if (!c.ok) {
-      // some files went in, some didn't: checking again finds what still differs
+    if (c.status !== 202) {
+      const j = await c.json().catch(() => ({}));
       progress.hidden = true;
-      this.say("Some files couldn't be replaced · see Logs");
+      this.say(j.error ? `Not updated: ${j.error}` : `Not updated (HTTP ${c.status}).`);
       btn.disabled = false;
-      btn.textContent = 'Check again';
-      btn.onclick = async () => {
-        btn.disabled = true;
-        this.say('Checking files…');
-        const local = await this.localHashes(this.manifest.files.map(x => x.path));
-        if (!local) { btn.disabled = false; return; }
-        this.pending = this.manifest.files.filter(x => !local[x.path] || local[x.path][1] !== x.sha256)
-                                          .map(x => Object.assign({ isNew: !local[x.path] }, x));
-        this.render();
-      };
+      check.disabled = false;
       return;
     }
-    // Scripts and styles are cached for 10 minutes and a reload does not revalidate them,
+    const end = await this.poll();
+    progress.hidden = true;
+    cancel.hidden = true;
+    if (!end || end.state !== 'done' || (end.failed && end.failed.length)) {
+      this.say("Some files couldn't be replaced · see Logs. Check for updates again to finish.");
+      check.disabled = false;
+      return;
+    }
+    // Scripts and styles may be cached for 10 minutes and a reload does not revalidate them,
     // so refresh each replaced file in the cache first, or the page comes back half old.
-    await Promise.all(files.map(f => fetch(f.path, { cache: 'reload' }).catch(() => {})));
-    this.say(`Updated to ${this.manifest.build} · reloading`);
+    await Promise.all(todo.map(i => fetch(this.files[i].path, { cache: 'reload' }).catch(() => {})));
+    this.say(`Updated to build ${this.ready.build} · reloading`);
     setTimeout(() => location.reload(), 800);
+  },
+
+  async cancel() {
+    const r = await adminFetch('/api/update/abort', { method: 'POST' });
+    if (r.ok) {
+      this.el.btn.hidden = true;
+      this.el.cancel.hidden = true;
+      this.el.list.innerHTML = '';
+      this.el.progress.hidden = true;
+      this.say('Cancelled. Nothing was changed.');
+    } else {
+      const j = await r.json().catch(() => ({}));
+      this.say(j.error || 'Not cancelled.');
+    }
   }
 };
 
@@ -2348,7 +2440,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 /* Firmware over the air or from a file (NomadFirmware.h). Nomad writes the spare slot,
-   checks the file (signed by nomadflash, for this board, newer unless allowed) and only
+   checks the file (signed by this project's key, for this board, newer unless allowed) and only
    then offers the restart. */
 const Firmware = {
   data: null,
@@ -2360,7 +2452,8 @@ const Firmware = {
       // only a 404 (or the portal page in its place) means no update route. A 503 or an
       // expired sign-in (401) keeps what is shown until the next poll
       if (r.status === 404 || (r.ok && !json)) {
-        this.el('fw-now').textContent = "This firmware can't update itself yet. Update it once over USB from nomadflash.";
+        this.el('fw-now').textContent = "This firmware can't update itself yet. Update it once over USB.";
+        this.flashLink(this.el('fw-source'), 'Flash page');
         this.el('fw-actions').hidden = true;
         return null;
       }
@@ -2371,8 +2464,47 @@ const Firmware = {
       return this.data;
     } catch (e) { return null; }
   },
+  // a link out, made as an element (never HTML from the device), with no Referer
+  flashLink(el, text, href) {
+    const a = document.createElement('a');
+    a.href = href || (this.data && this.data.flash) || NOMAD_FLASH_PAGE;
+    a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = text;
+    el.appendChild(document.createTextNode(' '));
+    el.appendChild(a);
+  },
+  // whose updates this Nomad takes (plan U §4.5), and the channel it follows
+  renderSource(d) {
+    const src = this.el('fw-source');
+    if (!src) return;
+    src.textContent = '';
+    if (Array.isArray(d.keys)) {
+      const keys = d.keys.map(k => `${k.name} (${k.id})`).join(' or ');
+      src.textContent = d.keys.length
+        ? `Updates from ${d.source || 'the update site'}. Accepts firmware signed with ${keys}; compare the ids with the release page.`
+        : `Updates from ${d.source || 'the update site'}, once this build has a signing key. Until then, update over USB:`;
+      if (!d.keys.length) this.flashLink(src, 'Flash page', d.flash);
+    } else {
+      // firmware from the original project: it takes nomadflash's updates only
+      src.textContent = 'This firmware only takes updates from nomadflash (the original Jcorp Nomad). To get tunlezah/nomad updates, flash it once over USB:';
+      this.flashLink(src, 'Flash page', d.flash);
+    }
+    const wrap = this.el('fw-chan-wrap'), sel = this.el('fw-chan');
+    if (wrap && sel) {
+      wrap.hidden = !Array.isArray(d.channels);
+      if (d.channel) sel.value = d.channel;
+      if (!sel._wired) {
+        sel._wired = true;
+        sel.addEventListener('change', async () => {
+          const r = await adminFetch('/api/update/channel?name=' + encodeURIComponent(sel.value), { method: 'POST' });
+          if (!r.ok) alert("Couldn't change the update channel.");
+          this.load();
+        });
+      }
+    }
+  },
   render(d) {
     this.el('fw-now').textContent = `Running ${d.version} for ${d.board}, ${d.channel} channel.`;
+    this.renderSource(d);
     const last = this.el('fw-last');
     last.textContent = d.proving ? 'Checking the update works. Give it a minute.'
       : d.last && d.last.result === 'ok' ? `Updated to ${d.last.version}.`
@@ -2385,7 +2517,7 @@ const Firmware = {
     pull.title = d.canPull ? '' : 'Needs WiFi Mode on a network with internet';
     const msg = this.el('fw-msg');
     if (!d.signed) msg.textContent = "This build can only be updated over USB.";
-    else if (!d.spare) msg.textContent = "Nomad has no spare firmware slot. Update it once over USB from nomadflash.";
+    else if (!d.spare) msg.textContent = "Nomad has no spare firmware slot. Update it once over USB.";
     else if (d.state === 'failed') msg.textContent = d.error || 'The update stopped.';
     else if (d.state === 'idle' && d.error) msg.textContent = d.error;
     else if (!busy && d.state !== 'ready') msg.textContent = '';
@@ -2395,12 +2527,13 @@ const Firmware = {
       const pct = d.total ? Math.round(d.written / d.total * 100) : 0;
       this.el('fw-bar').style.width = pct + '%';
       this.el('fw-progress-text').textContent = d.state === 'checking' ? 'Checking the firmware…'
-        : d.state === 'pulling' && !d.total ? 'Asking nomadflash…'
+        : d.state === 'pulling' && !d.total ? 'Asking the update site…'
         : `${d.state === 'pulling' ? 'Downloading' : 'Writing'} ${(d.written / 1e6).toFixed(1)} of ${(d.total / 1e6).toFixed(1)} MB`;
     }
     const ready = this.el('fw-ready');
     ready.hidden = d.state !== 'ready';
-    if (d.ready) this.el('fw-ready-text').textContent = `${d.ready.version} for ${d.ready.board} is checked and ready.`;
+    if (d.ready) this.el('fw-ready-text').textContent = `${d.ready.version} for ${d.ready.board} is checked and ready` +
+      (d.ready.signer ? `, signed by ${d.ready.signer}.` : '.');
   },
   async poll() {
     for (let i = 0; i < 600; i++) {
@@ -2410,7 +2543,7 @@ const Firmware = {
     }
   },
   async pull() {
-    if (!confirm('Check nomadflash for new firmware? Films pause for a minute or two while it downloads. Nothing changes until you restart into it.')) return;
+    if (!confirm(`Check ${(this.data && this.data.source) || 'the update site'} for new firmware? Films pause for a minute or two while it downloads. Nothing changes until you restart into it.`)) return;
     const older = this.el('fw-older').checked ? '?older=1' : '';
     const r = await adminFetch('/api/firmware/pull' + older, { method: 'POST' });
     if (!r.ok) { const j = await r.json().catch(() => ({})); this.el('fw-msg').textContent = j.error || 'HTTP ' + r.status; return; }
