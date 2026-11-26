@@ -5648,6 +5648,15 @@ void startNetwork() {
 
   // safe mode level 2 keeps to the hotspot: the owner can always get in the same way
   bool wantSta = !g_safeDeep && !hotspotOnce && settings.staSSID.length() > 0 && (settings.staPersist || staOnce);
+  // WiFi Mode puts Nomad on a network anyone else there can reach: never without an admin
+  // password (plan 6.5 §4.5). The stored network is kept for when one is set.
+  if (wantSta && !nomadAdminPasswordSet()) {
+    wantSta = false;
+    g_staFailReason = "an admin password is needed first";
+    webLogf("warning", "WiFi Mode skipped: set an admin password first. Starting the hotspot.");
+    statusNow(SI_WIFI_OFF, ST_WARN, "WiFi Mode off", "Set an admin password", -1, 0, "Starting hotspot");
+    for (int i = 0; i < 15; ++i) { lv_timer_handler(); delay(100); }   // long enough to read
+  }
 
   if (wantSta && startStationMode()) {
     g_staMode = true;
@@ -7913,6 +7922,8 @@ server.on("/api/wifi-mode", HTTP_GET, [](AsyncWebServerRequest *request){
   doc["mode"] = g_staMode ? "sta" : "ap";
   doc["staSSID"] = settings.staSSID;
   doc["staPasswordSet"] = settings.staPassword.length() > 0;
+  doc["adminPasswordSet"] = nomadAdminPasswordSet();   // WiFi Mode needs one (6.5)
+  doc["uploadsOpen"] = !g_guestWritesOff;              // visitors on that network could add files
   doc["staPersist"] = settings.staPersist;
   doc["staArmed"] = get_sta_once_flag();  // a one-shot join is queued for the next restart
   doc["connected"] = g_staMode && (WiFi.status() == WL_CONNECTED);
@@ -7954,6 +7965,20 @@ server.on("/api/wifi-mode", HTTP_POST, [](AsyncWebServerRequest *request){
     if (ssid.length() == 0 || ssid.length() > 32) {
       request->send(400, "application/json", "{\"error\":\"Network name must be 1-32 characters\"}");
       return;
+    }
+    if (!nomadAdminPasswordSet()) {
+      request->send(409, "application/json", "{\"error\":\"Set an admin password before turning on WiFi Mode\",\"code\":\"admin_password_required\"}");
+      return;
+    }
+    // An open home network: anyone in radio range can read what Nomad sends, the admin's
+    // sign-in included. Only with the admin's explicit say-so ("open": true). With a password,
+    // the core already refuses anything weaker than WPA2-PSK, so an open twin is refused.
+    {
+      const String finalPw = doc.containsKey("password") ? doc["password"].as<String>() : settings.staPassword;
+      if (finalPw.length() == 0 && !(doc["open"] | false)) {
+        request->send(400, "application/json", "{\"error\":\"That is an open network: confirm to join it anyway\",\"code\":\"open_network_consent\"}");
+        return;
+      }
     }
     // password omitted entirely = keep the stored one (UI re-connect flows)
     if (doc.containsKey("password")) {

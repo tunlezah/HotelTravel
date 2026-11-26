@@ -997,7 +997,13 @@
         <span>Catch-all DNS</span>
       </label>
 
-      <p class="wifi-help">Set an admin password before joining a shared network.</p>
+      <!-- what has to be true first, and what joining means (plan 6.5 §4.5) -->
+      <div id="wifi-prereq" class="wifi-help">
+        <p id="wifi-need-pw" hidden>WiFi Mode needs an admin password: everyone on your network could otherwise change Nomad.
+          <button type="button" class="btn btn-secondary" id="wifi-go-pw">Set the admin password</button></p>
+        <p id="wifi-uploads-open" hidden></p>
+        <p>Nomad answers only to its own address and nomad.local on that network. A guest network is still the better choice: everyone on the same WiFi can see what Nomad sends.</p>
+      </div>
 
       <div class="wifi-actions">
         <button id="wifi-connect-btn" class="btn btn-primary">Connect</button>
@@ -1365,7 +1371,7 @@
   <script src="/nomad-utils.js?v=54"></script>
   <script src="/assets/nomad-files.js?v=5"></script>
   <script src="/assets/nomad-crypto.js?v=1"></script>
-  <script src="admin.js?v=61"></script>
+  <script src="admin.js?v=62"></script>
 </body>
 </html>
 

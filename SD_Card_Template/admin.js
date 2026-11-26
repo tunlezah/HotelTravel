@@ -943,8 +943,22 @@ async function openWifiModal() {
     if (!res.ok) throw new Error('status ' + res.status);
     const s = await res.json();
 
-    document.getElementById('wifi-connect-btn').disabled = false;
+    // older firmware leaves these out: don't block on what it can't say
+    const needPw = s.adminPasswordSet === false;
+    document.getElementById('wifi-connect-btn').disabled = needPw;
     document.getElementById('wifi-disable-btn').disabled = false;
+    const needEl = document.getElementById('wifi-need-pw');
+    if (needEl) needEl.hidden = !needPw;
+    const upEl = document.getElementById('wifi-uploads-open');
+    if (upEl) {
+      upEl.hidden = !s.uploadsOpen;
+      upEl.textContent = 'Visitor uploads are on: anyone on that network can add files to the pages with uploads on (Admin, Pages).';
+    }
+    const goPw = document.getElementById('wifi-go-pw');
+    if (goPw && !goPw._wired) {
+      goPw._wired = true;
+      goPw.addEventListener('click', () => { closeWifiModal(); const el = document.getElementById('new-password'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } });
+    }
     wifiStoredPasswordSet = !!s.staPasswordSet;
 
     const ssidEl = document.getElementById('wifi-sta-ssid');
@@ -1048,6 +1062,11 @@ async function wifiConnect() {
   const body = { action: 'connect', ssid: ssid, persist: persist };
   // empty field + a stored password = keep it (the device never echoes it back)
   if (pass || !wifiStoredPasswordSet) body.password = pass;
+  // an open network: anyone nearby can read what Nomad sends, the admin sign-in included
+  if (!pass && !wifiStoredPasswordSet) {
+    if (!confirm(`"${ssid}" is an open network. Anyone nearby can see what Nomad sends, including your admin sign-in. Join it anyway?`)) return;
+    body.open = true;
+  }
 
   try {
     const res = await adminFetch('/api/wifi-mode', {
