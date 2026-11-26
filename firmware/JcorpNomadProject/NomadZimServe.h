@@ -1,7 +1,8 @@
 // NomadZimServe.h - the archive reader's pages, served by Nomad itself:
 //
 //   GET /zimview/<n>/<namespace>/<path>     one entry of archive <n>, as the page asked for it
-//   GET /api/zimserve                        {"v":1,...}: archive.html's "can Nomad do it"
+//   GET /api/zimserve                        {"v":2,"iso":1,...}: archive.html's "can Nomad do it",
+//                                            and "its pages are isolated" (plan 6.4 §4.1)
 //
 // <n> is the archive's idx in /Archive/.nomad-zim/manifest.json, the same address the
 // service worker (zim-sw.js) answers, so archive.html opens the same URL either way. Where
@@ -309,17 +310,60 @@ static String typeOf(const std::string &mime) {
   return t;
 }
 
-// an archive page runs its own scripts at Nomad's address (as in Kiwix's reader). They
-// may only talk to the archive itself, not Nomad's admin, upload or delete calls
-static void pageHeaders(AsyncWebServerResponse *r, const String &host, bool isPage) {
-  if (isPage) {
-    String o = "http://" + host;
-    r->addHeader("Content-Security-Policy", "connect-src " + o + "/zimview/ blob: data:; form-action " + o + "/zimview/; base-uri " + o + "/zimview/");
-    r->addHeader("Cache-Control", "no-store");
-  } else {
-    // an archive's files never change under the same address while it is on the card
-    r->addHeader("Cache-Control", "private, max-age=600");
-  }
+// Isolation (plan 6.4 §4.1, decision D11). An archive's pages run their own scripts, and an
+// archive is a file anyone could have put on the card. Every document from one gets a CSP
+// "sandbox" without allow-same-origin: its scripts run, but at an opaque origin, a stranger
+// to Nomad (no storage, no reaching into archive.html, no same-origin reads of /api or the
+// admin's calls), however it is opened: frame, tab or popup. Frames it makes inherit that.
+//
+// The page policy, built once per Host on the network task into a PSRAM block: sandbox flags,
+// then sources naming the host outright, never 'self' (Firefox matches 'self' against the
+// opaque origin of a sandboxed page). default-src only reaches /zimview/ and the one helper
+// script, so an archive can't probe card files or the internet in WiFi Mode.
+static char *g_pol = nullptr, *g_polHost = nullptr;   // 576 + 64 bytes of one PSRAM block
+static const char *zimPolicy(const String &host) {
+  if (!g_pol) return "sandbox allow-scripts";          // no block: still opaque, just looser sources
+  if (strcmp(host.c_str(), g_polHost) == 0) return g_pol;   // the usual case
+  bool ok = host.length() > 0 && host.length() < 64;
+  for (size_t i = 0; ok && i < host.length(); i++) ok = isalnum((uint8_t)host[i]) || strchr(".-:[]", host[i]);
+  String fb;                                            // never used with 6.5's Host check, but
+  if (!ok) fb = WiFi.isConnected() ? WiFi.localIP().toString() : WiFi.softAPIP().toString();   // an empty Host is allowed
+  const char *h = ok ? host.c_str() : fb.c_str();
+  snprintf(g_pol, 576, "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; "
+           "default-src http://%s/zimview/ http://%s/assets/zim-frame.js data: blob: 'unsafe-inline' 'unsafe-eval'; "
+           "form-action http://%s/zimview/; base-uri http://%s/zimview/", h, h, h, h);
+  strlcpy(g_polHost, ok ? host.c_str() : "", 64);
+  return g_pol;
+}
+
+// The headers every /zimview/ reply gets, redirects and errors included:
+//   - no X-Frame-Options: SAMEORIGIN is checked against the reply's own origin, opaque here,
+//     so it would block the reader's own frame (and an archive's frames). Clickjacking an
+//     archive page achieves nothing.
+//   - Access-Control-Allow-Origin: *, never with credentials: the sandboxed page's own
+//     fetches, fonts and module scripts arrive with Origin: null. This is the one place Nomad
+//     sends it (D11); what it exposes is the archive's public content.
+//   - by kind: pages and XML documents the page policy, PDFs none (Chromium won't show a
+//     sandboxed PDF; kiwix-serve does the same), everything else a bare "sandbox".
+// cache: the Cache-Control to add, or nullptr when the caller set its own.
+static void zimHeaders(AsyncWebServerResponse *r, const String &host, nzim::MimeKind kind, bool raw, const char *cache) {
+  r->removeHeader("X-Frame-Options");
+  r->addHeader("Access-Control-Allow-Origin", "*");
+  if (raw) r->addHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges");
+  if (kind == nzim::MK_PAGE || kind == nzim::MK_DOC) r->addHeader("Content-Security-Policy", zimPolicy(host));
+  else if (kind != nzim::MK_PDF) r->addHeader("Content-Security-Policy", "sandbox");
+  if (cache) r->addHeader("Cache-Control", cache);
+}
+// an archive's files never change under the same address while it is on the card; a page is
+// fetched fresh, so its frame script and policy always match the firmware
+static const char *zimCacheFor(nzim::MimeKind kind) { return kind == nzim::MK_PAGE ? "no-store" : "private, max-age=600"; }
+
+// a plain reply from /zimview/ itself (not an archive address, busy), with the same headers
+static void zimSendPlain(AsyncWebServerRequest *request, int code, const char *text) {
+  AsyncWebServerResponse *r = request->beginResponse(code, "text/plain", text);
+  if (!r) { request->send(code); return; }
+  zimHeaders(r, request->host(), nzim::MK_OTHER, false, "no-store");
+  request->send(r);
 }
 
 // Unpins and closes that can't be lost.
@@ -421,14 +465,14 @@ static bool dmaOk() {
 static AsyncWebServerResponse *build(AsyncWebServerRequest *req, const JobP &j) {
   AsyncWebServerResponse *r = nullptr;
   switch (j->kind) {
-    case Job::NOTE:
+    case Job::NOTE:   // Nomad's own words, but under /zimview/: no scripts, opaque
       r = req->beginResponse(j->code, "text/html; charset=utf-8", notePage(j->title.c_str(), j->text));
-      r->addHeader("Cache-Control", "no-store");
+      zimHeaders(r, j->host, nzim::MK_OTHER, false, "no-store");
       return r;
-    case Job::REDIRECT:
+    case Job::REDIRECT:   // CORS is checked on every hop, so a redirect needs it too
       r = req->beginResponse(302, "text/plain", "");
       r->addHeader("Location", j->location);
-      r->addHeader("Cache-Control", "no-store");
+      zimHeaders(r, j->host, nzim::MK_OTHER, false, "no-store");
       return r;
     case Job::RAW: {
       uint64_t size = j->ans.rawSize, start = 0, end = size ? size - 1 : 0;
@@ -445,6 +489,7 @@ static AsyncWebServerResponse *build(AsyncWebServerRequest *req, const JobP &j) 
           if (start >= size || start > end) {
             r = req->beginResponse(416, "text/plain", "Range not satisfiable");
             r->addHeader("Content-Range", "bytes */" + String((unsigned long long)size));
+            zimHeaders(r, j->host, nzim::MK_OTHER, true, "no-store");
             return r;
           }
           partial = true;
@@ -478,7 +523,7 @@ static AsyncWebServerResponse *build(AsyncWebServerRequest *req, const JobP &j) 
         r->addHeader("Content-Range", "bytes " + String((unsigned long long)start) + "-" + String((unsigned long long)end) + "/" + String((unsigned long long)size));
       }
       r->addHeader("Accept-Ranges", "bytes");
-      pageHeaders(r, j->host, false);
+      zimHeaders(r, j->host, nzim::mimeKind(j->ans.mime), true, "private, max-age=600");
       return r;
     }
     case Job::PACKED: {
@@ -505,11 +550,14 @@ static AsyncWebServerResponse *build(AsyncWebServerRequest *req, const JobP &j) 
         }
         return n;
       });
-      pageHeaders(r, j->host, isPage);
+      const nzim::MimeKind kind = nzim::mimeKind(j->ans.mime);
+      zimHeaders(r, j->host, kind, false, zimCacheFor(kind));
       return r;
     }
   }
-  return req->beginResponse(500, "text/plain", "");
+  r = req->beginResponse(500, "text/plain", "");
+  zimHeaders(r, j->host, nzim::MK_OTHER, false, "no-store");
+  return r;
 }
 
 // an answer not worked out yet: the request polls it (on the network task) until the job
@@ -535,7 +583,9 @@ class Deferred : public AsyncWebServerResponse {
     _inner->_respond(_req);
   }
 public:
-  explicit Deferred(JobP j) : _j(std::move(j)), _since(millis()) { _code = 200; }
+  // the default headers are copied onto the real reply in begin(): X-Frame-Options must not
+  // come back that way (zimHeaders)
+  explicit Deferred(JobP j) : _j(std::move(j)), _since(millis()) { _code = 200; removeHeader("X-Frame-Options"); }
   ~Deferred() override { delete _inner; }
   bool _sourceValid() const override { return true; }
   bool _started() const override { return _inner ? _inner->_started() : true; }
@@ -719,8 +769,8 @@ static void onRequest(AsyncWebServerRequest *request) {
     for (size_t i = 0; i < num.length(); i++) if (!isdigit((unsigned char)num[i])) digits = false;
     if (digits) n = num.toInt();
   }
-  if (n < 0) { request->send(404, "text/plain", "Not an archive address"); return; }
-  if (!g_q || uxQueueSpacesAvailable(g_q) < 2) { request->send(503, "text/plain", "Busy. Try again."); return; }
+  if (n < 0) { zimSendPlain(request, 404, "Not an archive address"); return; }
+  if (!g_q || uxQueueSpacesAvailable(g_q) < 2) { zimSendPlain(request, 503, "Busy. Try again."); return; }
   JobP j = std::make_shared<Job>();
   j->idx = n;
   j->path = slash < 0 ? "" : url.substring(slash + 1).c_str();
@@ -744,7 +794,7 @@ static void onRequest(AsyncWebServerRequest *request) {
   Msg m = {0, new JobP(j)};
   if (xQueueSend(g_q, &m, 0) != pdTRUE) {
     delete (JobP *)m.p;
-    request->send(503, "text/plain", "Busy. Try again.");
+    zimSendPlain(request, 503, "Busy. Try again.");
     return;
   }
   // a moment for the usual case (a lookup, a small cluster already unpacked or quick to
@@ -780,11 +830,27 @@ static void nomadZimRegister(AsyncWebServer &server) {
   // CPU for a while, so it gets the other core from the lookups and the UI's loop()
   nomadCreateTask(zimsrv::task, "zim", 12288, nullptr, 3, &zimsrv::g_task, 1);
   nomadCreateTask(zimsrv::unzipTask, "unzip", 12288, nullptr, 2, &zimsrv::g_utask, 0);
+  // the page policy's block (PSRAM): 576 bytes of policy, 64 of the Host it was built for
+  zimsrv::g_pol = (char *)heap_caps_calloc(1, 640, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (zimsrv::g_pol) zimsrv::g_polHost = zimsrv::g_pol + 576;
   server.on("/zimview/*", HTTP_GET | HTTP_HEAD, zimsrv::onRequest);
+  // Preflights from an archive page (opaque origin): Safari preflights a fetch with Range, and
+  // jQuery adds X-Requested-With. Nothing else on Nomad grants one (the front handler leaves
+  // /zimview/ to this route). No credentials, ever.
+  server.on("/zimview/*", HTTP_OPTIONS, [](AsyncWebServerRequest *request) {
+    AsyncWebServerResponse *r = request->beginResponse(204);
+    if (!r) { request->send(204); return; }
+    r->removeHeader("X-Frame-Options");
+    r->addHeader("Access-Control-Allow-Origin", "*");
+    r->addHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+    r->addHeader("Access-Control-Allow-Headers", "Range, Content-Type, Accept, X-Requested-With");
+    r->addHeader("Access-Control-Max-Age", "600");
+    request->send(r);
+  });
   server.on("/api/zimserve", HTTP_GET, [](AsyncWebServerRequest *r) {
     using namespace zimsrv;
     auto *c = g_clusters;
-    String j = "{\"v\":1,\"slots\":" + String(g_slots) +
+    String j = "{\"v\":2,\"iso\":1,\"slots\":" + String(g_slots) +
                ",\"jobs\":" + String((unsigned)s_jobs) + ",\"packed\":" + String((unsigned)s_packed) +
                ",\"raw\":" + String((unsigned)s_raw) + ",\"redirects\":" + String((unsigned)s_redirects) +
                ",\"missing\":" + String((unsigned)s_missing) + ",\"busy\":" + String((unsigned)s_busy) +

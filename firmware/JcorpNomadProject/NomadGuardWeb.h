@@ -130,7 +130,9 @@ class NomadFrontHandler : public AsyncWebHandler {
  public:
   bool canHandle(AsyncWebServerRequest *r) const override {
     if (nomadHostRefused(r)) { g_nomadHostRefused++; nomadNoteBadHost(r->host()); return true; }
-    if (r->method() == HTTP_OPTIONS) return true;
+    // no preflight is granted, except an archive page's to its own archive (D11): /zimview/
+    // has its own OPTIONS route, which never allows credentials
+    if (r->method() == HTTP_OPTIONS) return !r->url().startsWith("/zimview/");
     if (nomadCrossSiteWrite(r)) { g_nomadCrossRefused++; return true; }
     return false;
   }
