@@ -992,6 +992,11 @@
         <span>Reconnect on every boot</span>
       </label>
 
+      <label class="wifi-persist-row">
+        <input type="checkbox" id="wifi-dlna-sta">
+        <span>Let TVs on this network find Nomad (DLNA)</span>
+      </label>
+
       <label class="wifi-persist-row" title="Legacy. Stops phones on the hotspot using mobile data.">
         <input type="checkbox" id="wifi-dns-catchall">
         <span>Catch-all DNS</span>
@@ -1174,6 +1179,10 @@
         <div class="adm-row">
           <span title="Smart TVs, Roku, VLC, Kodi">TV support (DLNA)</span>
           <label class="toggle-switch"><input type="checkbox" id="dlna-enabled"><span class="slider"></span></label>
+        </div>
+        <div class="adm-row">
+          <span title="In WiFi Mode, every TV and phone on that network could find Nomad">Also on the home network (WiFi Mode)</span>
+          <label class="toggle-switch"><input type="checkbox" id="dlna-sta"><span class="slider"></span></label>
         </div>
         <div id="dlna-msg" class="adm-msg"></div>
         <div class="adm-row">
@@ -1371,7 +1380,7 @@
   <script src="/nomad-utils.js?v=54"></script>
   <script src="/assets/nomad-files.js?v=5"></script>
   <script src="/assets/nomad-crypto.js?v=1"></script>
-  <script src="admin.js?v=62"></script>
+  <script src="admin.js?v=63"></script>
 </body>
 </html>
 

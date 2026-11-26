@@ -480,6 +480,9 @@ async function loadSettings(attempt = 0) {
     // TV support (DLNA), default on when the firmware doesn't report it
     const dlnaEl = document.getElementById('dlna-enabled');
     if (dlnaEl) dlnaEl.checked = (s.dlnaEnabled !== undefined) ? !!s.dlnaEnabled : true;
+    // ...and on the home network in WiFi Mode: off unless asked for (older firmware: no row)
+    const dlnaStaEl = document.getElementById('dlna-sta');
+    if (dlnaStaEl) { dlnaStaEl.checked = !!s.dlnaSta; dlnaStaEl.closest('.adm-row').hidden = s.dlnaSta === undefined; }
 
     // captive DNS mode (WiFi Mode popup checkbox), default targeted
     const dnsEl = document.getElementById('wifi-dns-catchall');
@@ -517,6 +520,8 @@ async function saveSettings() {
       screenQr: document.getElementById('screen-qr') ? document.getElementById('screen-qr').checked : true,
       dlnaEnabled: document.getElementById('dlna-enabled') ? document.getElementById('dlna-enabled').checked : true
     };
+    const dlnaStaEl = document.getElementById('dlna-sta');
+    if (dlnaStaEl && !dlnaStaEl.closest('.adm-row').hidden) settings.dlnaSta = dlnaStaEl.checked;
 
     const res = await adminFetch('/settings', {
       method: 'POST',
@@ -960,6 +965,8 @@ async function openWifiModal() {
       goPw.addEventListener('click', () => { closeWifiModal(); const el = document.getElementById('new-password'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } });
     }
     wifiStoredPasswordSet = !!s.staPasswordSet;
+    const tvEl = document.getElementById('wifi-dlna-sta');
+    if (tvEl) { tvEl.checked = !!s.dlnaSta; tvEl.closest('label').hidden = s.dlnaSta === undefined; }
 
     const ssidEl = document.getElementById('wifi-sta-ssid');
     if (!ssidEl.value && s.staSSID) ssidEl.value = s.staSSID;
@@ -1060,6 +1067,8 @@ async function wifiConnect() {
   if (!ok) return;
 
   const body = { action: 'connect', ssid: ssid, persist: persist };
+  const tvEl = document.getElementById('wifi-dlna-sta');
+  if (tvEl && !tvEl.closest('label').hidden) body.dlnaSta = tvEl.checked;   // TVs there may find Nomad
   // empty field + a stored password = keep it (the device never echoes it back)
   if (pass || !wifiStoredPasswordSet) body.password = pass;
   // an open network: anyone nearby can read what Nomad sends, the admin sign-in included
@@ -1469,6 +1478,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // TV support toggle - firmware starts/stops SSDP announcements on save.
   // TVs that already cached the entry can take a minute to drop it.
+  const dlnaStaToggle = document.getElementById('dlna-sta');
+  if (dlnaStaToggle) dlnaStaToggle.addEventListener('change', () => {
+    saveSettings();
+    addConsoleLog(`TV support in WiFi Mode ${dlnaStaToggle.checked ? 'on' : 'off'}`, 'info');
+  });
   const dlnaToggle = document.getElementById('dlna-enabled');
   if (dlnaToggle) {
     dlnaToggle.addEventListener('change', () => {
@@ -2178,7 +2192,8 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 /* Backup: settings to a file and back */
-const BACKUP_SETTINGS = ['wifiSSID', 'wifiPassword', 'rgbMode', 'rgbColor', 'brightness', 'autoGenerateMedia', 'flipScreen', 'screenQr', 'dlnaEnabled', 'dnsCatchAll'];
+// never WiFi Mode's network or the admin password: those live in Nomad itself (plan 6.5, D6)
+const BACKUP_SETTINGS = ['wifiSSID', 'wifiPassword', 'rgbMode', 'rgbColor', 'brightness', 'autoGenerateMedia', 'flipScreen', 'screenQr', 'dlnaEnabled', 'dlnaSta', 'dnsCatchAll'];
 async function backupDownload() {
   const msg = document.getElementById('bk-msg');
   try {

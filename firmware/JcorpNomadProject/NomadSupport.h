@@ -327,7 +327,13 @@ static String supportJson() {
   JsonObject net = d["net"].to<JsonObject>();
   net["mode"] = g_staMode ? "wifi" : "hotspot";
   net["phones"] = getConnectedUserCount();
-  net["dlna"] = settings.dlnaEnabled && !g_safeMode;
+  net["dlna"] = dlnaWanted();
+  {
+    uint32_t a = 0, dr = 0;
+    dlnaStats(a, dr);
+    net["ssdpAnswered"] = a;   // TV searches answered, and dropped (not our network, or past the budget)
+    net["ssdpDropped"] = dr;
+  }
   net["hostRefused"] = g_nomadHostRefused;     // a foreign Host (rebinding, a router's own name)
   net["crossRefused"] = g_nomadCrossRefused;   // writes other pages made a browser send
   net["lastBadHost"] = g_nomadLastBadHost;     // why a router's name for Nomad redirects

@@ -974,6 +974,7 @@ struct AdminSettings {
   bool flipScreen = false;         // rotate LCD 180 deg (USB port upside down, e.g. car mounts)
   bool screenQr = true;            // main screen: a QR code to join the hotspot (or open Nomad in WiFi Mode)
   bool dlnaEnabled = true;         // TV support: DLNA server + SSDP discovery
+  bool dlnaSta = false;            // ...on the home network in WiFi Mode too (off unless asked: 6.5)
   // WiFi Mode (station): join an existing network instead of running the hotspot.
   // staPersist=true -> try every boot (with hotspot fallback on failure).
   // staPersist=false -> only when the sta_once NVS flag is armed, a power cycle clears it.
@@ -2213,6 +2214,10 @@ bool loadSettings() {
   settings.flipScreen = doc["flipScreen"] | false;
   settings.screenQr = doc["screenQr"] | true;
   settings.dlnaEnabled = doc["dlnaEnabled"] | true;
+  // TV support in WiFi Mode is asked for separately now; a Nomad already set up to join a
+  // network keeps what it did (TVs there found it), a new setup starts with it off
+  settings.dlnaSta = doc.containsKey("dlnaSta") ? (doc["dlnaSta"] | false)
+                                                : (settings.dlnaEnabled && ((const char *)(doc["staSSID"] | ""))[0] != 0);
   // WiFi Mode's network lives in Nomad's NVS (NomadSecrets.h). What an older version left on
   // the card is handed to nomadStaBoot() once, and the file is rewritten without it.
   g_cardStaSsid = doc["staSSID"] | "";
@@ -2595,6 +2600,7 @@ bool saveSettings(bool createOnly) {
   sdoc["flipScreen"] = settings.flipScreen;
   sdoc["screenQr"] = settings.screenQr;
   sdoc["dlnaEnabled"] = settings.dlnaEnabled;
+  sdoc["dlnaSta"] = settings.dlnaSta;
   sdoc["dnsCatchAll"] = settings.dnsCatchAll;
   sdoc["wifiPwNotice"] = settings.wifiPwNotice;
   String json;
@@ -2628,6 +2634,7 @@ bool saveSettings(bool createOnly) {
   doc["flipScreen"] = settings.flipScreen;
   doc["screenQr"] = settings.screenQr;
   doc["dlnaEnabled"] = settings.dlnaEnabled;
+  doc["dlnaSta"] = settings.dlnaSta;
   doc["dnsCatchAll"] = settings.dnsCatchAll;
   doc["wifiPwNotice"] = settings.wifiPwNotice;
 
@@ -2845,6 +2852,9 @@ volatile bool settingsReady = false;       // set to true after loadSettings() r
 // --- WiFi Mode (station) state ---
 bool g_staMode = false;             // true = boot joined an existing network instead of running the hotspot
 bool g_safeMode = false;            // NomadSupport.h: crashed SAFE_AFTER times in a row, heavy parts skipped this start
+// TV support (DLNA, SSDP) as it should run now: switched on, not in safe mode, and in WiFi Mode
+// only when asked for, since every TV and phone on a home network could then find Nomad (6.5)
+bool dlnaWanted() { return settings.dlnaEnabled && !g_safeMode && (!g_staMode || settings.dlnaSta); }
 bool g_safeDeep = false;            // NomadSupport.h: SAFE_DEEP_AFTER in a row, basics only (hotspot, pages, admin)
 bool g_lowPower = false;            // NomadSupport.h: power dips in a row, radio and backlight down, no index work
 String g_staFailReason = "";        // why the last join attempt failed, written in setup() only, read by /api/wifi-mode
@@ -5726,10 +5736,13 @@ void startNetwork() {
 
   // DLNA discovery. The HTTP routes are registered with the rest of the server.
   // This binds the SSDP multicast listener on whichever netif just came up.
-  dlnaSetEnabled(settings.dlnaEnabled && !g_safeMode);   // safe mode: TV support waits for a normal start
+  dlnaSetEnabled(dlnaWanted());   // safe mode: TV support waits for a normal start; WiFi Mode: only if asked
+  // SSDP answers this network only (NomadSsdpGate): the hotspot's /24, or the home network's lease
+  if (g_staMode) dlnaSetNetwork(WiFi.localIP(), WiFi.subnetMask());
+  else dlnaSetNetwork(WiFi.softAPIP(), IPAddress(255, 255, 255, 0));
   if (g_lowPower) WiFi.setTxPower(WIFI_POWER_11dBm);     // power dips: the radio is the big draw
   dlnaRestart();
-  webLogf("info", "DLNA TV support %s", settings.dlnaEnabled && !g_safeMode ? "enabled" : "disabled");
+  webLogf("info", "DLNA TV support %s", dlnaWanted() ? "enabled" : "disabled");
 
   // hand the boot screen back to the rest of setup(): network up
   statusNow(SI_LOGO, ST_WORK, "Starting", nullptr, 60);
@@ -7134,6 +7147,10 @@ Serial.println("SD Card initialized successfully!");
       // requests refused for naming another host, and writes other pages sent (6.5)
       j += ",\"hostRefused\":" + String((unsigned long)g_nomadHostRefused);
       j += ",\"crossRefused\":" + String((unsigned long)g_nomadCrossRefused);
+      uint32_t ssdpA = 0, ssdpD = 0;
+      dlnaStats(ssdpA, ssdpD);
+      j += ",\"ssdpAnswered\":" + String((unsigned long)ssdpA);
+      j += ",\"ssdpDropped\":" + String((unsigned long)ssdpD);
       j += "}";
       request->send(200, "application/json", j);
     });
@@ -7815,6 +7832,7 @@ server.on("/settings", HTTP_GET, [](AsyncWebServerRequest *request){
   doc["flipScreen"] = settings.flipScreen;
   doc["screenQr"] = settings.screenQr;
   doc["dlnaEnabled"] = settings.dlnaEnabled;
+  doc["dlnaSta"] = settings.dlnaSta;
   doc["dnsCatchAll"] = settings.dnsCatchAll;
 
   String json;
@@ -7883,9 +7901,10 @@ server.on("/settings", HTTP_POST, [](AsyncWebServerRequest *request){
   }
   if (doc.containsKey("brightness")) settings.brightness = constrain(doc["brightness"].as<int>(), 0, 100);
   if (doc.containsKey("autoGenerateMedia")) settings.autoGenerateMedia = doc["autoGenerateMedia"].as<bool>();
-  if (doc.containsKey("dlnaEnabled")) {
-    settings.dlnaEnabled = doc["dlnaEnabled"].as<bool>();
-    dlnaSetEnabled(settings.dlnaEnabled);
+  if (doc.containsKey("dlnaSta")) settings.dlnaSta = doc["dlnaSta"].as<bool>();
+  if (doc.containsKey("dlnaEnabled") || doc.containsKey("dlnaSta")) {
+    if (doc.containsKey("dlnaEnabled")) settings.dlnaEnabled = doc["dlnaEnabled"].as<bool>();
+    dlnaSetEnabled(dlnaWanted());
   }
   if (doc.containsKey("dnsCatchAll")) {
     settings.dnsCatchAll = doc["dnsCatchAll"].as<bool>();
@@ -7924,6 +7943,7 @@ server.on("/api/wifi-mode", HTTP_GET, [](AsyncWebServerRequest *request){
   doc["staPasswordSet"] = settings.staPassword.length() > 0;
   doc["adminPasswordSet"] = nomadAdminPasswordSet();   // WiFi Mode needs one (6.5)
   doc["uploadsOpen"] = !g_guestWritesOff;              // visitors on that network could add files
+  doc["dlnaSta"] = settings.dlnaSta;                   // TVs on that network may find Nomad
   doc["staPersist"] = settings.staPersist;
   doc["staArmed"] = get_sta_once_flag();  // a one-shot join is queued for the next restart
   doc["connected"] = g_staMode && (WiFi.status() == WL_CONNECTED);
@@ -7991,6 +8011,8 @@ server.on("/api/wifi-mode", HTTP_POST, [](AsyncWebServerRequest *request){
     }
     settings.staSSID = ssid;
     settings.staPersist = doc["persist"] | false;
+    // TVs on the home network: only when asked for (the popup's box), saved with the settings
+    if (doc.containsKey("dlnaSta")) { settings.dlnaSta = doc["dlnaSta"] | false; saveSettings(); }
     // persist rides settings.json every boot, one-shot arms the NVS flag that a
     // power cycle clears. never leave both active or "disable by unplugging" lies.
     if (settings.staPersist) clear_sta_once_flag(); else set_sta_once_flag();
@@ -8831,6 +8853,7 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
           if (ip && ip != shownIp) {
             const bool first = shownIp == 0;
             shownIp = ip;
+            dlnaSetNetwork(WiFi.localIP(), WiFi.subnetMask());   // SSDP follows the new lease
             if (!first) {
               String a = WiFi.localIP().toString() + "/" + String(maskToCidr(WiFi.subnetMask()));
               LvglLock lock;
