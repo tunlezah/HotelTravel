@@ -8,7 +8,7 @@
   .nf{display:flex;flex-direction:column;min-height:0;height:100%;color:var(--text);font-size:.92rem}
   .nf-head{display:flex;align-items:center;gap:6px;padding-bottom:8px}
   .nf-crumbs{flex:1;min-width:0;display:flex;align-items:center;gap:1px;overflow-x:auto;scrollbar-width:none;white-space:nowrap;
-    background:color-mix(in srgb,var(--primary) 7%,transparent);border-radius:10px;padding:0 4px;height:36px}
+    background:rgba(var(--primary-rgb), 0.07);border-radius:10px;padding:0 4px;height:36px}
   .nf-crumbs::-webkit-scrollbar{display:none}
   .nf-crumbs button{border:0;background:none;color:var(--primary);font-weight:700;padding:5px 6px;border-radius:7px;cursor:pointer;font-size:.88rem;display:inline-flex;align-items:center;gap:4px}
   .nf-crumbs button svg{width:15px;height:15px}
@@ -21,16 +21,16 @@
   .nf-bar select{height:36px;padding:0 8px;border:1px solid var(--card-border);border-radius:10px;background:var(--bg);color:var(--text);font-size:.85rem;flex:0 0 auto}
   .nf-btn{display:inline-flex;align-items:center;gap:5px;height:36px;box-sizing:border-box;padding:0 12px;border-radius:10px;border:1px solid var(--card-border);background:var(--card-bg);color:var(--text);font-weight:700;font-size:.85rem;cursor:pointer;white-space:nowrap;flex:0 0 auto}
   .nf-btn.ic{width:36px;padding:0;justify-content:center}
-  .nf-btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
-  .nf-btn.danger{color:#e5484d;border-color:color-mix(in srgb,#e5484d 40%,transparent)}
+  .nf-btn.primary{background:var(--primary);border-color:var(--primary);color:var(--color-on-primary)}
+  .nf-btn.danger{color:#e5484d;border-color:rgba(229, 72, 77, 0.4)}
   .nf-btn svg{width:16px;height:16px}
   @media (max-width:420px){.nf-head .nf-btn.primary .lbl{display:none}.nf-head .nf-btn.primary{width:36px;padding:0;justify-content:center}}
   .nf-status{font-size:.78rem;color:var(--muted);padding:2px 2px 6px;border-bottom:1px solid var(--card-border)}
   .nf-list{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch}
-  .nf-row{display:flex;align-items:center;gap:10px;padding:7px 4px;border-bottom:1px solid color-mix(in srgb,var(--card-border) 60%,transparent);cursor:pointer;border-radius:8px}
-  .nf-row:hover{background:color-mix(in srgb,var(--primary) 6%,transparent)}
-  .nf-ico{flex:0 0 32px;height:32px;border-radius:9px;display:grid;place-items:center;background:color-mix(in srgb,var(--primary) 10%,transparent);color:var(--primary)}
-  .nf-ico.dir{background:color-mix(in srgb,var(--primary) 18%,transparent)}
+  .nf-row{display:flex;align-items:center;gap:10px;padding:7px 4px;border-bottom:1px solid var(--card-border);cursor:pointer;border-radius:8px}
+  .nf-row:hover{background:rgba(var(--primary-rgb), 0.06)}
+  .nf-ico{flex:0 0 32px;height:32px;border-radius:9px;display:grid;place-items:center;background:rgba(var(--primary-rgb), 0.1);color:var(--primary)}
+  .nf-ico.dir{background:rgba(var(--primary-rgb), 0.18)}
   .nf-ico svg{width:18px;height:18px}
   .nf-ico .ext{font-size:.6rem;font-weight:800;letter-spacing:.02em;text-transform:uppercase}
   .nf-main{flex:1;min-width:0}
@@ -45,7 +45,7 @@
   @media (min-width:700px){.nf-veil{align-items:center}.nf-sheet{border-radius:16px}}
   .nf-sheet h3{margin:0 0 4px;font-size:1rem;word-break:break-word}
   .nf-sheet .sub{font-size:.8rem;color:var(--muted);margin-bottom:12px;word-break:break-all}
-  .nf-sheet .note{font-size:.82rem;margin:-4px 0 12px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,#f5a524 14%,transparent)}
+  .nf-sheet .note{font-size:.82rem;margin:-4px 0 12px;padding:8px 10px;border-radius:8px;background:rgba(245, 165, 36, 0.14)}
   .nf-actions{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
   .nf-actions .nf-btn{justify-content:center;padding:10px}
   .nf-sheet input[type=text]{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--card-border);border-radius:10px;background:var(--bg);color:var(--text);font-size:.95rem;margin-bottom:12px}
@@ -67,13 +67,11 @@
   const parent = (p) => { p = norm(p); const i = p.lastIndexOf('/'); return i <= 0 ? '/' : p.slice(0, i); };
   const size = (n) => !n && n !== 0 ? '' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
   const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-  function headers(extra) {
-    const h = Object.assign({}, extra || {});
-    try { const t = sessionStorage.getItem('nomad_admin_token') || localStorage.getItem('nomad_admin_token'); if (t) h['X-Admin-Token'] = t; } catch (e) {}
-    return h;
-  }
+  // the admin's sign-in (NomadAdmin, nomad-utils.js): its cookie with X-Nomad-Admin
+  function headers(extra) { return NomadAdmin.headers(extra); }
+  // a page or script, or the card's root: NomadAdmin.fetch asks for the password again first
   async function post(url, fields) {
-    const r = await fetch(url, { method: 'POST', headers: headers({ 'Content-Type': 'application/x-www-form-urlencoded' }), body: new URLSearchParams(fields) });
+    const r = await NomadAdmin.fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields) });
     let msg = '';
     try { msg = await r.text(); try { msg = JSON.parse(msg).error || msg; } catch (e) {} } catch (e) {}
     return { ok: r.ok, status: r.status, msg };
@@ -141,14 +139,14 @@
       try {
         const r = await fetch('/listfiles?dir=' + encodeURIComponent(path) + '&_=' + Date.now(), { cache: 'no-store', headers: headers() });
         if (ticket !== loading) return;
-        if (!r.ok) { entries = []; say(r.status === 404 ? 'This folder is not on the card.' : 'Nomad did not answer (HTTP ' + r.status + ').'); draw(); return; }
+        if (!r.ok) { entries = []; say(r.status === 404 ? 'This folder is not on the card.' : NOMAD_NAME + ' did not answer (HTTP ' + r.status + ').'); draw(); return; }
         const arr = JSON.parse(await r.text());
         truncated = arr.some((e) => e && e.truncated);
         entries = arr.filter((e) => e && e.name && !e.truncated).map((e) => ({ name: String(e.name).replace(/\/$/, ''), dir: !!e.isDir, size: +e.size || 0 }));
         if (opts.onPath) opts.onPath(path);
         draw();
       } catch (e) {
-        if (ticket === loading) { say("Couldn't reach Nomad."); entries = []; draw(); }
+        if (ticket === loading) { say("Couldn't reach " + NOMAD_NAME + "."); entries = []; draw(); }
       }
     }
     function drawCrumbs() {
@@ -290,7 +288,7 @@
         const r = await fetch('/media?file=' + encodeURIComponent(full) + '&_=' + Date.now(), { cache: 'no-store' });
         if (!r.ok) { say(`Couldn't open it (HTTP ${r.status}).`); return; }
         text = await r.text();
-      } catch (e) { say("Couldn't reach Nomad."); return; }
+      } catch (e) { say("Couldn't reach " + NOMAD_NAME + "."); return; }
       const ed = document.createElement('div');
       ed.className = 'nf-editor';
       ed.innerHTML = `<header><button class="nf-btn" data-a="close">Close</button><b>${esc(full)}</b><button class="nf-btn primary" data-a="save">Save</button></header><textarea spellcheck="false"></textarea>`;

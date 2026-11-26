@@ -3,6 +3,7 @@
 #include "NomadDNS.h"
 #include <AsyncUDP.h>
 #include <Arduino.h>
+#include "NomadNetGuard.h"   // Nomad's own names
 
 static AsyncUDP s_dns;
 static bool s_started = false;
@@ -60,9 +61,9 @@ static const char *CAPTIVE_DOMAINS[] = {
 static const int N_CAPTIVE = sizeof(CAPTIVE_DOMAINS) / sizeof(CAPTIVE_DOMAINS[0]);
 
 static bool nameMatches(const String &name) {
-  // nomad's own names (mDNS covers .local for most, this is the unicast fallback)
-  if (name == "nomad" || name == "nomad.local" || name == "www.nomad" ||
-      name == "nomad.lan" || name == "nomad.home") return true;
+  // nomad's own names (mDNS covers .local for most, this is the unicast fallback): the same
+  // list the web server's Host check takes (NomadNetGuard.h)
+  if (nomadIsOwnName(name.c_str(), name.length())) return true;
   // android validation rotates through clients1..6.google.com
   if (name.startsWith("clients") && name.endsWith(".google.com")) return true;
   for (int i = 0; i < N_CAPTIVE; i++) {

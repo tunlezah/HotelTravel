@@ -1,26 +1,35 @@
-// <!-- Version 5 -->
+// <!-- Version 7 -->
 /* Theme manager. The card holds one theme for every device in /.system-theme.json: the
-   colours plus an optional "mode" ('dark' or 'auto'). theme-boot.js paints this browser's
-   copy first, then this file fetches the card's once per page and updates the copy. */
+   colours plus an optional "mode" ('dark' or 'auto'). It is everyone's starting point.
+   theme-boot.js paints this browser's copy first, then this file fetches the card's once per
+   page, updates the copy, and has theme-boot.js (NomadTheme) paint again if it changed.
+   A visitor's own choice (the Appearance panel) lives in this browser only and wins over
+   the card's theme here; NomadTheme sorts that out. Writing the card's theme needs the
+   admin's sign-in. */
 
 const ThemeManager = {
-  STORAGE_KEY: 'nomad_dark_mode',          // this browser's own choice: 'true' / 'false' / none
+  STORAGE_KEY: 'nomad_dark_mode',          // this browser's own choice: 'true' / 'false' / 'auto' / none
   DEFAULT_KEY: 'nomad_dark_default',       // the card's default, copied here: 'dark' / 'auto' / none
   THEME_STORAGE_KEY: 'nomad_custom_theme', // the card's colours, copied here
   THEME_FILE_PATH: '/.system-theme.json',
   COLOR_KEYS: ['primary', 'primaryDark', 'bgLight', 'cardLight', 'textLight', 'mutedLight',
                'bgDark', 'cardDark', 'textDark', 'mutedDark', 'primaryDarkTheme'],
+  // written since the redesign, read when there: the accent colours and which palette it was
+  EXTRA_KEYS: ['accent', 'accentDark', 'palette', 'name'],
   MODES: ['light', 'dark', 'auto'],
 
   init() {
     try {
-      this.applyDarkMode(this.getDarkMode());
-      const cached = this.loadThemeFromStorage();
-      if (cached) this.applyThemeColors(cached);
+      this.paint();
       this.sync();
     } catch (e) {
       console.error('[ThemeManager] Init failed:', e);
     }
+  },
+
+  // NomadTheme works out the look from what is stored; this has it do that again
+  paint() {
+    if (window.NomadTheme) NomadTheme.apply();
   },
 
   // the card's theme file now: an object, null when the card has none, undefined when the
@@ -40,11 +49,13 @@ const ThemeManager = {
   async sync() {
     const file = await this.fetchCard();
     if (file === undefined) return;
-    const before = this.getDarkMode();
+    let before = null;
+    try { before = localStorage.getItem(this.THEME_STORAGE_KEY) + '|' + localStorage.getItem(this.DEFAULT_KEY); } catch (e) {}
     this.remember(file);
-    this.applyThemeColors(this.colorsOf(file));
-    const now = this.getDarkMode();
-    if (now !== before) this.applyDarkMode(now);
+    let after = null;
+    try { after = localStorage.getItem(this.THEME_STORAGE_KEY) + '|' + localStorage.getItem(this.DEFAULT_KEY); } catch (e) {}
+    // paint again only when the card's theme changed: most page loads change nothing
+    if (before !== after || before === null) this.paint();
   },
 
   // keep this browser's copy matching the card
@@ -62,7 +73,7 @@ const ThemeManager = {
   colorsOf(file) {
     if (!file || !file.primary) return null;
     const c = {};
-    for (const k of this.COLOR_KEYS) if (file[k]) c[k] = file[k];
+    for (const k of this.COLOR_KEYS.concat(this.EXTRA_KEYS)) if (file[k]) c[k] = file[k];
     return c;
   },
 
@@ -77,45 +88,44 @@ const ThemeManager = {
 
   // this browser's own choice, from a sun/moon button
   setDarkMode(isDark) {
+    if (window.NomadTheme) { NomadTheme.setMode(isDark ? 'dark' : 'light'); return; }
     try { localStorage.setItem(this.STORAGE_KEY, isDark ? 'true' : 'false'); } catch (e) {}
-    this.applyDarkMode(isDark);
   },
 
   // back to the card's default on this browser
   clearOwnDarkMode() {
+    if (window.NomadTheme) { NomadTheme.setMode(''); return; }
     try { localStorage.removeItem(this.STORAGE_KEY); } catch (e) {}
-    this.applyDarkMode(this.getDarkMode());
   },
 
   hasOwnDarkMode() {
-    try { const v = localStorage.getItem(this.STORAGE_KEY); return v === 'true' || v === 'false'; } catch (e) { return false; }
+    try { const v = localStorage.getItem(this.STORAGE_KEY); return v === 'true' || v === 'false' || v === 'auto'; } catch (e) { return false; }
   },
 
-  applyDarkMode(isDark) {
-    if (!document.body) return;
-    document.body.classList.toggle('dark', !!isDark);
-    document.documentElement.classList.toggle('dark', !!isDark);
-    // pages that colour things by hand (shows, movies, admin) listen for this
-    try { window.dispatchEvent(new CustomEvent('nomad-dark', { detail: !!isDark })); } catch (e) {}
+  // dark or light on this page, as stored (NomadTheme also tells pages through nomad-dark)
+  applyDarkMode() {
+    this.paint();
   },
 
   toggleDarkMode() {
-    this.setDarkMode(!this.getDarkMode());
+    if (window.NomadTheme) NomadTheme.toggle();
+    else this.setDarkMode(!this.getDarkMode());
   },
 
-  // Writing the theme file needs admin (root dotfile, same rule as /config). The editor
-  // runs in the admin page, so the sign-in token is here. No admin password: no header.
+  // Writing the theme file needs admin (root dotfile, same rule as /config). Its cookie goes
+  // with X-Nomad-Admin (NomadAdmin, nomad-utils.js), or this tab's token from firmware before
+  // cookies.
   adminHeaders() {
-    try {
-      const t = sessionStorage.getItem('nomad_admin_token') || localStorage.getItem('nomad_admin_token');   // kept sign-ins live in localStorage
-      return t ? { 'X-Admin-Token': t } : {};
-    } catch (e) {
-      return {};
-    }
+    if (typeof NomadAdmin !== 'undefined') return NomadAdmin.headers();
+    const h = { 'X-Nomad-Admin': '1' };
+    try { const t = sessionStorage.getItem('nomad_admin_token'); if (t) h['X-Admin-Token'] = t; } catch (e) {}
+    return h;
   },
+
+  name() { return (window.NOMAD_BRAND && NOMAD_BRAND.name) || 'Nomad'; },
 
   why(status) {
-    return status === 401 ? 'Sign in to the admin page first.' : `Nomad didn't save it (HTTP ${status}).`;
+    return status === 401 ? 'Sign in to the admin page first.' : `${this.name()} didn't save it (HTTP ${status}).`;
   },
 
   // one whole-file write (/save goes through the config writer), or delete when empty
@@ -127,22 +137,21 @@ const ThemeManager = {
             body: new URLSearchParams({ filename: this.THEME_FILE_PATH }) })
         : await fetch('/save', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, this.adminHeaders()),
             body: new URLSearchParams({ filename: this.THEME_FILE_PATH, content: JSON.stringify(file, null, 2) }) });
-      if (r.ok || (empty && r.status === 404)) { this.remember(empty ? null : file); return { ok: true }; }
+      if (r.ok || (empty && r.status === 404)) { this.remember(empty ? null : file); this.paint(); return { ok: true }; }
       return { ok: false, msg: this.why(r.status) };
     } catch (e) {
-      return { ok: false, msg: "Couldn't reach Nomad." };
+      return { ok: false, msg: `Couldn't reach ${this.name()}.` };
     }
   },
 
   // the colours for every device; the dark mode default already on the card is kept
   async saveThemeToServer(colors) {
     const file = await this.fetchCard();
-    if (file === undefined) return { success: false, message: "Couldn't reach Nomad. Nothing was saved." };
+    if (file === undefined) return { success: false, message: `Couldn't reach ${this.name()}. Nothing was saved.` };
     const next = Object.assign({}, this.colorsOf(colors) || {});
     if (this.modeOf(file) !== 'light') next.mode = this.modeOf(file);
     const r = await this.writeCard(next);
     if (!r.ok) return { success: false, message: r.msg };
-    this.applyThemeColors(this.colorsOf(next));
     return { success: true, message: 'Saved for every device.' };
   },
 
@@ -150,27 +159,37 @@ const ThemeManager = {
     return this.saveThemeToServer(colors);
   },
 
+  // "Save as everyone's default" (the Appearance panel): a palette and a mode in one write.
+  // The built-in blue in light mode is saved as no file at all, like a reset.
+  async saveCardDefault(palette, mode) {
+    if (!this.MODES.includes(mode)) mode = 'light';
+    const plain = !palette || (palette.id === 'blue' && !palette.custom);
+    const next = plain ? {} : Object.assign({}, NomadTheme.toCard(palette));
+    if (mode !== 'light') next.mode = mode;
+    const r = await this.writeCard(next);
+    return r.ok ? { success: true, message: 'Saved. Every device without its own choice now starts with this.' }
+                : { success: false, message: r.msg };
+  },
+
   // what dark mode starts as on every device: 'light', 'dark' or 'auto' (follow the device)
   async setDefaultMode(mode) {
     if (!this.MODES.includes(mode)) return { success: false, message: 'Unknown mode.' };
     const file = await this.fetchCard();
-    if (file === undefined) return { success: false, message: "Couldn't reach Nomad. Nothing was saved." };
+    if (file === undefined) return { success: false, message: `Couldn't reach ${this.name()}. Nothing was saved.` };
     const next = Object.assign({}, this.colorsOf(file) || {});
     if (mode !== 'light') next.mode = mode;
     const r = await this.writeCard(next);
     if (!r.ok) return { success: false, message: r.msg };
-    this.applyDarkMode(this.getDarkMode());
     return { success: true, message: 'Saved.' };
   },
 
   // the default colours back; the dark mode default stays as it is
   async resetTheme() {
     const file = await this.fetchCard();
-    if (file === undefined) return { success: false, message: "Couldn't reach Nomad. Nothing was changed." };
+    if (file === undefined) return { success: false, message: `Couldn't reach ${this.name()}. Nothing was changed.` };
     const next = this.modeOf(file) !== 'light' ? { mode: this.modeOf(file) } : null;
     const r = await this.writeCard(next);
     if (!r.ok) return { success: false, message: r.msg };
-    this.applyThemeColors(null);
     return { success: true, message: 'Default colours restored on every device.' };
   },
 
@@ -188,44 +207,14 @@ const ThemeManager = {
     }
   },
 
-  // colours on this page (null: the built-in ones)
+  // show these colours on this page without keeping them (the old Theme Customizer's
+  // previews); null shows the built-in blue
   applyThemeColors(colors) {
-    let styleEl = document.getElementById('custom-theme-style');
-    if (!colors) { if (styleEl) styleEl.remove(); return; }
-    // the primary colour mixed toward black, worked out here: color-mix() in a stylesheet needs iOS 16.2
-    function shade(hex, pct){ const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex||'').trim()); if (!m) return 'color-mix(in srgb, ' + hex + ' ' + pct + '%, #000)'; const h = (v) => ('0' + Math.round(parseInt(v, 16) * pct / 100).toString(16)).slice(-2); return '#' + h(m[1]) + h(m[2]) + h(m[3]); }
-    function toRgb(hex){ const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex||'').trim()); return m ? parseInt(m[1],16)+', '+parseInt(m[2],16)+', '+parseInt(m[3],16) : ''; }
-    if (!styleEl) {
-      styleEl = document.createElement('style');
-      styleEl.id = 'custom-theme-style';
-      document.head.appendChild(styleEl);
-    }
-    styleEl.textContent = `
-      :root {
-        --primary: ${colors.primary} !important;
-        --primary-rgb: ${toRgb(colors.primary)} !important;
-        --primary-dark: ${colors.primaryDark} !important;
-        --primary-600: ${shade(colors.primary, 88)} !important;
-        --bg: ${colors.bgLight} !important;
-        --card: ${colors.cardLight} !important;
-        --card-bg: ${colors.cardLight} !important;
-        --text: ${colors.textLight} !important;
-        --muted: ${colors.mutedLight} !important;
-      }
-      body.dark {
-        --bg: ${colors.bgDark} !important;
-        --card: ${colors.cardDark} !important;
-        --card-bg: ${colors.cardDark} !important;
-        --text: ${colors.textDark} !important;
-        --muted: ${colors.mutedDark} !important;
-        --primary: ${colors.primaryDarkTheme} !important;
-        --primary-rgb: ${toRgb(colors.primaryDarkTheme)} !important;
-        --primary-dark: ${shade(colors.primaryDarkTheme, 80)} !important;
-        --primary-600: ${shade(colors.primaryDarkTheme, 88)} !important;
-      }
-    `;
+    if (!window.NomadTheme) return;
+    NomadTheme.preview(colors ? NomadTheme.fromCard(colors) : NomadTheme.byId('blue'));
   },
 
+  // the older themes, for More palettes: fetched only when someone opens that list
   async loadThemes() {
     try {
       const response = await fetch('/default-themes.json');

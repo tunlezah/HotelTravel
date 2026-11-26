@@ -1,7 +1,9 @@
-# <div align="center">Jcorp Nomad</div>
+# <div align="center">Nomad</div>
+
+> **This is [tunlezah/nomad](https://github.com/tunlezah/nomad), a fork of Jcorp Nomad by Jcorp Tech.** It adds the security fixes in [docs/security-fixes](docs/security-fixes/README.md), and its firmware and interface updates come from this repository, signed with this fork's own keys (see [Moving a Nomad to this fork's updates](#moving-a-nomad-to-this-forks-updates)). The "Jcorp" and "Nomad" names and logos belong to Jcorp Tech ([LICENSING.md](LICENSING.md)); this fork's own name and logo are still to come, and "Nomad" is used in the meantime. The store and Ko-fi links below are the original author's.
 
 <div align="center">
-  <img src="NomadCoverMk5.jpg" alt="Jcorp Nomad Offline Media Server" width="800">
+  <img src="NomadCoverMk5.jpg" alt="Nomad Offline Media Server" width="800">
 </div>
 
 <p align="center"><b>A portable, offline media server powered by the ESP32-S3 in a thumbdrive form factor.</b><br>
@@ -59,6 +61,11 @@ Mk5 is mostly a stability pass. I went through the whole thing looking for ways 
   <img src="NomadMk5Update.gif" alt="Nomad's screen updating its firmware" width="280">
 </p>
 
+- **First run (this fork):** Nomad makes its own WiFi password and shows it on the screen, and the admin page stays locked until you set an admin password with a code from the screen. Before, everyone on the WiFi was admin until a password was set. A forgotten admin password is reset with the BOOT button, no PC needed.
+- **A new look (this fork):** a home screen with a search, cards for the sections the admin has switched on and a More card for the rest, one header on every section, and an Appearance panel (the gear) open to everyone: light, dark or match the device, six palettes plus the old themes, and your own colours, kept in your browser. The admin can still save one look as everyone's default.
+- **WiFi Mode, hardened (this fork):** WiFi Mode needs an admin password. Nomad now answers only to its own address and its own names (`nomad.local`, `nomad`, `nomad.lan`, `nomad.home`, `nomad.home.arpa`); any other name is sent to its address, so a web page elsewhere can't take it over by pointing a name at it. Other sites can no longer read Nomad's files (no CORS) or send it changes. The home network's name and password, and the admin password, are kept in Nomad itself, not on the card. TVs on the home network find Nomad only if you tick "Let TVs on this network find Nomad".
+- **Admin sign-in (this fork):** Sign in again after updating. The sign-in is now a cookie no page or document on Nomad can read, and "Keep me signed in" lasts 30 days (14 if unused). Nomad asks for the admin password again before big changes: updates, the admin or WiFi password, WiFi Mode, and changing the pages themselves.
+- **Visitor uploads are off until you turn them on (this fork):** Admin, Pages, Upload. With it on, visitors can add photos to Gallery and files to Files and write recipes in Cookbook, and that's all: films, archives, maps and everything else can only be changed by the signed-in admin. A card that had uploads on from an older version starts with them off, and the admin page says so once.
 - **Fancy Screens:** Starting up, indexing, card scans, USB mode, card problems, updates and shutting down each get a full screen page now instead of text in the corner. Indexing shows what it's on and a live count, and a card scan draws a ring of what's on the card by type. The main page keeps its layout with cleaner text and icons. This does add a bit of load during tasks, but I deemed it manageable. 
 - **QR code to join:** The main screen can show a QR code in place of the Jcorp logo. Scan it and your phone joins the hotspot, no typing. In WiFi Mode it opens Nomad's address instead. Turn it on or off in the admin panel under Screen.
 - **Card full:** The storage bar turns red and says Card full as well as disabling uploads. Uploads also stop a little before the card fills, so settings can still save.
@@ -94,6 +101,7 @@ I also got to test away from the dorm this time. With less traffic around, Nomad
 - **Workshop:** 3D-print model library with an in-browser STL/3MF/OBJ preview.
 - **Subtitles:** Sidecar subtitle files attach themselves to a video by filename, with selectable language tracks.
 - **Firmware Updates:** Update from the admin panel with a signed build, no PC needed, and it rolls back on its own if the new one fails.
+- **Interface Updates (this fork):** Admin panel, Overview, Interface update, Check for updates (in WiFi Mode). Nomad installs only interface builds signed by this project's key: it checks the signed list itself, then takes each file only if it matches. No re-copying the SD template.
 - **Admin Panel:** Device controls, library indexing, per page switches, Activity, card health, themes and a WiFi QR code, behind a sign in.
 - **Themes:** 28 built in, plus a Theme Customizer for making your own.
 - **File Browser:** Upload, rename, delete, download, and inline file editing. (Recommended to use a PC)
@@ -101,7 +109,7 @@ I also got to test away from the dorm this time. With less traffic around, Nomad
 - **Music Player:** Background playback with no gap between songs, subdirectory playlists and a Queue.
 - **Movies & Shows:** Season and special folder support, Up next, seek previews and resume on every episode.
 - **Digital Library:** EPUB, PDF, a Comic/Webtoon reader, audiobooks, and read aloud for e-books.
-- **Gallery & Files:** Photo viewer with folders and thumbnails, and Files opens docs, slides and sheets.
+- **Gallery & Files:** Photo viewer with folders and thumbnails, and Files opens docs, slides and sheets. Visitors can add to them when you turn uploads on in the admin panel (off by default).
 - **Captive Portal:** Joining the hotspot opens Nomad on its own.
 - **Mobile-Friendly UI:** Built for phones first.
 
@@ -151,6 +159,8 @@ The case slides together **front-to-back**, so there's no direct pressure on the
 
 ## Flash It From Your Browser
 
+**This fork:** its own flash page, **[tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/)**, goes live with this fork's first release. It flashes this fork's firmware, which takes updates from this repository. The original author's site, described below, flashes the original firmware, which takes updates only from the original author.
+
 If you would rather skip Arduino IDE entirely, **[nomadflash.jcorptech.net](https://nomadflash.jcorptech.net)** does the setup from a browser tab. The firmware is already compiled, so there is nothing to install and no library versions to line up. This system will lag a bit behind on the latest version, but makes setup much easier for most users. 
 
 It covers three things:
@@ -171,6 +181,16 @@ Formatting is the one step it cannot do, because a web page has no access to dri
 **Requires Chrome, Edge or Opera on a desktop.** It uses Web Serial and the File System Access API, which Firefox and Safari do not implement, neither will work on iOS or Android unfortunately.
 
 ---
+
+## Moving a Nomad to this fork's updates
+
+A Nomad running the original firmware only accepts updates signed by the original author, and nothing over the air can change that, so moving it to this fork's updates takes one flash over USB. After that, firmware and interface updates come from this repository in the admin panel.
+
+1. Open **[tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/)** in Chrome or Edge on a computer, or Chrome on Android, and plug Nomad in. The admin panel's "Flash mode" button puts it into download mode.
+2. Pick USB-A or USB-C to match your board, choose Install, and **leave "Erase device" unticked**. That keeps Nomad's own settings and your card as they are.
+3. Check: admin panel, Firmware says "Updates from tunlezah/nomad on GitHub. Accepts firmware signed with ..." and a key id. Compare that id with the one on the flash page and in this repository's release notes.
+
+The key ids are listed here once the owner has made the keys. A Nomad still on the original firmware keeps working and keeps following the original author's updates.
 
 ## Software Requirements
 
@@ -196,12 +216,18 @@ If you would rather not deal with the library alignment and scary software, use 
 2. Copy `/SD_Card_Template/` files onto the card. Any exFAT or FAT32 card works as-is, you only need to format if the card is brand new or broken.
 3. Place media in `/Movies`, `/Shows`, `/Books`, `/Music`, `/Gallery`, `/Files`, `/Games`, `/Cookbook`, `/Workshop`. (ZIMs, Maps and Translate packs get prepped with Nomad Tools, see below.)
 4. Insert the SD card and plug Nomad into a USB port.
-5. Connect to Wi-Fi `Nomad` (older builds called it `Jcorp_Nomad`) with the hotspot password you set before compiling. In this fork the source ships with the placeholder `CHANGEBEFORECOMPILE`. Set your own in `firmware/JcorpNomadProject/NomadLocal.h` (git ignores it) as `#define NOMAD_DEFAULT_AP_PASSWORD "your-password"`, 8 to 63 characters. Builds from the original project's browser flasher still use `password`.
-6. Open the browser interface.
-7. Open the admin panel (gear icon) → **Library index** → **Start scan**.
+5. Look at Nomad's screen: it shows its WiFi name (`Nomad`) and password, and a QR code. Scan the code with your phone's camera, or join the WiFi and type the password. A build from this repository's source makes its own password the first time it starts (12 letters in three groups, like `kmpx-rtqe-wnab`, typed with the dashes) and keeps it. To compile in a password of your own instead, put `#define NOMAD_DEFAULT_AP_PASSWORD "your-password"` (8 to 63 characters) in `firmware/JcorpNomadProject/NomadLocal.h`, which git ignores.
+6. Open the browser interface (most phones open it by themselves; otherwise go to `http://nomad.lan/`).
+7. Open the admin panel (gear icon). The first time, it asks you to set an admin password: tap **Show the code on Nomad's screen**, type the 8-digit code that appears on Nomad's screen, and choose a password of 10 or more characters (a few words in a row works well). Until then nobody, including you, can change Nomad's settings. Then go to **Library index** → **Start scan**.
 8. The first scan may take a few minutes on a big card.
 9. Return to Menu page and enjoy your media!
-10. Optional: to serve your home network (and TVs) instead of running a hotspot, open the admin panel → **WiFi Mode** and join your network from there.
+10. Optional: to serve your home network (and TVs) instead of running a hotspot, open the admin panel → **WiFi Mode** and join your network from there. It needs an admin password. What it still can't do, because Nomad speaks plain HTTP:
+    - Anyone on the same network who can capture traffic (anyone with its password, in practice) can copy the admin sign-in while you use it, or answer `nomad.local` in Nomad's place. The sign-in itself never sends your password, but a captured one can be guessed at offline, which is why a long admin password matters. A guest network, or one that keeps devices apart, is still the better choice.
+    - The home network's password and the admin password are no longer on the card, so they don't leave with it or show up in USB mode. They are in Nomad's own memory, which someone holding Nomad and a computer can still read. Older copies of `settings.json` can stay in the card's free space until overwritten: if you've lent the card out, change the home WiFi password.
+    - A card moved to another Nomad doesn't take the home network with it: that belongs to the device and the place.
+    - Going back to firmware from before this fork's WiFi Mode change finds no admin password on the card; set one again.
+
+**Forgot a password?** The WiFi password is on the screen's QR code, and in the admin panel under Hotspot. For the admin password: unplug Nomad, plug it back in, and once the main screen shows, hold the BOOT button for 10 seconds (within 2 minutes of plugging in). Nomad shows a reset code and its WiFi details. Open the admin panel, choose "set a new password", and type the code within 10 minutes. Your old password keeps working until then. Don't hold BOOT while plugging in: that starts the chip's flashing mode (unplug and try again).
 
 ---
 

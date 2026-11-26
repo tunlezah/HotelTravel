@@ -4,19 +4,19 @@
     {
       "id": "default-blue",
       "name": "Default Blue",
-      "description": "Classic Jcorp Nomad blue theme",
+      "description": "The built-in blue",
       "colors": {
-        "primary": "#007bff",
-        "primaryDark": "#0056b3",
-        "bgLight": "#f4f4f9",
+        "primary": "#0878f9",
+        "primaryDark": "#0762cc",
+        "bgLight": "#f4f5fa",
         "cardLight": "#ffffff",
-        "textLight": "#333333",
-        "mutedLight": "#6b7280",
-        "bgDark": "#071226",
-        "cardDark": "#071722",
-        "textDark": "#eaf6ff",
-        "mutedDark": "#93a9c6",
-        "primaryDarkTheme": "#4aa3ff"
+        "textLight": "#1c2738",
+        "mutedLight": "#697386",
+        "bgDark": "#0f1218",
+        "cardDark": "#1a1e27",
+        "textDark": "#e7eaf0",
+        "mutedDark": "#9aa3b2",
+        "primaryDarkTheme": "#0878f9"
       }
     },
     {

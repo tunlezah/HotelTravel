@@ -6,13 +6,13 @@
   <meta charset="UTF-8" />
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Jcorp Nomad Media Server – Files" />
+  <meta name="description" content="Nomad, your personal media library: Files" />
   <title>Nomad • Files</title>
   <link rel="icon" href="favicon.ico" type="image/x-icon" />
   <link rel="stylesheet" href="/master.css" />
-  <script src="/theme-boot.js?v=5"></script>
-  <script src="/nomad-utils.js?v=52"></script>
-  <script src="/theme-manager.js?v=5"></script>
+  <script src="/theme-boot.js?v=10"></script>
+  <script src="/nomad-utils.js?v=55"></script>
+  <script src="/theme-manager.js?v=7"></script>
   <style>
     /* Functional CSS: Full-height layout and sticky positioning */
     html, body { height: 100%; }
@@ -77,7 +77,7 @@
     .view-switch button { padding: .3rem .75rem; font-size: .85rem; }
     .view-switch button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
     .view-switch button:last-child { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; }
-    .view-switch button[aria-pressed="true"] { background: var(--primary); color: var(--color-white, #fff); border-color: var(--primary); }
+    .view-switch button[aria-pressed="true"] { background: var(--primary); color:var(--color-on-primary); border-color: var(--primary); }
 
     main {
       flex: 1;
@@ -142,7 +142,7 @@
     .file-list.grid .ficon svg { width: 38%; height: auto; opacity: .75; }
     .file-list.grid .ficon .ext {
       font-size: .66rem; font-weight: 800; letter-spacing: .06em; padding: .14rem .45rem; border-radius: 999px;
-      background: var(--primary); color: var(--color-white, #fff); max-width: 90%; overflow: hidden; text-overflow: ellipsis;
+      background: var(--primary); color:var(--color-on-primary); max-width: 90%; overflow: hidden; text-overflow: ellipsis;
     }
     .file-list.grid .ficon.folder { background: var(--primary-alpha-10, rgba(0,0,0,.06)); box-shadow: none; }
     .ficon img.pv { position: absolute; top:0;right:0;bottom:0;left:0;inset:0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .3s ease; }
@@ -169,11 +169,11 @@
     .fv-card { background: var(--card-bg); color: var(--text); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1.25rem; width: min(420px, 100%); display: flex; flex-direction: column; align-items: center; gap: .8rem; text-align: center; }
     .fv-card .ficon { width: 96px; height: 96px; border-radius: 16px; display: flex; flex-direction: column; gap: .3rem; align-items: center; justify-content: center; background: var(--primary-alpha-10, rgba(0,0,0,.06)); color: var(--primary); }
     .fv-card .ficon svg { width: 44px; height: 44px; }
-    .fv-card .ficon .ext { font-size: .7rem; font-weight: 800; letter-spacing: .06em; padding: .12rem .45rem; border-radius: 999px; background: var(--primary); color: var(--color-white, #fff); }
+    .fv-card .ficon .ext { font-size: .7rem; font-weight: 800; letter-spacing: .06em; padding: .12rem .45rem; border-radius: 999px; background: var(--primary); color:var(--color-on-primary); }
     .fv-card b { word-break: break-word; }
     .fv-card small { color: var(--muted); word-break: break-word; }
     .fv-card audio { width: 100%; }
-    .fv-card .fv-dl { display: inline-block; padding: .55rem 1.1rem; border-radius: var(--radius); background: var(--primary); color: var(--color-white, #fff); text-decoration: none; font-weight: 600; }
+    .fv-card .fv-dl { display: inline-block; padding: .55rem 1.1rem; border-radius: var(--radius); background: var(--primary); color:var(--color-on-primary); text-decoration: none; font-weight: 600; }
 
     @media (max-width: 600px) {
       body { padding: 0 0.25rem; }
@@ -187,9 +187,14 @@
   </style>
 </head>
 <body data-page="files">
-  <header>
-    <h1>Files</h1>
-    <a class="back-btn" href="/menu">← Back to Menu</a>
+  <header class="nx-header">
+    <a class="nx-back" href="/menu" aria-label="Back to the menu" title="Back to the menu"><span class="nx-ic nx-ic-back" aria-hidden="true"></span><span class="nx-back-text">Menu</span></a>
+    <span class="nx-logo" aria-hidden="true"><img src="/Logo.png" alt="" width="18" height="24"></span>
+    <div class="nx-titles"><span class="nx-name" data-brand></span><h1 class="nx-title">Files</h1></div>
+    <div class="nx-actions">
+      <button type="button" class="nx-btn" data-nomad="theme" aria-label="Dark mode" aria-pressed="false" title="Light or dark"><span class="nx-ic nx-ic-sun" aria-hidden="true"></span><span class="nx-ic nx-ic-moon" aria-hidden="true"></span></button>
+      <button type="button" class="nx-btn" data-nomad="settings" aria-label="Appearance and settings" aria-haspopup="dialog" title="Appearance and settings"><span class="nx-ic nx-ic-gear" aria-hidden="true"></span></button>
+    </div>
   </header>
 
   <div class="toolbar">
@@ -773,7 +778,7 @@
           (audio ? `<audio controls autoplay preload="metadata"${filesDownloadable ? '' : ' controlsList="nodownload"'}></audio>` : '') +
           (!audio ? (filesDownloadable
             ? `<a class="fv-dl" href="${dlUrl(f.path)}" download="${escapeHtml(f.name)}">Download</a>`
-            : '<small>Nomad can\'t open this file, and downloads are turned off.</small>') : '') +
+            : '<small>' + NOMAD_NAME + ' can\'t open this file, and downloads are turned off.</small>') : '') +
           '</div>';
         if (audio) {
           const a = fvBody.querySelector('audio');

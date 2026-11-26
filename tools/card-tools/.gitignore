@@ -1,0 +1,3 @@
+# The launchers make a Python environment beside the tools on first run. It is local to
+# each machine and never belongs in git.
+.venv/

@@ -17,8 +17,9 @@ gcc $CF -c "$SK/nomad_status_fonts.c" -o "$OUT/obj/fonts.o"
 gcc $CF -c "$SK/nomad_status_icons.c" -o "$OUT/obj/icons.o"
 gcc $CF -c "$SK/ui_img_1859342711.c" -o "$OUT/obj/logo.o"
 g++ $CF -c "$SK/NomadStatus.cpp" -o "$OUT/obj/status.o"
+g++ $CF -c "$SK/NomadSetupScreen.cpp" -o "$OUT/obj/setupscreen.o"
 g++ $CF -c "$HERE/preview.cpp" -o "$OUT/obj/preview.o"
-g++ -o "$OUT/preview" "$OUT/obj/preview.o" "$OUT/obj/status.o" "$OUT/obj/fonts.o" "$OUT/obj/icons.o" "$OUT/obj/logo.o" "${objs[@]}" -lm
+g++ -o "$OUT/preview" "$OUT/obj/preview.o" "$OUT/obj/status.o" "$OUT/obj/setupscreen.o" "$OUT/obj/fonts.o" "$OUT/obj/icons.o" "$OUT/obj/logo.o" "${objs[@]}" -lm
 (cd "$OUT" && ./preview)
 python3 - "$OUT" <<'EOF'
 import sys, glob, os

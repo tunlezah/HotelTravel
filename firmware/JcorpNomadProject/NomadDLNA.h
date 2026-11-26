@@ -29,4 +29,10 @@ void dlnaTick();
 void dlnaSetEnabled(bool en);
 bool dlnaIsEnabled();
 
+// the network SSDP answers on (plan 6.5 §4.6): Nomad's own address and mask, set whenever
+// the hotspot comes up or WiFi Mode gets a lease. Searches from anywhere else are dropped.
+void dlnaSetNetwork(IPAddress ip, IPAddress mask);
+// searches answered and dropped since start-up, for /api/netdiag
+void dlnaStats(uint32_t &answered, uint32_t &dropped);
+
 #endif  // NOMAD_DLNA_H

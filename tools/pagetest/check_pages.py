@@ -9,8 +9,12 @@ quietly miss them:
 - no pdf.js error text goes into innerHTML (pdf.html)
 - every ePub(...) is followed, before it renders, by NomadEpubGuard.protect on the same book
 - epub.html loads assets/nomad-epub-guard.js after epub.min.js
-(The reader pages' own CSP comes with 6.3's later steps, which extend this file.)
+- the reader pages' own CSP (plan 6.3 §4.3), on each page listed in CSP_PAGES: the policy
+  meta comes right after <meta charset>, every inline script's sha256 is in it, there is no
+  'unsafe-eval' and no on...= attribute, and the reader script it loads carries the fixes
 """
+import base64
+import hashlib
 import os
 import re
 import sys
@@ -76,6 +80,31 @@ check(a >= 0 and b > a, "epub.html must load assets/nomad-epub-guard.js after ep
 guard = open(os.path.join(root, "assets", "nomad-epub-guard.js"), "rb").read()
 check(all(c < 0x80 for c in guard), "assets/nomad-epub-guard.js must be plain ASCII (archive.html loads it from /assets)")
 check(b"spine" in guard and b"hooks" in guard, "the guard registers on epub.js's spine content hook")
+
+# page -> (its reader script, what that script must contain)
+CSP_PAGES = {
+    "pdf.html": ("assets/nomad-pdf-reader.js", [r"isEvalSupported\s*:\s*false"]),
+    "epub.html": ("assets/nomad-epub-reader.js", [r"NomadEpubGuard\.protect\("]),
+}
+for page, (reader, musts) in CSP_PAGES.items():
+    src = open(os.path.join(root, page), encoding="utf-8").read()
+    head = src[src.find("<head>") + 6:]
+    tags = re.findall(r"<(?!!--)[^>]+>", head[:head.find("</head>")])
+    check(len(tags) >= 2 and re.match(r'<meta charset="utf-8"\s*/?>', tags[0]) is not None,
+          "%s: <meta charset> must come first in <head>" % page)
+    csp = re.match(r'<meta http-equiv="Content-Security-Policy" content="([^"]+)"', tags[1]) if len(tags) > 1 else None
+    check(csp is not None, "%s: the CSP <meta> must come right after <meta charset>" % page)
+    policy = csp.group(1) if csp else ""
+    check("'unsafe-eval'" not in policy, "%s: the policy must not allow eval" % page)
+    for m in re.finditer(r"<script>(.*?)</script>", src, re.S):
+        h = "'sha256-" + base64.b64encode(hashlib.sha256(m.group(1).encode("utf-8")).digest()).decode() + "'"
+        check(h in policy, "%s: an inline script's hash %s is not in the policy" % (page, h))
+    check(re.search(r"<[a-zA-Z][^>]*\son[a-z]+\s*=", src) is None, "%s: no on...= attributes (the policy blocks them)" % page)
+    check(('src="/%s' % reader) in src, "%s must load %s" % (page, reader))
+    rsrc = open(os.path.join(root, reader), encoding="utf-8").read()
+    for want in musts:
+        check(re.search(want, rsrc) is not None, "%s must contain %s" % (reader, want))
+    check(re.search(r"innerHTML\s*[+]?=[^;\n]*failMessage", rsrc) is None, "%s: an error message goes into innerHTML" % reader)
 
 for f in fails:
     print("FAIL  " + f)

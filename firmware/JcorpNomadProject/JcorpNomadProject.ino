@@ -10,6 +10,7 @@
 // NomadScreen.cpp, so a USB-C board would get GPIO 48 and a dark screen. Edit the line
 // in NomadScreen.h or build with -DBOARD_USB_C=1 (tools/flash-nomad.sh --usbc).
 #include <Arduino.h>
+#include "NomadBrand.h"   // NOMAD_APP_NAME: the name people see, in one place
 #include <WiFi.h>
 #include <esp_netif.h>
 #include <esp_heap_caps.h>
@@ -38,6 +39,7 @@
 #include "NomadScreen.h"
 #include "ui.h" 
 #include "NomadStatus.h"   // the full-screen status card (starting, indexing, USB mode, card trouble)
+#include "NomadSetupScreen.h"   // first run: the join strip and the admin code page (plan 6.1)
 #include "NomadMain.h"     // the main screen
 #include "NomadClock.h"    // the time of day, taken from the phones that visit
 #include "NomadLed.h"
@@ -122,8 +124,8 @@ static void nomadBusyReply(AsyncWebServerRequest *request, const char *type, con
   if (opening) {
     r = request->beginResponse(503, "text/html",
         "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">"
-        "<meta http-equiv=refresh content=2><title>Nomad</title>"
-        "<p style=\"font:16px system-ui,sans-serif;margin:40px 16px;text-align:center\">Nomad is busy. Trying again\u2026</p>");
+        "<meta http-equiv=refresh content=2><title>" NOMAD_APP_NAME "</title>"
+        "<p style=\"font:16px system-ui,sans-serif;margin:40px 16px;text-align:center\">" NOMAD_APP_NAME " is busy. Trying again\u2026</p>");
     if (r) r->addHeader("Cache-Control", "no-store");
   } else {
     r = request->beginResponse(503, type, body);
@@ -380,6 +382,7 @@ static void statusNow(uint8_t icon, uint8_t tone, const char *title, const char 
 // otherwise sit on whatever it showed until the board comes back.
 static void statusBeforeRestart(uint8_t icon, const char *title) {
   LvglLock lock;
+  setupScreenHide();               // restart pages stay clean of the setup strip
   StatusMsg m;
   statusMake(&m, icon, ST_WORK, title, nullptr, -1, SF_SPIN, nullptr);
   statusShowNow(&m);
@@ -442,7 +445,11 @@ static void lvglDrainQueue() {
   }
 }
 
-static volatile bool bootButtonPressed = false;
+// the admin reset hold works only in the first 2 minutes after Nomad is plugged in (a power-on
+// reset): a passer-by would have to unplug it, stopping everyone's streams (plan 6.1 §4.6)
+static bool g_bootPowerOn = false;
+static const uint32_t NOMAD_RESET_WINDOW_MS = 2UL * 60 * 1000;
+void nomadSetupStartReset();   // NomadAuth.h
 // set once StreamingTask (the LVGL pump) is running, loop() only pumps as a fallback
 static volatile bool g_lvglPumpTaskUp = false;
 // /flash-mode sets this, loop() does the actual switch (LVGL + restart must
@@ -896,14 +903,67 @@ static_assert(sizeof(NOMAD_DEFAULT_AP_PASSWORD) - 1 >= 8 && sizeof(NOMAD_DEFAULT
 
 // The hotspot's default name, the one a new or reset card starts with. The admin can change
 // it; this is what the settings default, the load-time fallback and the fallback hotspot
-// use. Override in NomadLocal.h or with -DNOMAD_DEFAULT_AP_SSID='"Name"' (1 to 32 bytes).
+// use. It is the product's name (NomadBrand.h) unless overridden in NomadLocal.h or with
+// -DNOMAD_DEFAULT_AP_SSID='"Name"' (1 to 32 bytes).
 #ifndef NOMAD_DEFAULT_AP_SSID
-#define NOMAD_DEFAULT_AP_SSID "Nomad"
+#define NOMAD_DEFAULT_AP_SSID NOMAD_APP_NAME
 #endif
 static_assert(sizeof(NOMAD_DEFAULT_AP_SSID) - 1 >= 1 && sizeof(NOMAD_DEFAULT_AP_SSID) - 1 <= 32,
               "NOMAD_DEFAULT_AP_SSID must be 1 to 32 bytes (the radio refuses anything else)");
 // the original project's default name: a card still holding it gets NOMAD_DEFAULT_AP_SSID
 static const char *const NOMAD_OLD_DEFAULT_SSID = "Jcorp_Nomad";
+
+// ---- the hotspot password a new card (or a replaced one) gets (plan 6.1 §4.1, decision 6)
+//
+// The owner's own build sets NOMAD_DEFAULT_AP_PASSWORD in NomadLocal.h, and that is used. A
+// build from the public source still has the placeholder, which is as public as "password"
+// was, so it must never reach the radio: such a board makes its own password instead, once,
+// with the radio on (esp_random() is only truly random then), keeps it in NVS (boot/appw) so
+// a card swap doesn't change it, and shows it on the screen until an admin has seen it.
+#include "NomadSetup.h"
+static const char *const NOMAD_AP_PW_PLACEHOLDER = "CHANGEBEFORECOMPILE";
+static bool nomadBuildHasApPassword() { return strcmp(NOMAD_DEFAULT_AP_PASSWORD, NOMAD_AP_PW_PLACEHOLDER) != 0; }
+static uint32_t nomadRnd32() { return esp_random(); }
+static bool g_apPwReplace = false;         // loadSettings: the card's hotspot password is replaced at start-up
+static bool g_settingsParsed = false;      // the card's settings.json was read whole
+static bool g_settingsCreateOnly = false;  // there was no settings.json: the first save may only create one
+static bool g_apFallback = false;          // the radio refused the saved name or password
+static char g_apRunningPw[64] = "";        // what softAP() really accepted: the screen shows this
+// a password nomadMakeHotspotPassword() could have made: 14 characters, xxxx-xxxx-xxxx
+static bool nomadLooksGenerated(const String &s) {
+  if (s.length() != NOMAD_GEN_PW_LEN) return false;
+  for (int i = 0; i < NOMAD_GEN_PW_LEN; i++) {
+    const char c = s.charAt(i);
+    if ((i == 4 || i == 9) ? c != '-' : !strchr(kNomadPwLetters, c)) return false;
+  }
+  return true;
+}
+// This board's own password: made the first time and kept (one NVS write per board, ever).
+// Call only with the radio on.
+static String nomadDeviceHotspotPassword() {
+  Preferences p;
+  String pw;
+  if (p.begin("boot", false)) {
+    if (p.isKey("appw")) pw = p.getString("appw", "");
+    if (!nomadLooksGenerated(pw)) {
+      char made[NOMAD_GEN_PW_LEN + 1];
+      nomadMakeHotspotPassword(made, nomadRnd32);
+      pw = made;
+      p.putString("appw", pw);
+    }
+    p.end();
+  }
+  if (!nomadLooksGenerated(pw)) {                  // NVS unusable: still never the placeholder
+    char made[NOMAD_GEN_PW_LEN + 1];
+    nomadMakeHotspotPassword(made, nomadRnd32);
+    pw = made;
+  }
+  return pw;
+}
+// the default for this build: the owner's compiled-in password, else the board's own
+static String nomadDefaultHotspotPassword() {
+  return nomadBuildHasApPassword() ? String(NOMAD_DEFAULT_AP_PASSWORD) : nomadDeviceHotspotPassword();
+}
 
 struct AdminSettings {
   String rgbMode = "off";
@@ -916,6 +976,7 @@ struct AdminSettings {
   bool flipScreen = false;         // rotate LCD 180 deg (USB port upside down, e.g. car mounts)
   bool screenQr = true;            // main screen: a QR code to join the hotspot (or open Nomad in WiFi Mode)
   bool dlnaEnabled = true;         // TV support: DLNA server + SSDP discovery
+  bool dlnaSta = false;            // ...on the home network in WiFi Mode too (off unless asked: 6.5)
   // WiFi Mode (station): join an existing network instead of running the hotspot.
   // staPersist=true -> try every boot (with hotspot fallback on failure).
   // staPersist=false -> only when the sta_once NVS flag is armed, a power cycle clears it.
@@ -925,6 +986,7 @@ struct AdminSettings {
   // old wildcard captive DNS (answer every lookup with Nomad's address).
   // off = only answer for Nomad, so phones keep using mobile data for the internet
   bool dnsCatchAll = false;
+  bool wifiPwNotice = false;       // Nomad picked the hotspot password: the screen shows it until an admin has seen it
 };
 
 AdminSettings settings;
@@ -937,8 +999,9 @@ const char* SETTINGS_PATH = "/config/settings.json";
 // --- Admin session auth ---
 // The password, sessions and the /auth/* routes are in NomadAuth.h (included after
 // saveSettings, which it uses). Declared here because handlers above it call them.
-bool isAdminAuthRequired();
-bool checkAdminAuth(AsyncWebServerRequest *request);
+bool isAdminAuthRequired();       // an admin password is set (= nomadAdminPasswordSet)
+bool nomadAdminPasswordSet();
+bool checkAdminAuth(AsyncWebServerRequest *request);   // a signed-in admin; nobody, while unclaimed
 void nomadAuthLoad();
 
 // isConfigPath() lives in NomadGuard.h with the rest of the path rules. Don't compare
@@ -2068,20 +2131,25 @@ static bool nomadRestoreConfigFile(const String &path, int tries = 1) {
     // there, and not readable: keep it for a look, and keep later saves from landing on it
     SD_MMC.remove(bad);
     if (SD_MMC.rename(path, bad)) Serial.printf("[CFG] %s is unreadable, kept as %s\n", path.c_str(), bad.c_str());
-    if (path == SETTINGS_PATH) g_settingsBootNote = "The settings file could not be read. Defaults are in use and the old file is kept as settings.json.bad.";
+    if (path == SETTINGS_PATH) g_settingsBootNote = "The settings file could not be read. Defaults are in use.";
   }
   if (locked && sdMutex) xSemaphoreGive(sdMutex);
   return good;
 }
+
+#include "NomadSecrets.h"   // WiFi Mode's network, in the chip's NVS, not on the card (plan 6.5)
 
 bool loadSettings() {
   if (!nomadRestoreConfigFile(SETTINGS_PATH, 3)) {
     // A new card, or a file that could not be read. Run on the defaults, and write them only
     // if nothing is at that name when the write happens: never over a file that is there.
     Serial.println("Settings file not found or unreadable. Using defaults.");
-    saveSettings(true);
+    // written once the hotspot has its password (startNetwork), and only as a new file
+    g_settingsCreateOnly = true;
+    g_apPwReplace = true;
     return false;
   }
+  g_apPwReplace = true;          // until the file is read: this boot uses the default password
 
   if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(3000)) != pdTRUE) {
     Serial.println("[Settings] Mutex timeout in loadSettings");
@@ -2108,9 +2176,14 @@ bool loadSettings() {
 
   settings.rgbMode = doc["rgbMode"] | "off";
   settings.rgbColor = doc["rgbColor"] | "#ff0000";
-  settings.adminPassword = doc["adminPassword"] | "";
+  // the admin record lives in Nomad's NVS too (decision D6): the card's is handed over once
+  g_cardAdminRec = doc["adminPassword"] | "";
+  g_cardHadAdmin = doc.containsKey("adminPassword");
   settings.wifiSSID = doc["wifiSSID"] | NOMAD_DEFAULT_AP_SSID;
+  const bool hasApPw = doc["wifiPassword"].is<const char *>();
   settings.wifiPassword = doc["wifiPassword"] | NOMAD_DEFAULT_AP_PASSWORD;
+  g_settingsParsed = true;
+  g_apPwReplace = false;
   // The page refuses these, a hand-edited or older file can still hold them, and the radio
   // will not start a hotspot with either: a name of 1-32 bytes, a password of 8-63 (or
   // none, for an open hotspot). Back to the default rather than no hotspot at all.
@@ -2125,16 +2198,16 @@ bool loadSettings() {
     settings.wifiSSID = NOMAD_DEFAULT_AP_SSID;
     g_settingsBootNote = "The hotspot had the old default name. It is now called " NOMAD_DEFAULT_AP_SSID ".";
   }
+  // The hotspot password is replaced at start-up (startNetwork, once the radio is on) when it
+  // is missing, the length WPA2 refuses, the old published default "password", or this
+  // build's placeholder. Anything else is the owner's choice and stays, an open hotspot ("")
+  // included.
   if (settings.wifiPassword.length() && (settings.wifiPassword.length() < 8 || settings.wifiPassword.length() > 63)) {
-    settings.wifiPassword = NOMAD_DEFAULT_AP_PASSWORD;
-    g_settingsBootNote = "The hotspot password in the settings file was not 8 to 63 characters. The default password is in use.";
-  }
-  // "password" was the published default of older builds (it is in the original README), so a
-  // card still holding it gets this build's default instead. Only in memory: the card keeps
-  // its file until the next settings save, which writes the new value.
-  if (settings.wifiPassword == "password") {
-    settings.wifiPassword = NOMAD_DEFAULT_AP_PASSWORD;
-    g_settingsBootNote = "The hotspot password was the old published default. This build's default password is in use.";
+    g_apPwReplace = true;
+    g_settingsBootNote = "The hotspot password in the settings file was not 8 to 63 characters. " NOMAD_APP_NAME "'s own password is in use: it is on the screen.";
+  } else if (!hasApPw || settings.wifiPassword == "password" || settings.wifiPassword == NOMAD_AP_PW_PLACEHOLDER) {
+    g_apPwReplace = true;
+    if (hasApPw) g_settingsBootNote = "The hotspot password was a published default. " NOMAD_APP_NAME " now uses its own: it is on the screen.";
   }
   settings.brightness = doc["brightness"] | 100;
   // brightness is 0-100 (screenBacklight ignores >100). old builds defaulted to 230, clamp it
@@ -2143,10 +2216,18 @@ bool loadSettings() {
   settings.flipScreen = doc["flipScreen"] | false;
   settings.screenQr = doc["screenQr"] | true;
   settings.dlnaEnabled = doc["dlnaEnabled"] | true;
-  settings.staSSID = doc["staSSID"] | "";
-  settings.staPassword = doc["staPassword"] | "";
-  settings.staPersist = doc["staPersist"] | false;
+  // TV support in WiFi Mode is asked for separately now; a Nomad already set up to join a
+  // network keeps what it did (TVs there found it), a new setup starts with it off
+  settings.dlnaSta = doc.containsKey("dlnaSta") ? (doc["dlnaSta"] | false)
+                                                : (settings.dlnaEnabled && ((const char *)(doc["staSSID"] | ""))[0] != 0);
+  // WiFi Mode's network lives in Nomad's NVS (NomadSecrets.h). What an older version left on
+  // the card is handed to nomadStaBoot() once, and the file is rewritten without it.
+  g_cardStaSsid = doc["staSSID"] | "";
+  g_cardStaPass = doc["staPassword"] | "";
+  g_cardStaAuto = doc["staPersist"] | false;
+  g_cardHadSta = doc.containsKey("staSSID") || doc.containsKey("staPassword") || doc.containsKey("staPersist");
   settings.dnsCatchAll = doc["dnsCatchAll"] | false;
+  settings.wifiPwNotice = doc["wifiPwNotice"] | false;
 
   return true;
 }
@@ -2346,7 +2427,12 @@ bool queueConfigWrite(const String &path, const String &content, bool createOnly
 // Held and served from RAM, saved to /.system-ui.json through the config writer, and
 // only changed through the admin POST /api/ui-config. Pages can still read the file.
 const char *UI_CONFIG_PATH = "/.system-ui.json";
-String g_uiConfigJson = "{}";
+// What a Nomad with no UI config (or an unreadable one) uses: every page on the menu, and
+// visitor uploads off until the admin turns them on (plan 6.2 §4.4).
+static const char UI_CONFIG_DEFAULT[] =
+    "{\"v\":2,\"hiddenPages\":[],\"downloadsDisabled\":false,\"uploadsDisabled\":true,\"watchOff\":false,"
+    "\"marksOff\":false,\"dlOff\":[],\"ulOff\":[],\"motd\":\"\"}";
+String g_uiConfigJson = UI_CONFIG_DEFAULT;
 SemaphoreHandle_t uiCfgMutex = NULL;
 
 // The admin's upload and download switches, read whenever the UI config changes so the
@@ -2354,7 +2440,7 @@ SemaphoreHandle_t uiCfgMutex = NULL;
 // dlOff: page keys, the folder names in lower case). A page's bit is its place in kMenuPages.
 static const char *const kMenuPages[] = { "movies", "shows", "music", "books", "gallery", "files", "games",
                                           "maps", "archive", "translate", "cookbook", "workshop", "chat" };
-volatile bool g_guestWritesOff = false;
+volatile bool g_guestWritesOff = true;   // visitor uploads: off until the config says on
 volatile bool g_downloadsOff = false;
 volatile uint32_t g_ulOffMask = 0, g_dlOffMask = 0;
 // pages taken off the menu: their page files answer with a "turned off" page instead, so
@@ -2366,23 +2452,31 @@ static uint32_t pageBit(const char *key) {
   for (size_t i = 0; i < sizeof(kMenuPages) / sizeof(kMenuPages[0]); ++i) if (!strcasecmp(key, kMenuPages[i])) return 1u << i;
   return 0;
 }
-// the page a path belongs to: its first folder ("/Gallery/x.jpg" is gallery)
+// the page a path belongs to: its first folder ("/Gallery/x.jpg" is gallery), after folding
+// the path the way SdFat opens it, so "//Files/x" and "/FILES./x" are the Files page too
 static uint32_t pageBitForPath(const String &path) {
-  const int a = path.startsWith("/") ? 1 : 0;
-  int b = path.indexOf('/', a);
-  if (b < 0) b = path.length();
+  const String c = canonicalPath(path);
+  int b = c.indexOf('/', 1);
+  if (b < 0) b = c.length();
   char key[16];
-  const String first = path.substring(a, b);
+  const String first = c.substring(1, b);
   if (first.length() >= sizeof(key)) return 0;
   strcpy(key, first.c_str());
   return pageBit(key);
 }
-bool guestWritesOffFor(const String &path) { return g_guestWritesOff || (g_ulOffMask & pageBitForPath(path)); }
+// The admin's switch for a visitor page (NomadGuard.h nomadVisitorPage): the upload switches
+// for gallery, files and cookbook, and the Games page being shown for the live whiteboard.
+bool visitorPageOn(const char *page) {
+  const uint32_t bit = pageBit(page);
+  if (!bit) return false;
+  if (!strcmp(page, "games")) return !(g_hiddenMask & bit);
+  return !g_guestWritesOff && !(g_ulOffMask & bit);
+}
 bool downloadsOffFor(const String &path) { return g_downloadsOff || (g_dlOffMask & pageBitForPath(path)); }
 void refreshUiFlags(const String &json) {
   JsonDocument doc;
-  if (deserializeJson(doc, json)) return;
-  g_guestWritesOff = doc["uploadsDisabled"] | false;
+  if (deserializeJson(doc, json)) { g_guestWritesOff = true; return; }
+  g_guestWritesOff = doc["uploadsDisabled"] | true;
   g_downloadsOff = doc["downloadsDisabled"] | false;
   uint32_t ul = 0, dl = 0;
   for (JsonVariant v : doc["ulOff"].as<JsonArray>()) ul |= pageBit(v | "");
@@ -2418,13 +2512,13 @@ static int pageIndexForFile(const String &path) {
 static void sendPageOff(AsyncWebServerRequest *request, int idx) {
   const char *name = kMenuPageNames[idx];
   String html = F("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Nomad &bull; ");
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" NOMAD_APP_NAME " &bull; ");
   html += name;
-  html += F(" is turned off</title><link rel=\"stylesheet\" href=\"/master.css\"><script src=\"/theme-boot.js?v=5\"></script><script src=\"/theme-manager.js?v=5\"></script>"
+  html += F(" is turned off</title><link rel=\"stylesheet\" href=\"/master.css\"><script src=\"/theme-boot.js?v=10\"></script><script src=\"/theme-manager.js?v=7\"></script>"
     "<style>body{min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);margin:0;padding:20px;box-sizing:border-box}"
     ".off{max-width:420px;text-align:center;background:var(--card-bg,var(--card));border:1px solid var(--card-border);border-radius:16px;padding:28px 22px}"
     ".off h1{font-size:1.25rem;margin:0 0 8px;color:var(--text)}.off p{color:var(--muted);margin:0 0 18px;line-height:1.5}"
-    ".off a.go{display:inline-block;padding:10px 18px;border-radius:11px;background:var(--primary);color:#fff;text-decoration:none;font-weight:700}"
+    ".off a.go{display:inline-block;padding:10px 18px;border-radius:11px;background:var(--primary);color:var(--color-on-primary,#fff);text-decoration:none;font-weight:700}"
     ".off small{display:block;margin-top:16px}.off small a{color:var(--muted);font-weight:600}</style></head><body><div class=\"off\"><h1>");
   html += name;
   html += F(" is turned off</h1><p>Everything else on the menu still works.</p>"
@@ -2435,24 +2529,72 @@ static void sendPageOff(AsyncWebServerRequest *request, int idx) {
   request->send(r);
 }
 
+// The UI config from known keys only, for the admin's POST (fromFile false) and the file
+// read at start-up (fromFile true), so junk never builds up and pages always see every key.
+// Visitor uploads follow nomadUiUploadsOff(): a file older than v2 is read as off, and
+// *reset says it had said on. Then "ulReset":true goes into the copy in RAM, for the admin
+// page's one-time notice; the POST never writes it, so it is never saved.
+static void uiConfigBuild(JsonVariantConst in, bool fromFile, JsonDocument &out, bool *reset) {
+  out.clear();
+  out["v"] = 2;
+  JsonArray hp = out["hiddenPages"].to<JsonArray>();
+  for (JsonVariantConst v : in["hiddenPages"].as<JsonArrayConst>()) {
+    const char *s = v.as<const char *>();
+    if (s && strlen(s) < 24) hp.add(s);
+  }
+  out["downloadsDisabled"] = in["downloadsDisabled"] | false;
+  bool wasOn = false;
+  out["uploadsDisabled"] = nomadUiUploadsOff(fromFile, in["v"] | 0, in["uploadsDisabled"].is<bool>(),
+                                             in["uploadsDisabled"] | true, &wasOn);
+  // Movies and Shows: hide Watch Together and the player's bookmarks
+  out["watchOff"] = in["watchOff"] | false;
+  out["marksOff"] = in["marksOff"] | false;
+  // per page, only names the firmware knows
+  for (const char *list : { "dlOff", "ulOff" }) {
+    JsonArray a = out[list].to<JsonArray>();
+    for (JsonVariantConst v : in[list].as<JsonArrayConst>()) { const char *k = v | ""; if (pageBit(k)) a.add(k); }
+  }
+  String motd = String((const char *)(in["motd"] | ""));
+  if (motd.length() > 120) motd = motd.substring(0, 120);
+  out["motd"] = motd;
+  if (wasOn) out["ulReset"] = true;
+  if (reset) *reset = wasOn;
+}
+
+// Read once at start-up. Anything but a file of 1 to 4095 bytes holding a JSON object keeps
+// the default (uploads off). Nothing is written back: a migrated config lives in RAM until
+// the admin next saves the Pages card, which writes v2.
 void loadUiConfigFromSD() {
   if (!SD_MMC.exists(UI_CONFIG_PATH)) return;
   File f = SD_MMC.open(UI_CONFIG_PATH, FILE_READ);
-  if (!f) return;
-  String s = f.readString();
-  f.close();
-  s.trim();
-  if (s.length() > 0 && s.length() < 4096) {
-    g_uiConfigJson = s;
-    refreshUiFlags(s);
+  String s;
+  if (f) {
+    if (f.size() > 0 && f.size() < 4096) s = f.readString();
+    f.close();
   }
+  s.trim();
+  JsonDocument in;
+  if (s.length() == 0 || deserializeJson(in, s) || !in.is<JsonObject>()) {
+    webLogf("warning", "UI config unreadable, visitor uploads stay off");
+    return;
+  }
+  JsonDocument out;
+  bool reset = false;
+  uiConfigBuild(in.as<JsonVariantConst>(), true, out, &reset);
+  String json;
+  serializeJson(out, json);
+  g_uiConfigJson = json;
+  refreshUiFlags(json);
+  if (reset) webLogf("warning", "Visitor uploads were on in an older UI config: turned off until the admin says otherwise");
 }
 
 bool saveSettings(bool createOnly) {
   StaticJsonDocument<768> sdoc;
   sdoc["rgbMode"] = settings.rgbMode;
   sdoc["rgbColor"] = settings.rgbColor;
-  sdoc["adminPassword"] = settings.adminPassword;
+  // secrets are in NVS (NomadSecrets.h); only a failed move leaves one here, so it isn't lost
+  if (!g_adminInNvs) sdoc["adminPassword"] = settings.adminPassword;
+  if (!g_staInNvs) { sdoc["staSSID"] = settings.staSSID; sdoc["staPassword"] = settings.staPassword; sdoc["staPersist"] = settings.staPersist; }
   sdoc["wifiSSID"] = settings.wifiSSID;
   sdoc["wifiPassword"] = settings.wifiPassword;
   sdoc["brightness"] = settings.brightness;
@@ -2460,10 +2602,9 @@ bool saveSettings(bool createOnly) {
   sdoc["flipScreen"] = settings.flipScreen;
   sdoc["screenQr"] = settings.screenQr;
   sdoc["dlnaEnabled"] = settings.dlnaEnabled;
-  sdoc["staSSID"] = settings.staSSID;
-  sdoc["staPassword"] = settings.staPassword;
-  sdoc["staPersist"] = settings.staPersist;
+  sdoc["dlnaSta"] = settings.dlnaSta;
   sdoc["dnsCatchAll"] = settings.dnsCatchAll;
+  sdoc["wifiPwNotice"] = settings.wifiPwNotice;
   String json;
   serializeJson(sdoc, json);
 
@@ -2486,7 +2627,8 @@ bool saveSettings(bool createOnly) {
   StaticJsonDocument<768> doc;
   doc["rgbMode"] = settings.rgbMode;
   doc["rgbColor"] = settings.rgbColor;
-  doc["adminPassword"] = settings.adminPassword;
+  if (!g_adminInNvs) doc["adminPassword"] = settings.adminPassword;
+  if (!g_staInNvs) { doc["staSSID"] = settings.staSSID; doc["staPassword"] = settings.staPassword; doc["staPersist"] = settings.staPersist; }
   doc["wifiSSID"] = settings.wifiSSID;
   doc["wifiPassword"] = settings.wifiPassword;
   doc["brightness"] = settings.brightness;
@@ -2494,10 +2636,9 @@ bool saveSettings(bool createOnly) {
   doc["flipScreen"] = settings.flipScreen;
   doc["screenQr"] = settings.screenQr;
   doc["dlnaEnabled"] = settings.dlnaEnabled;
-  doc["staSSID"] = settings.staSSID;
-  doc["staPassword"] = settings.staPassword;
-  doc["staPersist"] = settings.staPersist;
+  doc["dlnaSta"] = settings.dlnaSta;
   doc["dnsCatchAll"] = settings.dnsCatchAll;
+  doc["wifiPwNotice"] = settings.wifiPwNotice;
 
   bool success = serializeJson(doc, file) > 0;
   file.close();
@@ -2652,7 +2793,7 @@ static void nomadCardTick() {
   // gone. The card lock is kept from here until the restart.
   g_cardLost = true;
   Serial.println("[SD] The card stopped answering");
-  webLog("The SD card stopped answering. Nomad restarts when a card is back.", "error");
+  webLog("The SD card stopped answering. " NOMAD_APP_NAME " restarts when a card is back.", "error");
   lvglSendStatus(SI_CARD, ST_WARN, "No SD card", "Put the card back in");
   if (streamingFilesMutex && xSemaphoreTake(streamingFilesMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
     for (auto &kv : streamingFiles) kv.second.file.close();
@@ -2713,6 +2854,9 @@ volatile bool settingsReady = false;       // set to true after loadSettings() r
 // --- WiFi Mode (station) state ---
 bool g_staMode = false;             // true = boot joined an existing network instead of running the hotspot
 bool g_safeMode = false;            // NomadSupport.h: crashed SAFE_AFTER times in a row, heavy parts skipped this start
+// TV support (DLNA, SSDP) as it should run now: switched on, not in safe mode, and in WiFi Mode
+// only when asked for, since every TV and phone on a home network could then find Nomad (6.5)
+bool dlnaWanted() { return settings.dlnaEnabled && !g_safeMode && (!g_staMode || settings.dlnaSta); }
 bool g_safeDeep = false;            // NomadSupport.h: SAFE_DEEP_AFTER in a row, basics only (hotspot, pages, admin)
 bool g_lowPower = false;            // NomadSupport.h: power dips in a row, radio and backlight down, no index work
 String g_staFailReason = "";        // why the last join attempt failed, written in setup() only, read by /api/wifi-mode
@@ -2738,17 +2882,74 @@ volatile bool sdScanCompleted = false;     // set to true after the initial SD s
 
 // background indexing control
 
+// ---- first run on the screen (plan 6.1 §4.5)
+volatile bool g_setupScreenDirty = false;   // the join strip / code page needs redrawing (UI loop)
+// The WiFi name and password stay on the screen while they can still be needed: nobody has set
+// an admin password yet, the owner hasn't seen the password Nomad picked, or the hotspot fell
+// back to its defaults. Hotspot mode only.
+static bool nomadJoinInfoWanted() {
+  return !g_staMode && (!isAdminAuthRequired() || settings.wifiPwNotice || g_apFallback);
+}
+// The backlight as set, but bright enough for setup: at least 30% while the join details are
+// wanted (a unit whose screen was turned off can still be set up), at least 50% while the
+// code page shows. Power dips still cap it at 30%.
+static int nomadScreenBrightness() {
+  int b = settings.brightness;
+  if (nomadJoinInfoWanted() && b < 30) b = 30;
+  if (setupScreenShown() == 2 && b < 50) b = 50;
+  if (g_lowPower && b > 30) b = 30;
+  return b;
+}
+// the admin code page, while a setup or reset code is live (NomadAuth.h holds the code)
+static bool nomadSetupCodePage(SetupScreenMsg &m) {
+  bool reset = false;
+  if (!nomadSetupCodeShown(m.code, &reset)) return false;
+  m.full = 1;
+  strlcpy(m.title, reset ? "Admin reset" : "Admin setup", sizeof(m.title));
+  if (g_staMode) {
+    strlcpy(m.k1, "Open", sizeof(m.k1));
+    strlcpy(m.v1, "on your phone", sizeof(m.v1));
+    snprintf(m.v2, sizeof(m.v2), "http://%s/setup", WiFi.localIP().toString().c_str());
+  } else {
+    strlcpy(m.k1, "WiFi", sizeof(m.k1));
+    strlcpy(m.v1, WiFi.softAPSSID().c_str(), sizeof(m.v1));
+    strlcpy(m.k2, "Password", sizeof(m.k2));
+    strlcpy(m.v2, g_apRunningPw[0] ? g_apRunningPw : "None (open)", sizeof(m.v2));
+  }
+  strlcpy(m.foot, "Works for 10 minutes", sizeof(m.foot));
+  return true;
+}
+// what the screen should show for setup now; under LvglLock
+static void nomadApplySetupScreen() {
+  SetupScreenMsg m;
+  memset(&m, 0, sizeof(m));
+  if (nomadSetupCodePage(m)) {
+    setupScreenShow(&m);
+  } else if (nomadJoinInfoWanted()) {
+    m.full = 0;
+    strlcpy(m.k1, "WiFi", sizeof(m.k1));
+    strlcpy(m.v1, WiFi.softAPSSID().c_str(), sizeof(m.v1));
+    strlcpy(m.k2, "Password", sizeof(m.k2));
+    strlcpy(m.v2, g_apRunningPw[0] ? g_apRunningPw : "None (open)", sizeof(m.v2));
+    setupScreenShow(&m);
+  } else if (setupScreenShown()) {
+    setupScreenHide();
+  }
+  screenBacklight(nomadScreenBrightness());
+}
+
 // The main screen's QR code, from the setting: joins the hotspot that is really running (the
-// defaults when the saved name wouldn't start), or opens Nomad's address in WiFi Mode.
+// defaults when the saved name wouldn't start), or opens Nomad's address in WiFi Mode. While
+// the join details are wanted it shows whatever the setting says.
 static void mainApplyQr() {
-  if (!settings.screenQr) { mainSetQr(nullptr); return; }
+  if (!settings.screenQr && !nomadJoinInfoWanted()) { mainSetQr(nullptr); return; }
   char qr[200];
   if (g_staMode) {
     snprintf(qr, sizeof(qr), "http://%s/", WiFi.localIP().toString().c_str());
   } else {
+    // what the radio really runs (the defaults after a refused name or password)
     const String ssid = WiFi.softAPSSID();
-    const bool saved = ssid == settings.wifiSSID;
-    if (!mainWifiQr(qr, sizeof(qr), ssid.c_str(), saved ? settings.wifiPassword.c_str() : NOMAD_DEFAULT_AP_PASSWORD)) { mainSetQr(nullptr); return; }
+    if (!mainWifiQr(qr, sizeof(qr), ssid.c_str(), g_apRunningPw)) { mainSetQr(nullptr); return; }
   }
   mainSetQr(qr);
 }
@@ -2856,9 +3057,9 @@ void handleOPDSRoot(AsyncWebServerRequest *request) {
                    "xmlns:opds=\"http://opds-spec.org/2010/catalog\">\n");
 
     opdsWrite(res, "  <id>urn:uuid:nomad-opds-root</id>\n"
-                   "  <title>Nomad OPDS Catalog</title>\n"
+                   "  <title>" NOMAD_APP_NAME " OPDS Catalog</title>\n"
                    "  <updated>2025-07-12T12:00:00Z</updated>\n"
-                   "  <author><name>Nomad Server</name></author>\n");
+                   "  <author><name>" NOMAD_APP_NAME " Server</name></author>\n");
 
     // Add required navigation links
     opdsWrite(res, "  <link rel=\"self\" href=\"" + absURL("/opds/root.xml") + "\" "
@@ -3271,14 +3472,14 @@ void handleRangeRequest(AsyncWebServerRequest *request) {
   const bool download = request->hasParam("download");
   // the admin turned downloads off for this page (or for all): its download links stop,
   // playing and reading in the page still work. a signed-in admin can still download
-  if (download && downloadsOffFor(filePath) && !(isAdminAuthRequired() && checkAdminAuth(request))) {
+  if (download && downloadsOffFor(filePath) && !checkAdminAuth(request)) {
     request->send(403, "application/json", "{\"error\":\"Downloads are turned off for this page\"}");
     return;
   }
   const bool wholeRest = rangeHeader.length() == 0 || resumingDownload || download;
   // fetching new firmware takes the memory replies use, players retry shortly
   if (g_fwPausingMedia) {
-    AsyncWebServerResponse *busy = request->beginResponse(503, "text/plain", "Nomad is updating its firmware");
+    AsyncWebServerResponse *busy = request->beginResponse(503, "text/plain", NOMAD_APP_NAME " is updating its firmware");
     if (busy) { busy->addHeader("Retry-After", "30"); request->send(busy); } else request->send(503);
     return;
   }
@@ -3664,9 +3865,6 @@ void handleRangeRequest(AsyncWebServerRequest *request) {
     response->setCode(200);
   }
 
-  response->addHeader("Access-Control-Allow-Origin", "*");
-  response->addHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-  response->addHeader("Access-Control-Allow-Headers", "Range, Content-Type, Accept");
   response->addHeader("Accept-Ranges", "bytes");
   response->addHeader("ETag", etag);
   if (download) response->addHeader("Content-Disposition", nomadAttachment(filePath));
@@ -3841,7 +4039,6 @@ void handleArchiveList(AsyncWebServerRequest *request) {
     if (sdLocked) xSemaphoreGive(sdMutex);
     // No /Archive folder is a normal setup, not an error: empty manifest.
     AsyncWebServerResponse *r = request->beginResponse(200, "application/json", "{\"archives\":[]}");
-    r->addHeader("Access-Control-Allow-Origin", "*");
     request->send(r);
     return;
   }
@@ -3920,7 +4117,6 @@ void handleArchiveList(AsyncWebServerRequest *request) {
   resp += "]}";
 
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
   Serial.printf("[ARCHIVE] /api/archive-list: %d group(s), %u bytes\n", (int)groups.size(), (unsigned)resp.length());
 }
@@ -3942,7 +4138,6 @@ void handleGamesList(AsyncWebServerRequest *request) {
     if (root) root.close();
     if (sdLocked) xSemaphoreGive(sdMutex);
     AsyncWebServerResponse *r = request->beginResponse(200, "application/json", "{\"games\":[]}");
-    r->addHeader("Access-Control-Allow-Origin", "*");
     request->send(r);
     return;
   }
@@ -3977,7 +4172,6 @@ void handleGamesList(AsyncWebServerRequest *request) {
 
   resp += "]}";
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
   Serial.printf("[GAMES] /api/games-list: %d file(s), %u bytes\n", fileCount, (unsigned)resp.length());
 }
@@ -4117,7 +4311,6 @@ void handleMapsList(AsyncWebServerRequest *request) {
   int status = 200;
   const String resp = mapsListJson(&status);
   AsyncWebServerResponse *r = request->beginResponse(status, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
 }
 
@@ -4230,7 +4423,6 @@ void handleMpCreate(AsyncWebServerRequest *request, uint8_t *data, size_t len, s
 
   String resp = String("{\"code\":\"") + codeOut + "\",\"token\":\"" + tokenOut + "\",\"seat\":0,\"seq\":0}";
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
   Serial.printf("[MP] Created room '%s' game=%s\n", codeOut, game);
 }
@@ -4273,7 +4465,6 @@ void handleMpJoin(AsyncWebServerRequest *request, uint8_t *data, size_t len, siz
   String resp = String("{\"token\":\"") + tokenOut + "\",\"seat\":1,\"game\":\"" +
                 escapeJsonString(String(gameOut)) + "\"}";
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
   Serial.printf("[MP] Seat 1 joined room '%s'\n", code);
 }
@@ -4329,7 +4520,6 @@ void handleMpMove(AsyncWebServerRequest *request, uint8_t *data, size_t len, siz
     xSemaphoreGive(gameMutex);
     String resp = String("{\"seq\":") + seqOut + "}";
     AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-    r->addHeader("Access-Control-Allow-Origin", "*");
     request->send(r);
     return;
   }
@@ -4355,7 +4545,6 @@ void handleMpMove(AsyncWebServerRequest *request, uint8_t *data, size_t len, siz
 
   String resp = String("{\"seq\":") + seqOut + "}";
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
 }
 
@@ -4392,7 +4581,6 @@ void handleMpState(AsyncWebServerRequest *request) {
                 ",\"joined\":" + (joined ? "true" : "false") +
                 ",\"state\":\"" + escapeJsonString(String(stateOut)) + "\"}";
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
 }
 
@@ -4662,7 +4850,7 @@ public:
     if (r->contentType().startsWith("multipart/")) return false; // /upload: streamed to a part file
     const String &u = r->url();
     if (u == "/api/update/stage" || u == "/api/firmware/stage") return false;
-    if (u == "/api/update/hash") return len > 32768;
+    if (u == "/api/update/manifest") return len > 384u * 1024u;   // NOMAD_UI_MANIFEST_MAX, in PSRAM
     return len > (u == "/save" ? 256u * 1024u : 16u * 1024u);
   }
   void handleRequest(AsyncWebServerRequest *r) override {
@@ -5223,32 +5411,6 @@ void handleConnector(AsyncWebServerRequest *request) {
 
   request->send(200, "text/html", html);
 }
-void handleMkdir(AsyncWebServerRequest *request) {
-    if (!request->hasParam("dir", true)) {
-        request->send(400, "application/json", "{\"error\":\"Missing 'dir' parameter\"}");
-        return;
-    }
-
-    String dirPath = request->getParam("dir", true)->value();
-
-    if (dirPath == "/" || dirPath == "") {
-        request->send(400, "application/json", "{\"error\":\"Invalid directory path\"}");
-        return;
-    }
-
-    if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) != pdTRUE) {
-        nomadSendBusy(request, "application/json", "{\"error\":\"SD busy\"}");
-        return;
-    }
-    bool ok = SD_MMC.mkdir(dirPath);
-    if (sdMutex) xSemaphoreGive(sdMutex);
-
-    if (ok) {
-        request->send(200, "application/json", "{\"success\":\"Directory created\"}");
-    } else {
-        request->send(nomadSDFull() ? 507 : 500, "application/json", nomadSDFull() ? "{\"error\":\"Card full\"}" : "{\"error\":\"Failed to create directory\"}");
-    }
-}
 void applyRGBSettings() {
   if (settings.rgbMode == "off") {
     RGB_SetMode(0);  // Off
@@ -5404,7 +5566,7 @@ bool startStationMode() {
   webLogf("info", "WiFi Mode: joining network '%s'%s", settings.staSSID.c_str(),
           settings.staPersist ? " (auto-reconnect)" : " (until power cycle)");
 
-  WiFi.persistent(false);      // our copy lives in settings.json, keep the core out of NVS
+  WiFi.persistent(false);      // our copy lives in Nomad's own NVS (nomadsec): keep the core's copy out of it
   WiFi.setHostname("nomad");   // the name routers list it under (mDNS answers nomad.local)
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);        // modem sleep adds latency to every request
@@ -5430,7 +5592,7 @@ bool startStationMode() {
     g_staFailReason = "cancelled by button";
     settings.staPersist = false;
     clear_sta_once_flag();
-    saveSettings();
+    nomadStaSave();
     webLog("[WiFiMode] Join cancelled by button - auto-reconnect disabled, starting hotspot", "warning");
   } else if (WiFi.status() == WL_CONNECTED) {
     g_staFailReason = "";
@@ -5474,7 +5636,7 @@ static const uint32_t HOTSPOT_ONCE_MAGIC = 0x4075B07Eu;
 RTC_NOINIT_ATTR static uint32_t g_hotspotOnce;
 static void nomadHotspotThisPowerCycle(const char *why, const char *title, const char *detail) {
   g_hotspotOnce = HOTSPOT_ONCE_MAGIC;
-  webLogf("warning", "WiFi Mode: %s. Restarting into the hotspot until Nomad is unplugged.", why);
+  webLogf("warning", "WiFi Mode: %s. Restarting into the hotspot until " NOMAD_APP_NAME " is unplugged.", why);
   lvglSendStatus(SI_WIFI_OFF, ST_WARN, title, detail, -1, SF_SPIN);
   nomadRequestPower(NOMAD_PWR_RESTART, 2000);
 }
@@ -5498,6 +5660,15 @@ void startNetwork() {
 
   // safe mode level 2 keeps to the hotspot: the owner can always get in the same way
   bool wantSta = !g_safeDeep && !hotspotOnce && settings.staSSID.length() > 0 && (settings.staPersist || staOnce);
+  // WiFi Mode puts Nomad on a network anyone else there can reach: never without an admin
+  // password (plan 6.5 §4.5). The stored network is kept for when one is set.
+  if (wantSta && !nomadAdminPasswordSet()) {
+    wantSta = false;
+    g_staFailReason = "an admin password is needed first";
+    webLogf("warning", "WiFi Mode skipped: set an admin password first. Starting the hotspot.");
+    statusNow(SI_WIFI_OFF, ST_WARN, "WiFi Mode off", "Set an admin password", -1, 0, "Starting hotspot");
+    for (int i = 0; i < 15; ++i) { lv_timer_handler(); delay(100); }   // long enough to read
+  }
 
   if (wantSta && startStationMode()) {
     g_staMode = true;
@@ -5511,11 +5682,26 @@ void startNetwork() {
     g_staMode = false;
     webLogf("info", "Starting WiFi Access Point with SSID: '%s'", settings.wifiSSID.c_str());
     WiFi.mode(WIFI_AP);
-    if (!WiFi.softAP(settings.wifiSSID.c_str(), settings.wifiPassword.c_str(), 1, 0, MAX_CLIENTS)) {
-      // refused: a hotspot under the default name beats none
+    // the radio is on now, so esp_random() is truly random: the time to make a password
+    if (g_apPwReplace) {
+      settings.wifiPassword = nomadDefaultHotspotPassword();
+      settings.wifiPwNotice = true;                  // the screen shows it until an admin has seen it
+      g_apPwReplace = false;
+      // written only as a new file (a new card) or over a file that was read whole: never
+      // over one that couldn't be read
+      if (g_settingsCreateOnly || g_settingsParsed) saveSettings(g_settingsCreateOnly);
+    }
+    if (WiFi.softAP(settings.wifiSSID.c_str(), settings.wifiPassword.c_str(), 1, 0, MAX_CLIENTS)) {
+      strlcpy(g_apRunningPw, settings.wifiPassword.c_str(), sizeof(g_apRunningPw));
+    } else {
+      // refused: a hotspot under the default name beats none (never "password", never the
+      // placeholder), and nothing is saved
       Serial.println("[AP] softAP refused the saved name or password, starting with the defaults");
-      g_settingsBootNote = "The hotspot would not start with the saved name and password. The defaults are in use.";
-      WiFi.softAP(NOMAD_DEFAULT_AP_SSID, NOMAD_DEFAULT_AP_PASSWORD, 1, 0, MAX_CLIENTS);
+      g_settingsBootNote = "The hotspot would not start with the saved name and password. The defaults are in use: they are on the screen.";
+      const String pw = nomadDefaultHotspotPassword();
+      WiFi.softAP(NOMAD_DEFAULT_AP_SSID, pw.c_str(), 1, 0, MAX_CLIENTS);
+      strlcpy(g_apRunningPw, pw.c_str(), sizeof(g_apRunningPw));
+      g_apFallback = true;
     }
     {
       // Read back what the driver actually accepted rather than trusting the request.
@@ -5552,10 +5738,13 @@ void startNetwork() {
 
   // DLNA discovery. The HTTP routes are registered with the rest of the server.
   // This binds the SSDP multicast listener on whichever netif just came up.
-  dlnaSetEnabled(settings.dlnaEnabled && !g_safeMode);   // safe mode: TV support waits for a normal start
+  dlnaSetEnabled(dlnaWanted());   // safe mode: TV support waits for a normal start; WiFi Mode: only if asked
+  // SSDP answers this network only (NomadSsdpGate): the hotspot's /24, or the home network's lease
+  if (g_staMode) dlnaSetNetwork(WiFi.localIP(), WiFi.subnetMask());
+  else dlnaSetNetwork(WiFi.softAPIP(), IPAddress(255, 255, 255, 0));
   if (g_lowPower) WiFi.setTxPower(WIFI_POWER_11dBm);     // power dips: the radio is the big draw
   dlnaRestart();
-  webLogf("info", "DLNA TV support %s", settings.dlnaEnabled && !g_safeMode ? "enabled" : "disabled");
+  webLogf("info", "DLNA TV support %s", dlnaWanted() ? "enabled" : "disabled");
 
   // hand the boot screen back to the rest of setup(): network up
   statusNow(SI_LOGO, ST_WORK, "Starting", nullptr, 60);
@@ -6239,8 +6428,9 @@ String getMimeType(const String &path) {
 // test is equality. The body is read by NomadPageBody.h.
 // gzSibling: send filePath + ".gz" as filePath, with Content-Encoding: gzip.
 #include "NomadPageBody.h"
+// csp: a Content-Security-Policy for the 200 reply, or nullptr (plan 6.3 §4.4)
 static void sendSdFile(AsyncWebServerRequest *request, const String &filePath, const String &mime,
-                       const char *cacheControl, bool cors = false, bool gzSibling = false) {
+                       const char *cacheControl, bool gzSibling = false, const char *csp = nullptr) {
     if (mime == "text/html") {
         const int page = pageIndexForFile(filePath);
         if (page >= 0 && (g_hiddenMask & (1u << page))) { sendPageOff(request, page); return; }
@@ -6266,7 +6456,6 @@ static void sendSdFile(AsyncWebServerRequest *request, const String &filePath, c
         AsyncWebServerResponse *r = request->beginResponse(304);
         r->addHeader("ETag", etag);
         r->addHeader("Cache-Control", cacheControl);
-        if (cors) r->addHeader("Access-Control-Allow-Origin", "*");
         request->send(r);
         return;
     }
@@ -6290,8 +6479,8 @@ static void sendSdFile(AsyncWebServerRequest *request, const String &filePath, c
     // no Accept-Ranges here, the library already sends "none" and this reply is always
     // the whole file
     if (gzSibling) response->addHeader("Content-Encoding", "gzip");
+    if (csp) response->addHeader("Content-Security-Policy", csp);
     usageNoteSent(size);
-    if (cors) response->addHeader("Access-Control-Allow-Origin", "*");
     request->send(response);
 }
 
@@ -6490,6 +6679,25 @@ static bool nomadMakesRootFolder(const String &fullPath) {
   return !isCommunityPath(root) && !SD_MMC.exists(root);
 }
 
+// How many entries the live whiteboard's folder holds, counting no further than stop. Every
+// entry counts, junk included: what's capped is how much of the card a board can take. Each
+// File is closed before the next is opened. The caller holds sdMutex.
+static int nomadWhiteboardLayers(int stop) {
+  File d = SD_MMC.open("/.whiteboard");
+  if (!d) return 0;
+  int n = 0;
+  if (d.isDirectory()) {
+    while (n < stop) {
+      File f = d.openNextFile();
+      if (!f) break;
+      n++;
+      f.close();
+    }
+  }
+  d.close();
+  return n;
+}
+
 // the upload's full path from dir= (form field or query) and the file's name, or "" with
 // the refusal already sent
 static String nomadUploadTarget(AsyncWebServerRequest *request, const String &filename) {
@@ -6523,6 +6731,7 @@ static String nomadUploadTarget(AsyncWebServerRequest *request, const String &fi
 }
 
 void setup() {
+  g_bootPowerOn = esp_reset_reason() == ESP_RST_POWERON;
     Serial.begin(115200);
     delay(100);
     nomadFirmwareBoot();   // new firmware proving itself, or the result of going back
@@ -6576,7 +6785,7 @@ void setup() {
     delay(200);
 
 
-    webLog("[SYSTEM] Nomad System Captive Portal & SDMMC Online", "info");
+    webLog("[SYSTEM] " NOMAD_APP_NAME " System Captive Portal & SDMMC Online", "info");
 
     // WiFi (hotspot OR joining a home network) starts in startNetwork() after
     // loadSettings(): the WiFi Mode choice lives in settings.json on the card,
@@ -6718,18 +6927,29 @@ Serial.println("SD Card initialized successfully!");
 
     Serial.println("Loading Settings...");
     loadSettings();
+    nomadStaBoot();       // WiFi Mode's network: from NVS (moved off the card once)
+    nomadAdminBoot();     // the admin record: from NVS too (decision D6)
     statusNow(SI_LOGO, ST_WORK, "Starting", nullptr, 40);
 #ifdef NOMAD_RESET_ADMIN_PASSWORD
-    // a forgotten admin password: build with -DNOMAD_RESET_ADMIN_PASSWORD=1, flash, let it
-    // boot once (the password and every kept sign-in are cleared), then flash a normal build
+    // a forgotten admin password, the old way: build with -DNOMAD_RESET_ADMIN_PASSWORD=1, flash,
+    // let it boot once (the password and every kept sign-in are cleared, so the unit is
+    // unclaimed: claim it again with the code from the screen), then flash a normal build.
+    // The BOOT button does the same without a PC (plan 6.1 §4.6).
     if (settings.adminPassword.length()) {
       settings.adminPassword = "";
-      saveSettings();
+      nomadAdminSave("");
       SD_MMC.remove("/config/sessions.json");
       Serial.println("[Auth] admin password cleared by NOMAD_RESET_ADMIN_PASSWORD");
     }
 #endif
     nomadAuthLoad();      // devices kept signed in, from before the restart
+    // secrets an older version kept on the card (the WiFi Mode network, the admin record):
+    // rewrite the file without them
+    if ((g_staScrubCard || g_adminScrubCard) && saveSettings()) {
+      webLogf("info", "Settings file rewritten without %s%s%s", g_staScrubCard ? "the WiFi Mode network" : "",
+              g_staScrubCard && g_adminScrubCard ? " and " : "", g_adminScrubCard ? "the admin password" : "");
+      g_staScrubCard = g_adminScrubCard = false;
+    }
     settingsReady = true; // signal background tasks the settings are loaded
     Serial.printf("[SETTINGS] autoGenerateMedia = %s\n", settings.autoGenerateMedia ? "true" : "false");
     startNetwork();  // hotspot or WiFi Mode (station), decided by settings + the one-shot flag
@@ -6747,9 +6967,10 @@ Serial.println("SD Card initialized successfully!");
       String staAddr = WiFi.localIP().toString() + "/" + String(maskToCidr(WiFi.subnetMask()));
       lv_label_set_text(ui_ssidlabel, staAddr.c_str());
     } else {
-      lv_label_set_text(ui_ssidlabel, settings.wifiSSID.c_str());
+      lv_label_set_text(ui_ssidlabel, WiFi.softAPSSID().c_str());   // what really runs (after a fallback too)
     }
     mainApplyQr();
+    nomadApplySetupScreen();
     Serial.print("settings.brightness = ");
     Serial.println(settings.brightness);
     // legacy one-time flag + did USB mode write data last session. the indexer only sees
@@ -6818,7 +7039,7 @@ Serial.println("SD Card initialized successfully!");
     if (!g_safeDeep) loadSdBreakdownFromFile();
 
     // power dips: the backlight is the other big draw
-    screenBacklight(g_lowPower ? min(settings.brightness, 30) : settings.brightness);
+    screenBacklight(nomadScreenBrightness());
     updateSDBAR(); // will show cached values loaded above (if any)
 
     // Start the storage monitor
@@ -6832,7 +7053,18 @@ Serial.println("SD Card initialized successfully!");
 #endif
     // Captive DNS starts once the server is listening (hotspot only, never on a home network)
     //OPDS Endpoint (LIVE NOW!)
-    server.addHandler(new NomadLimitHandler());   // first, so it is asked before every route
+    // Path rules for every request, routes and catch-all alike, and the front handler that
+    // refuses foreign Hosts, OPTIONS and writes from elsewhere before any body (NomadGuardWeb.h).
+    // First, so it is asked before every other handler.
+    installNomadGuard(server, NomadGuardHooks{
+    [](AsyncWebServerRequest *request) { return checkAdminAuth(request); },
+    []() { return nomadAdminPasswordSet(); },
+    // the switches bind visitors only: a signed-in admin may write anywhere but /config
+    [](const char *page) { return visitorPageOn(page); },
+    []() { return g_staMode; },
+    [](AsyncWebServerRequest *request) { return checkAdminConfirmed(request); },
+  });
+    server.addHandler(new NomadLimitHandler());   // next, so it is asked before every route
     server.on("/opds/root.xml", HTTP_GET, handleOPDSRoot);
     server.on("/opds/books.xml", HTTP_GET, handleOPDSBooks);
     // DLNA/UPnP MediaServer lives in NomadDLNA.cpp: SSDP discovery, device description
@@ -6916,6 +7148,13 @@ Serial.println("SD Card initialized successfully!");
       j += ",\"dnsAnswered\":" + String((unsigned long)a);
       j += ",\"dnsNxdomain\":" + String((unsigned long)nx);
       j += ",\"dnsLastName\":\"" + last + "\"";
+      // requests refused for naming another host, and writes other pages sent (6.5)
+      j += ",\"hostRefused\":" + String((unsigned long)g_nomadHostRefused);
+      j += ",\"crossRefused\":" + String((unsigned long)g_nomadCrossRefused);
+      uint32_t ssdpA = 0, ssdpD = 0;
+      dlnaStats(ssdpA, ssdpD);
+      j += ",\"ssdpAnswered\":" + String((unsigned long)ssdpA);
+      j += ",\"ssdpDropped\":" + String((unsigned long)ssdpD);
       j += "}";
       request->send(200, "application/json", j);
     });
@@ -7008,14 +7247,6 @@ Serial.println("SD Card initialized successfully!");
     server.on("/api/mp/join", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, handleMpJoin);
     server.on("/api/mp/move", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, handleMpMove);
     server.on("/api/mp/state", HTTP_GET, handleMpState);
-    server.on("/Archive", HTTP_OPTIONS, [](AsyncWebServerRequest *request){
-        AsyncWebServerResponse *response = request->beginResponse(204, "text/plain", "");
-        response->addHeader("Access-Control-Allow-Origin", "*");
-        response->addHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-        response->addHeader("Access-Control-Allow-Headers", "Range, Content-Type, Accept");
-        response->addHeader("Access-Control-Max-Age", "86400"); // optional: cache preflight for 1 day
-        request->send(response);
-    });
    // Serve /assets/* with correct MIME types & headers
     server.on("/assets/*", HTTP_GET, [](AsyncWebServerRequest *request){
       String url = request->url(); // e.g. "/assets/foliate/vendor/pdf.mjs"
@@ -7024,20 +7255,13 @@ Serial.println("SD Card initialized successfully!");
       // sendSdFile takes sdMutex with a timeout before touching the card: a bare
       // exists() waits on the SdFat lock forever, and a background task holding it
       // parks async_tcp into the watchdog. every page pulls JS and CSS here.
-      // CORS headers stay on for the libraries that fetch their own files (PDF.js
-      // worker, wasm).
+      // Same-origin fetches (the PDF.js worker, wasm) need no CORS; none is sent, so no
+      // other site can read the card (plan 6.5 §4.3). OPTIONS is the front handler's.
       const String assetMime = mimeForPath(url);
-      sendSdFile(request, url, assetMime, nomadCacheFor(url, assetMime), true);
-    });
-
-    // CORS preflight for /assets/*
-    server.on("/assets/*", HTTP_OPTIONS, [](AsyncWebServerRequest *request){
-      AsyncWebServerResponse* r = request->beginResponse(204);
-      r->addHeader("Access-Control-Allow-Origin", "*");
-      r->addHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-      r->addHeader("Access-Control-Allow-Headers", "Range, Content-Type");
-      r->addHeader("Access-Control-Max-Age", "1728000");
-      request->send(r);
+      // pdf.js's worker gets its data by message and fetches nothing: its own policy says so,
+      // so a bug in it can't make same-origin requests the admin's sign-in would carry
+      const bool pdfWorker = url.startsWith("/assets/pdf.worker.");
+      sendSdFile(request, url, assetMime, nomadCacheFor(url, assetMime), false, pdfWorker ? "default-src 'none'" : nullptr);
     });
 
     // Captive triggers for Apple & Android devices. no-cache: a cached copy
@@ -7106,8 +7330,15 @@ Serial.println("SD Card initialized successfully!");
       for (const auto &route : kPageRoutes) {
         String filePath = String(route.file);
         String aliasPath = String("/") + route.alias;
-        server.on(filePath.c_str(), HTTP_GET, [filePath](AsyncWebServerRequest *request) { serveProtectedFile(request, filePath); });
-        server.on(aliasPath.c_str(), HTTP_GET, [filePath](AsyncWebServerRequest *request) { serveProtectedFile(request, filePath); });
+        // an unclaimed unit sends the admin page to /setup (the firmware's own page, so it works
+        // with any card); a claimed one pays one length check
+        const bool admin = filePath == "/admin.html";
+        auto serve = [filePath, admin](AsyncWebServerRequest *request) {
+          if (admin && !nomadAdminPasswordSet()) { request->redirect("/setup"); return; }
+          serveProtectedFile(request, filePath);
+        };
+        server.on(filePath.c_str(), HTTP_GET, serve);
+        server.on(aliasPath.c_str(), HTTP_GET, serve);
       }
     }
     // Serve root directory and default to index.html
@@ -7132,7 +7363,7 @@ Serial.println("SD Card initialized successfully!");
         // a ROM kept gzipped is sent whole, before the Range routing, which would only
         // look for the file under its own name
         if (url.startsWith("/Games/") && !url.endsWith(".gz") && nomadOnlyGzSibling(url)) {
-            sendSdFile(request, url, mimeForPath(url), "public, max-age=600", false, true);
+            sendSdFile(request, url, mimeForPath(url), "public, max-age=600", true);
             return;
         }
 
@@ -7169,7 +7400,12 @@ Serial.println("SD Card initialized successfully!");
             // table. Otherwise those reach the browser as text/plain and download.
             const bool userBucket = filePath.startsWith("/Gallery/") || filePath.startsWith("/Files/");
             String mime = userBucket ? mimeForPath(filePath) : getMimeType(filePath);
-            sendSdFile(request, filePath, mime, nomadCacheFor(filePath, mime));
+            // HTML or SVG from people's folders (not the interface, the assets or the games
+            // shelf) opens with no script, on an origin of its own (NomadGuard.h)
+            const bool markup = mime.startsWith("text/html") || mime.startsWith("image/svg+xml") || mime.startsWith("application/xhtml+xml") ||
+                                mime.startsWith("text/xml") || mime.startsWith("application/xml");
+            sendSdFile(request, filePath, mime, nomadCacheFor(filePath, mime), false,
+                       nomadDocNeedsSandbox(filePath, markup) ? "sandbox" : nullptr);
             return;
         }
 
@@ -7489,15 +7725,28 @@ server.on("/save", HTTP_POST, [](AsyncWebServerRequest *request){
   if (!nomadPathFits(path, true)) {
     return request->send(400, "text/plain", "Folder path is too deep or too long");
   }
-  if (isConfigPath(path) && !checkAdminAuth(request)) {
+  const bool signedIn = checkAdminAuth(request);
+  if (isConfigPath(path) && !signedIn) {
     return request->send(401, "text/plain", "Unauthorized");
   }
-  if (!checkAdminAuth(request)) {
-    if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) != pdTRUE)
+  if (!signedIn) {
+    // All the guard lets a visitor /save is a whiteboard layer or a recipe (plan 6.2 §4.3),
+    // each with its own size cap.
+    const String c = canonicalPath(path);
+    if ((int)content.length() > nomadVisitorSaveMax(c)) return request->send(413, "text/plain", "Too large");
+    // The config writer's queue also carries settings saves: a visitor never takes its last slots.
+    if (cfgWriteQueue && uxQueueSpacesAvailable(cfgWriteQueue) < 3)
+      return nomadBusyReply(request, "text/plain", "Busy, try again");
+    // One card look: a new root folder is the admin's, and a layer not on the card yet has
+    // to fit on a board that holds at most NOMAD_WB_MAX_LAYERS files.
+    if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(NOMAD_NET_CARD_WAIT_MS)) != pdTRUE)
       return nomadSendBusy(request, "text/plain", "SD busy");
     const bool newRoot = nomadMakesRootFolder(path);
+    const bool boardFull = !newRoot && nomadIsWhiteboardLayer(c) && !SD_MMC.exists(path) &&
+                           nomadWhiteboardLayers(NOMAD_WB_MAX_LAYERS) >= NOMAD_WB_MAX_LAYERS;
     if (sdMutex) xSemaphoreGive(sdMutex);
     if (newRoot) return request->send(401, "text/plain", "Admin login required to make a new folder there");
+    if (boardFull) return request->send(507, "application/json", "{\"error\":\"Board full\"}");
   }
   // The write happens later, on the writer task, after this request was answered: a full
   // card has to be said here. Settings files are let through to the space kept for them.
@@ -7543,33 +7792,16 @@ server.on("/api/ui-config", HTTP_POST, [](AsyncWebServerRequest *request){
     request->send(400, "application/json", "{\"error\":\"Too large\"}");
     return;
   }
-  StaticJsonDocument<2048> in;
-  if (deserializeJson(in, body)) {
+  JsonDocument in;
+  if (deserializeJson(in, body) || !in.is<JsonObject>()) {
     request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
     return;
   }
 
-  // rebuild from known keys only, so junk can never accumulate in the file
-  StaticJsonDocument<2048> out;
-  out["v"] = 1;
-  JsonArray hp = out.createNestedArray("hiddenPages");
-  for (JsonVariant v : in["hiddenPages"].as<JsonArray>()) {
-    const char *s = v.as<const char *>();
-    if (s && strlen(s) < 24) hp.add(s);
-  }
-  out["downloadsDisabled"] = in["downloadsDisabled"] | false;
-  out["uploadsDisabled"] = in["uploadsDisabled"] | false;
-  // Movies and Shows: hide Watch Together and the player's bookmarks
-  out["watchOff"] = in["watchOff"] | false;
-  out["marksOff"] = in["marksOff"] | false;
-  // per page, only names the firmware knows
-  for (const char *list : { "dlOff", "ulOff" }) {
-    JsonArray a = out[list].to<JsonArray>();
-    for (JsonVariant v : in[list].as<JsonArray>()) { const char *k = v | ""; if (pageBit(k)) a.add(k); }
-  }
-  String motd = String((const char *)(in["motd"] | ""));
-  if (motd.length() > 120) motd = motd.substring(0, 120);
-  out["motd"] = motd;
+  // rebuild from known keys only, so junk can never accumulate in the file; a missing
+  // uploadsDisabled is off, and ulReset is never written
+  JsonDocument out;
+  uiConfigBuild(in.as<JsonVariantConst>(), false, out, nullptr);
 
   String json;
   serializeJson(out, json);
@@ -7599,12 +7831,20 @@ server.on("/settings", HTTP_GET, [](AsyncWebServerRequest *request){
   doc["wifiSSID"] = settings.wifiSSID;
   // the AP password is only for the admin's eyes: any guest already ON the
   // network could otherwise read it and share it around
-  doc["wifiPassword"] = checkAdminAuth(request) ? settings.wifiPassword : "__set__";
+  const bool admin = checkAdminAuth(request);
+  doc["wifiPassword"] = admin ? settings.wifiPassword : "__set__";
+  // the admin has now seen the password Nomad picked: the screen can stop showing it
+  if (admin && settings.wifiPwNotice) {
+    settings.wifiPwNotice = false;
+    saveSettings();
+    g_mainPageDirty = true;
+  }
   doc["brightness"] = settings.brightness;
   doc["autoGenerateMedia"] = settings.autoGenerateMedia;
   doc["flipScreen"] = settings.flipScreen;
   doc["screenQr"] = settings.screenQr;
   doc["dlnaEnabled"] = settings.dlnaEnabled;
+  doc["dlnaSta"] = settings.dlnaSta;
   doc["dnsCatchAll"] = settings.dnsCatchAll;
 
   String json;
@@ -7629,6 +7869,23 @@ server.on("/settings", HTTP_POST, [](AsyncWebServerRequest *request){
     request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
     return;
   }
+  // who can join the WiFi, and the admin password: the password typed again recently (6.3)
+  if ((doc.containsKey("adminPassword") || doc.containsKey("wifiSSID") || doc.containsKey("wifiPassword") ||
+       doc.containsKey("wifiOpen")) && !checkAdminConfirmed(request)) {
+    nomadSendConfirm(request);
+    return;
+  }
+  // a new hotspot password that is published or the network's own name is refused before
+  // anything is applied (plan 6.1 §4.1)
+  if (doc.containsKey("wifiPassword")) {
+    const String pw = doc["wifiPassword"].as<String>();
+    const String ssid = doc.containsKey("wifiSSID") ? doc["wifiSSID"].as<String>() : settings.wifiSSID;
+    if (pw.length() && pw != "__set__" &&
+        (nomadHotspotPasswordPublished(pw.c_str(), ssid.c_str()) || pw == NOMAD_AP_PW_PLACEHOLDER)) {
+      request->send(400, "application/json", "{\"error\":\"That WiFi password is published or easy to guess. Choose another.\"}");
+      return;
+    }
+  }
 
   if (doc.containsKey("rgbMode")) settings.rgbMode = doc["rgbMode"].as<String>();
   if (doc.containsKey("rgbColor")) settings.rgbColor = doc["rgbColor"].as<String>();
@@ -7636,9 +7893,13 @@ server.on("/settings", HTTP_POST, [](AsyncWebServerRequest *request){
   // (POST /auth/password is the normal way, and never sends the password itself)
   if (doc.containsKey("adminPassword")) {
     const String pw = doc["adminPassword"].as<String>();
-    if (pw.length() == 0 || pw == "null") authStoreRecord("");
-    else authSetPlain(pw);
+    const char *problem = (pw.length() == 0 || pw == "null") ? "The admin password can't be removed. Set a new one instead."
+                                                             : authPlainProblem(pw);
+    if (problem) { request->send(400, "application/json", String("{\"error\":\"") + problem + "\"}"); return; }
+    authSetPlain(pw);
   }
+  // WiFi Mode's network (staSSID, staPassword, staPersist) is never taken here, from a page or
+  // a backup: it lives in Nomad's NVS and only /api/wifi-mode changes it (plan 6.5 §4.4)
   if (doc.containsKey("wifiSSID")) {
     const String ssid = doc["wifiSSID"].as<String>();
     if (ssid.length() && ssid.length() <= 32) settings.wifiSSID = ssid;
@@ -7647,14 +7908,15 @@ server.on("/settings", HTTP_POST, [](AsyncWebServerRequest *request){
   // saw the real password would open the hotspot, so open has to be asked for (wifiOpen).
   if (doc.containsKey("wifiPassword")) {
     const String pw = doc["wifiPassword"].as<String>();
-    if (pw.length() >= 8 && pw.length() <= 63 && pw != "__set__") settings.wifiPassword = pw;
-    else if (pw.length() == 0 && (doc["wifiOpen"] | false)) settings.wifiPassword = "";
+    if (pw.length() >= 8 && pw.length() <= 63 && pw != "__set__") { settings.wifiPassword = pw; settings.wifiPwNotice = false; }
+    else if (pw.length() == 0 && (doc["wifiOpen"] | false)) { settings.wifiPassword = ""; settings.wifiPwNotice = false; }
   }
   if (doc.containsKey("brightness")) settings.brightness = constrain(doc["brightness"].as<int>(), 0, 100);
   if (doc.containsKey("autoGenerateMedia")) settings.autoGenerateMedia = doc["autoGenerateMedia"].as<bool>();
-  if (doc.containsKey("dlnaEnabled")) {
-    settings.dlnaEnabled = doc["dlnaEnabled"].as<bool>();
-    dlnaSetEnabled(settings.dlnaEnabled);
+  if (doc.containsKey("dlnaSta")) settings.dlnaSta = doc["dlnaSta"].as<bool>();
+  if (doc.containsKey("dlnaEnabled") || doc.containsKey("dlnaSta")) {
+    if (doc.containsKey("dlnaEnabled")) settings.dlnaEnabled = doc["dlnaEnabled"].as<bool>();
+    dlnaSetEnabled(dlnaWanted());
   }
   if (doc.containsKey("dnsCatchAll")) {
     settings.dnsCatchAll = doc["dnsCatchAll"].as<bool>();
@@ -7691,6 +7953,9 @@ server.on("/api/wifi-mode", HTTP_GET, [](AsyncWebServerRequest *request){
   doc["mode"] = g_staMode ? "sta" : "ap";
   doc["staSSID"] = settings.staSSID;
   doc["staPasswordSet"] = settings.staPassword.length() > 0;
+  doc["adminPasswordSet"] = nomadAdminPasswordSet();   // WiFi Mode needs one (6.5)
+  doc["uploadsOpen"] = !g_guestWritesOff;              // visitors on that network could add files
+  doc["dlnaSta"] = settings.dlnaSta;                   // TVs on that network may find Nomad
   doc["staPersist"] = settings.staPersist;
   doc["staArmed"] = get_sta_once_flag();  // a one-shot join is queued for the next restart
   doc["connected"] = g_staMode && (WiFi.status() == WL_CONNECTED);
@@ -7713,6 +7978,8 @@ server.on("/api/wifi-mode", HTTP_GET, [](AsyncWebServerRequest *request){
 // the restart is deferred to loop() so the response gets out and the write lands.
 server.on("/api/wifi-mode", HTTP_POST, [](AsyncWebServerRequest *request){
   if (!checkAdminAuth(request)) { request->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
+  // which network Nomad joins, and so who can reach it: the password typed again recently
+  if (!checkAdminConfirmed(request)) { nomadSendConfirm(request); return; }
   if (!request->hasParam("body", true)) {
     request->send(400, "application/json", "{\"error\":\"Missing body\"}");
     return;
@@ -7731,6 +7998,20 @@ server.on("/api/wifi-mode", HTTP_POST, [](AsyncWebServerRequest *request){
       request->send(400, "application/json", "{\"error\":\"Network name must be 1-32 characters\"}");
       return;
     }
+    if (!nomadAdminPasswordSet()) {
+      request->send(409, "application/json", "{\"error\":\"Set an admin password before turning on WiFi Mode\",\"code\":\"admin_password_required\"}");
+      return;
+    }
+    // An open home network: anyone in radio range can read what Nomad sends, the admin's
+    // sign-in included. Only with the admin's explicit say-so ("open": true). With a password,
+    // the core already refuses anything weaker than WPA2-PSK, so an open twin is refused.
+    {
+      const String finalPw = doc.containsKey("password") ? doc["password"].as<String>() : settings.staPassword;
+      if (finalPw.length() == 0 && !(doc["open"] | false)) {
+        request->send(400, "application/json", "{\"error\":\"That is an open network: confirm to join it anyway\",\"code\":\"open_network_consent\"}");
+        return;
+      }
+    }
     // password omitted entirely = keep the stored one (UI re-connect flows)
     if (doc.containsKey("password")) {
       String pw = doc["password"].as<String>();
@@ -7742,11 +8023,13 @@ server.on("/api/wifi-mode", HTTP_POST, [](AsyncWebServerRequest *request){
     }
     settings.staSSID = ssid;
     settings.staPersist = doc["persist"] | false;
+    // TVs on the home network: only when asked for (the popup's box), saved with the settings
+    if (doc.containsKey("dlnaSta")) { settings.dlnaSta = doc["dlnaSta"] | false; saveSettings(); }
     // persist rides settings.json every boot, one-shot arms the NVS flag that a
     // power cycle clears. never leave both active or "disable by unplugging" lies.
     if (settings.staPersist) clear_sta_once_flag(); else set_sta_once_flag();
-    if (!saveSettings()) {
-      request->send(500, "application/json", "{\"error\":\"Failed to save settings\"}");
+    if (!nomadStaSave()) {   // in Nomad's NVS, never on the card (NomadSecrets.h)
+      request->send(500, "application/json", "{\"error\":\"Couldn't save the network on " NOMAD_APP_NAME "\"}");
       return;
     }
     g_wifiModeRestartAt = millis() + 2500;
@@ -7757,10 +8040,9 @@ server.on("/api/wifi-mode", HTTP_POST, [](AsyncWebServerRequest *request){
   } else if (action == "disable" || action == "forget") {
     bool wasSta = g_staMode;
     settings.staPersist = false;
-    if (action == "forget") { settings.staSSID = ""; settings.staPassword = ""; }
     clear_sta_once_flag();
-    if (!saveSettings()) {
-      request->send(500, "application/json", "{\"error\":\"Failed to save settings\"}");
+    if (!(action == "forget" ? nomadStaForget() : nomadStaSave())) {
+      request->send(500, "application/json", "{\"error\":\"Couldn't save the network on " NOMAD_APP_NAME "\"}");
       return;
     }
     if (wasSta) g_wifiModeRestartAt = millis() + 2500;
@@ -7934,7 +8216,7 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
         // Clamp to screenBacklight's valid 0-100 range, out-of-range values are
         // silently dropped by screenBacklight and would corrupt the slider display.
         settings.brightness = constrain(doc["value"].as<int>(), 0, 100);
-        screenBacklight(settings.brightness);  // apply now
+        screenBacklight(nomadScreenBrightness());  // apply now (setup keeps a floor, see there)
         saveSettings();  // Save to SD card
         request->send(200, "application/json", "{\"status\":\"updated\"}");
       } else {
@@ -8436,16 +8718,6 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
   });
 
 
-// Path rules for every request, routes and catch-all alike (NomadGuardWeb.h)
-  installNomadGuard(server, NomadGuardHooks{
-    [](AsyncWebServerRequest *request) { return checkAdminAuth(request); },
-    // the upload switches bind everyone but a signed-in admin (where there is a password:
-    // without one there is no telling the owner from a guest, so they bind the owner too)
-    [](AsyncWebServerRequest *request, const String &path) {
-      return guestWritesOffFor(path) && !(isAdminAuthRequired() && checkAdminAuth(request));
-    },
-    []() { return g_staMode; },
-  });
   // With the card gone every card request would wait out its lock timeout on the network
   // task. They are answered at once, in a form the pages and players retry on.
   server.addMiddleware([](AsyncWebServerRequest *request, ArMiddlewareNext next) {
@@ -8593,6 +8865,7 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
           if (ip && ip != shownIp) {
             const bool first = shownIp == 0;
             shownIp = ip;
+            dlnaSetNetwork(WiFi.localIP(), WiFi.subnetMask());   // SSDP follows the new lease
             if (!first) {
               String a = WiFi.localIP().toString() + "/" + String(maskToCidr(WiFi.subnetMask()));
               LvglLock lock;
@@ -8604,8 +8877,16 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
 
         if (g_mainPageDirty) {   // the QR code setting changed in admin
           g_mainPageDirty = false;
+          g_setupScreenDirty = true;   // and the join details may have gone with it
           LvglLock lock;
           mainApplyQr();
+        }
+        // first run and admin reset: the join strip or the code page (plan 6.1 §4.5)
+        nomadSetupExpireTick();
+        if (g_setupScreenDirty) {
+          g_setupScreenDirty = false;
+          LvglLock lock;
+          nomadApplySetupScreen();
         }
 
         // New firmware arriving (a file from admin, or the download in WiFi Mode): how far
@@ -8661,7 +8942,7 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
   webLog("[SYSTEM] System initialization complete - ready for use", "success");
   nomadSafeLog();
   if (g_settingsBootNote) webLogf("error", "%s", g_settingsBootNote);
-  if (g_prevRunDiedWriting) nomadNoteCardFull("Nomad restarted while saving an upload");
+  if (g_prevRunDiedWriting) nomadNoteCardFull(NOMAD_APP_NAME " restarted while saving an upload");
   if (g_prevRunHung) webLogf("error", "Restarted itself: %s had stopped.", g_prevRunHung == 1 ? "the main loop" : "the screen task");
   if (g_partsRemovedAtBoot) webLogf("info", "Removed %d unfinished upload%s.", g_partsRemovedAtBoot, g_partsRemovedAtBoot == 1 ? "" : "s");
   // re-print reset reason here since USB-CDC reconnects after the early print and misses it.
@@ -8744,23 +9025,33 @@ void loop() {
       // BOOT is polled, not an interrupt: attaching one installs the GPIO ISR service through
       // the ipc task, whose 1 KB stack has 88 bytes to spare ("Stack canary watchpoint
       // triggered (ipc1)" at start-up).
-      // held low for 40 ms is a press (a knock or a static click on the pin is shorter), and
-      // one press asks once
-      static uint32_t lowSince = 0;
+      // What a press means is NomadSetup.h's nomadBtnStep (host-tested): every tap acts on
+      // release (40 ms - 3 s: USB mode), a 3 s hold in WiFi Mode is "hotspot until unplugged",
+      // and a 10 s hold in the first 2 minutes after plugging in shows the admin reset code,
+      // with a countdown from 3 s. GPIO0 held while the chip comes out of reset is the ROM's
+      // flash mode, so the hold has to start once Nomad is up.
+      static NomadBtn btn{};
       // with no card, USB mode has nothing to offer: the button waits for the card
-      if (!g_cardLost && digitalRead(BOOT_BUTTON_PIN) == LOW) {
-        if (!lowSince) lowSince = millis() | 1;
-        const uint32_t held = millis() - lowSince;
-        if (!bootButtonPressed && !g_staMode && held >= 40) { bootButtonPressed = true; nomadRequestPower(NOMAD_PWR_USB, 0); }
-        // WiFi Mode: a 3 s hold is "hotspot now" (a tap still means USB mode, on release)
-        if (!bootButtonPressed && g_staMode && held >= 3000) {
-          bootButtonPressed = true;
-          nomadHotspotThisPowerCycle("the button was held", "Starting hotspot", nullptr);
-        }
-      } else {
-        if (lowSince && !bootButtonPressed && g_staMode && millis() - lowSince >= 40) nomadRequestPower(NOMAD_PWR_USB, 0);
-        lowSince = 0;
-        bootButtonPressed = false;
+      const bool low = !g_cardLost && digitalRead(BOOT_BUTTON_PIN) == LOW;
+      const bool window = g_bootPowerOn && millis() < NOMAD_RESET_WINDOW_MS;
+      uint8_t left = 0;
+      switch (nomadBtnStep(btn, low, millis(), g_staMode, window, &left)) {
+        case NB_USB: nomadRequestPower(NOMAD_PWR_USB, 0); break;
+        case NB_HOTSPOT: nomadHotspotThisPowerCycle("the button was held", "Starting hotspot", nullptr); break;
+        case NB_HINT:
+          if (left) {
+            char big[4];
+            snprintf(big, sizeof(big), "%u", (unsigned)left);
+            lvglSendStatus(SI_WARNING, ST_WARN, "Keep holding",
+                           g_staMode ? "Let go for the hotspot, keep holding to reset admin" : "to reset the admin password",
+                           -1, 0, nullptr, big);
+          } else {
+            lvglSendStatus(SI_WIFI, ST_WORK, "Let go", "to start the hotspot");
+          }
+          break;
+        case NB_CANCEL: lvglSendHide(); break;
+        case NB_RESET: lvglSendHide(); nomadSetupStartReset(); break;
+        default: break;
       }
     }
     // WiFi Mode with the home network gone 3 minutes (router off, password changed): the hotspot,

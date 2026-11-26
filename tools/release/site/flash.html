@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<!-- The USB flash page (flash/index.html on the site). tools/release/assemble_site.py fills the
+     double-brace parts, HTML-escaped, and vendors esp-web-tools next to it from the pinned npm
+     tarball. The only script is that vendored copy: nothing loads from another site. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>{{NAME}}: flash over USB</title>
+<script type="module" src="esp-web-tools/install-button.js"></script>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #1f2933; background: #fff; }
+  section { border-top: 1px solid #d9e2ec; margin-top: 1.5rem; }
+  esp-web-install-button { display: block; margin: .6rem 0; }
+  button { font: inherit; padding: .5rem 1rem; cursor: pointer; }
+  pre { white-space: pre-wrap; word-break: break-all; background: #f0f4f8; padding: .6rem; }
+  .warn { border-left: 4px solid #d64545; padding-left: .8rem; }
+  @media (prefers-color-scheme: dark) { body { color: #e4e7eb; background: #1f2933; } pre { background: #323f4b; } a { color: #8bb8ff; } }
+</style>
+</head>
+<body>
+<h1>Flash {{NAME}} over USB</h1>
+<p>This puts <a href="{{REPO}}">tunlezah/nomad</a> firmware on a Nomad from your browser. You need it
+once per unit, to move a Nomad from the original Jcorp Nomad firmware to this project's updates, or to
+recover one. After that, updates come over WiFi from the unit's admin page.</p>
+<ol>
+<li>Use Chrome or Edge on a computer, or Chrome on Android, and a USB cable that carries data.</li>
+<li>Put the Nomad in download mode: on its admin page choose <b>Flash mode</b>, or hold BOOT while you
+plug it in.</li>
+<li>Choose your board below (the USB-A or USB-C model), then <b>Install</b>.</li>
+<li class="warn">When it asks, leave <b>Erase device</b> unticked. That keeps the unit's settings
+(admin password, hotspot and WiFi) and everything on the card. Ticking it wipes the settings, and the
+unit starts as new.</li>
+<li>When it restarts, open the admin page, Firmware: it should say "Updates from tunlezah/nomad" and
+show the key ids listed on <a href="../">the update site</a>.</li>
+</ol>
+{{BUILDS}}
+<p><small>The flashing tool is <a href="https://github.com/esphome/esp-web-tools">ESP Web Tools</a>
+(Apache-2.0, <a href="esp-web-tools/LICENSE">licence</a>), served from this site.</small></p>
+</body>
+</html>

@@ -5,12 +5,12 @@
     <meta charset="UTF-8">
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Jcorp Nomad Media Server - Instructions">
-    <title>Jcorp Nomad - Instructions</title>
+    <meta name="description" content="Nomad, your personal media library: how to connect">
+    <title>Nomad • Instructions</title>
     <link rel="icon" href="favicon.ico" type="image/x-icon">
     <link rel="stylesheet" href="/master.css">
-    <script src="/theme-boot.js?v=5"></script>
-    <script src="/theme-manager.js?v=5"></script>
+    <script src="/theme-boot.js?v=10"></script>
+    <script src="/theme-manager.js?v=7"></script>
     <style>
         /* layout only, colors come from master.css tokens so it follows dark/custom themes */
         html, body { height: 100%; }
@@ -110,20 +110,19 @@
     </style>
 </head>
 <body>
-    <header>
-        <div class="brand">
-            <div class="logo" aria-hidden="false">
-                <img src="/Logo.png" alt="Jcorp Nomad logo" onerror="this.style.display='none'">
-            </div>
-            <div style="min-width:0">
-                <div class="title">Jcorp Nomad</div>
-            </div>
+    <!-- the header component (master.css), the name only: these pages are the hotspot's
+         sign-in sheet, with nothing to go back to -->
+    <header class="nx-header nx-home">
+        <span class="nx-logo" aria-hidden="true"><img src="/Logo.png" alt="" width="18" height="24"></span>
+        <div class="nx-titles"><span class="nx-name" data-brand></span></div>
+        <div class="nx-actions">
+            <button type="button" class="nx-btn" data-nomad="theme" aria-label="Dark mode" aria-pressed="false" title="Light or dark"><span class="nx-ic nx-ic-sun" aria-hidden="true"></span><span class="nx-ic nx-ic-moon" aria-hidden="true"></span></button>
         </div>
     </header>
 
     <div class="content">
         <div class="instructions" id="instructions">
-            <h3 id="instructionHeader">Connect to Nomad</h3>
+            <h3 id="instructionHeader">Connect to <span data-brand></span></h3>
             <p id="instructionText"></p>
             <ol id="instructionList">
                 <li>Copy this link.</li>
@@ -175,7 +174,7 @@
                 instructionHeader.textContent = "You're on a PC!";
                 instructionText.textContent = '';
             } else {
-                instructionHeader.textContent = 'Connect to Nomad';
+                instructionHeader.textContent = 'Connect to ' + NOMAD_NAME;
                 instructionText.textContent = '';
             }
             // Shown on phones too: they arrive here through the captive portal and are

@@ -5,13 +5,13 @@
     <meta charset="UTF-8">
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Comic Reader - Nomad</title>
+    <title>Nomad • Comic Reader</title>
     <link rel="stylesheet" href="/master.css">
-    <script src="/theme-boot.js?v=5"></script>
-<script src="/theme-manager.js?v=5"></script>
-    <script src="/nomad-utils.js?v=52"></script>
+    <script src="/theme-boot.js?v=10"></script>
+<script src="/theme-manager.js?v=7"></script>
+    <script src="/nomad-utils.js?v=55"></script>
     <script src="/nomad-icons.js?v=1"></script>
-    <script src="/assets/nomad-marks.js?v=1"></script>
+    <script src="/assets/nomad-marks.js?v=2"></script>
     <script src="/assets/pako.min.js"></script>
     <script src="/assets/uncompress.js"></script>
     <style>
@@ -57,10 +57,10 @@
             flex-shrink: 0;
             transition: background 0.2s, color 0.2s;
         }
-        #back-btn:hover { background: var(--primary) !important; color: white !important; }
+        #back-btn:hover { background: var(--primary) !important; color:var(--color-on-primary) !important; }
         /* the next comic in the same folder (chapters, a series), like Shows' next episode */
         #next-comic {
-            background: var(--primary); color: var(--color-white, #fff); text-decoration: none;
+            background: var(--primary); color:var(--color-on-primary); text-decoration: none;
             padding: 6px 10px; border-radius: var(--radius, 6px); font-size: 12px; font-weight: 600;
             white-space: nowrap; flex-shrink: 0; border: 1px solid var(--primary);
         }
@@ -71,7 +71,7 @@
         }
         #end-card .muted { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
         #end-card a {
-            display: inline-block; background: var(--primary); color: var(--color-white, #fff); text-decoration: none;
+            display: inline-block; background: var(--primary); color:var(--color-on-primary); text-decoration: none;
             padding: 10px 18px; border-radius: var(--radius, 6px); font-weight: 600; max-width: 100%;
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box;
         }
@@ -159,7 +159,7 @@
             flex-shrink: 0;
             transition: background 0.2s, color 0.2s;
         }
-        button.topbar-btn:hover { background: var(--primary) !important; color: white !important; }
+        button.topbar-btn:hover { background: var(--primary) !important; color:var(--color-on-primary) !important; }
 
         #reader {
             margin-top: 52px;
@@ -269,7 +269,7 @@
         }
         #page-controls button:hover {
             background: var(--primary) !important;
-            color: white !important;
+            color:var(--color-on-primary) !important;
         }
         #page-controls button:disabled { opacity: 0.35; cursor: not-allowed; }
 
@@ -528,7 +528,7 @@
         } catch (err) {
             console.error('[ComicReader] Fatal:', err);
             if (err.message && err.message.includes('503')) {
-                showFatalError('Nomad is still indexing. Try again in a moment.');
+                showFatalError(NOMAD_NAME + ' is still indexing. Try again in a moment.');
             } else {
                 showFatalError("Couldn't open this comic: " + (err.message || err));
             }

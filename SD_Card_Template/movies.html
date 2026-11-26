@@ -9,19 +9,18 @@
 <title>Nomad • Movies</title>
 <link rel="stylesheet" href="/assets/plyr.css" />
 <link rel="stylesheet" href="/master.css">
-<script src="/theme-boot.js?v=5"></script>
+<script src="/theme-boot.js?v=10"></script>
 <script src="/nomad-icons.js?v=1"></script>
-<script src="/assets/nomad-marks.js?v=1"></script>
-<script src="/nomad-utils.js?v=52"></script>
+<script src="/assets/nomad-marks.js?v=2"></script>
+<script src="/nomad-utils.js?v=55"></script>
 <script>document.addEventListener('DOMContentLoaded', () => NomadPlyr.ready());</script>
 <script src="/assets/plyr.min.js"></script>
-<script src="/theme-manager.js?v=5"></script>
+<script src="/theme-manager.js?v=7"></script>
 
 <style>
   /* Functional CSS: Movies-specific layout and Plyr.js customization */
   :root{
     --card-gap:1rem; /* used in JS for calculations */
-    --header-height:68px; /* fallback used by CSS; JS will set exact top */
   }
 
   body{display:flex;flex-direction:column;min-height:100vh}
@@ -50,7 +49,7 @@
   }
   .toolbar input[type="search"]{flex:1 1 220px;padding:.5rem .75rem;border:1px solid var(--line);border-radius:var(--radius);font-size:0.95rem;background:var(--card);color:var(--text)}
   .toolbar select, .toolbar .view-btn{padding:.48rem .7rem;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:var(--radius);font-size:0.9rem;cursor:pointer}
-  .view-btn.active{background:var(--primary);color:var(--color-white);border-color:var(--primary-dark);}
+  .view-btn.active{background:var(--primary);color:var(--color-on-primary);border-color:var(--primary-dark);}
 
   main{flex:1;display:flex;flex-direction:column;max-width:1200px;width:100%;margin:0 auto;padding:1rem}
   .grid-wrapper{flex:1;overflow-y:auto;padding-bottom:12px}
@@ -116,7 +115,7 @@
   .modal button { width:100%; font-weight:600; }
   .modal button:not(.cancel):not(.secondary) {
     background:var(--primary);
-    color:var(--color-white);
+    color:var(--color-on-primary);
   }
   /* resume = outlined accent, download/cancel = outlined muted. tokens flip for dark on their own */
   .modal button.secondary { background:transparent; color:var(--primary); border:1px solid var(--primary); }
@@ -145,7 +144,7 @@
     border-radius:var(--radius);
     cursor:pointer;
     background:var(--primary);
-    color:var(--color-white);
+    color:var(--color-on-primary);
     transition:filter .18s ease;
   }
   .video-modal-content .close-btn:hover { filter:brightness(0.96); }
@@ -184,9 +183,14 @@
 </style>
 </head>
 <body data-page="movies">
-  <header>
-    <h1>Movies</h1>
-    <a class="back-btn" href="/menu">← Back to Menu</a>
+  <header class="nx-header">
+    <a class="nx-back" href="/menu" aria-label="Back to the menu" title="Back to the menu"><span class="nx-ic nx-ic-back" aria-hidden="true"></span><span class="nx-back-text">Menu</span></a>
+    <span class="nx-logo" aria-hidden="true"><img src="/Logo.png" alt="" width="18" height="24"></span>
+    <div class="nx-titles"><span class="nx-name" data-brand></span><h1 class="nx-title">Movies</h1></div>
+    <div class="nx-actions">
+      <button type="button" class="nx-btn" data-nomad="theme" aria-label="Dark mode" aria-pressed="false" title="Light or dark"><span class="nx-ic nx-ic-sun" aria-hidden="true"></span><span class="nx-ic nx-ic-moon" aria-hidden="true"></span></button>
+      <button type="button" class="nx-btn" data-nomad="settings" aria-label="Appearance and settings" aria-haspopup="dialog" title="Appearance and settings"><span class="nx-ic nx-ic-gear" aria-hidden="true"></span></button>
+    </div>
   </header>
 
   <div class="toolbar" role="region" aria-label="toolbar">
@@ -251,15 +255,6 @@ function applyThemeFlag(dark){
   if(dark) document.body.classList.add('dark');
   else document.body.classList.remove('dark');
 
-  // Keep search readable: enforce white bg + black text (menu wants this behavior)
-  const search = document.querySelector('.search-input');
-  if(search){
-    try {
-      search.style.background = '#fff';
-      search.style.color = '#000';
-    } catch(e){ /* ignore style errors */ }
-  }
-
   // Resume badges - same style for both themes
   document.querySelectorAll('.badge-resume').forEach(b => {
     b.style.background = 'rgba(0,0,0,0.6)';
@@ -271,18 +266,7 @@ function applyThemeFlag(dark){
 })();
 window.addEventListener('nomad-dark', (ev) => applyThemeFlag(ev.detail));
 
-// Keep pages/tabs in sync when menu toggles the key
-window.addEventListener('storage', (ev) => {
-  if(ev.key === THEME_KEY){
-    const dark = ev.newValue === 'true';
-    applyThemeFlag(dark);
-  }
-});
-// optional helper for local toggles
-function toggleThemeLocal(){
-  const isDark = document.body.classList.toggle('dark');
-  try { NomadPrefs.setRaw(THEME_KEY, isDark ? 'true' : 'false'); }catch(e){}
-}
+// another tab changing the theme reaches this page as nomad-dark too (theme-boot.js)
 
 /* State */
 let movies = [];      // list of {name, rawName, cover, path, dir, sz, mt, subtitles}
@@ -889,7 +873,7 @@ function setMediaSession(movie){
   if(!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
   try {
     navigator.mediaSession.metadata = movie ? new MediaMetadata({
-      title: movie.name || '', artist: 'Nomad',
+      title: movie.name || '', artist: NOMAD_NAME,
       artwork: movie.cover ? [{ src: movie.cover }] : []
     }) : null;
   } catch(e){ console.warn('mediaSession', e); }

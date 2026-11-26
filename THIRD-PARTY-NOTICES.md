@@ -36,9 +36,9 @@ sit with Nomad's GPL.
 | File | Project | Licence |
 |---|---|---|
 | `jquery.min.js` | jQuery 3.6.0 | MIT |
-| `epub.min.js` | [epub.js](https://github.com/futurepress/epub.js) | BSD-2-Clause |
+| `epub.min.js` | [epub.js](https://github.com/futurepress/epub.js) 0.3.x (pre-0.3.89); Nomad's own `nomad-epub-guard.js` cleans each chapter it shows | BSD-2-Clause |
 | `jszip.min.js` | JSZip 3.10.1 | MIT (dual MIT / GPL-3.0; used under MIT) |
-| `pdf.min.js`, `pdf.worker.min.js` | [PDF.js](https://github.com/mozilla/pdf.js), Mozilla Foundation | Apache-2.0 |
+| `pdf.min.js`, `pdf.worker.min.js` | [PDF.js](https://github.com/mozilla/pdf.js) 3.11.174 (build/, modern), Mozilla Foundation; run with `isEvalSupported: false` | Apache-2.0 |
 | `plyr.min.js`, `plyr.css`, `plyr.svg` | [Plyr](https://github.com/sampotts/plyr) | MIT |
 | `leaflet/` | Leaflet 1.9.4 | BSD-2-Clause |
 | `leaflet/protomaps-leaflet.js` | [protomaps-leaflet](https://github.com/protomaps/protomaps-leaflet) 5.1.0 | BSD-3-Clause |

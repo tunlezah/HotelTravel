@@ -1,0 +1,747 @@
+#!/usr/bin/env python3
+"""
+Add offline translation to a Nomad card.
+
+Nomad's Translate page runs entirely in the browser of whoever connects to it,
+so nothing is installed on the device itself. This tool puts the right files in
+/Translate on the card: the small browser runtime (once) and one folder per
+language model.
+
+Two way is the default. Asking for Spanish gets you English into Spanish and
+Spanish into English.
+
+Sizes are per language pair, roughly 115 MB each way. That is what a phone
+copies over WiFi the first time it uses that pair, not every time. Bundles go
+further: one ~115 MB model covers all the Romance languages.
+
+    ./translate_packs.py                      pick from a menu
+    ./translate_packs.py --list               show packs and sizes, install nothing
+    ./translate_packs.py --add spanish french
+    ./translate_packs.py --add world -o /media/you/NOMAD -y
+    ./translate_packs.py --remove spanish
+
+Everything it downloads is pinned (plan 6.4 §4.3.4). These files end up in /Translate, and
+the Translate page runs them as scripts in Nomad's own origin on every phone, so a changed
+file would be a changed Nomad. translate_pins.json, beside this file, lists the runtime's
+exact URLs and each model's Hugging Face commit ("rev"), with the size and sha256 of every
+file. Downloads use resolve/<rev>/, never resolve/main/. A file is checked before it is put
+in place; on a mismatch its .part is deleted and that pack fails. A model with no pin is
+refused, not fetched unchecked. dev/pin_translate.py (maintainer only) writes the pins.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import textwrap
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import nomad_common as nc
+
+HF = "https://huggingface.co"
+# The browser runtime, taken straight from the published npm package.
+RUNTIME_BASE = "https://unpkg.com/@xenova/transformers@2.17.2/dist"
+RUNTIME_FILES = [
+    # the library itself
+    "transformers.min.js",
+    # SIMD build, no threads: Nomad is served over plain http, which is not a
+    # secure context, so SharedArrayBuffer (and the threaded build) is absent
+    "ort-wasm-simd.wasm",
+    # fallback for the rare browser without SIMD; only fetched if needed
+    "ort-wasm.wasm",
+]
+
+# Only the files transformers.js actually loads. Anything else in the model
+# repo wastes card space and minutes over Nomad's WiFi.
+MODEL_FILES = ["config.json", "tokenizer.json", "tokenizer_config.json",
+               "generation_config.json"]
+ONNX_FILES = ["onnx/encoder_model_quantized.onnx",
+              "onnx/decoder_model_merged_quantized.onnx"]
+OPTIONAL_MODEL_FILES = {"generation_config.json"}      # absent on some repos
+
+PINS_FILE = Path(__file__).resolve().parent / "translate_pins.json"
+
+LANG_NAMES = {
+    "en": "English", "es": "Spanish", "fr": "French", "de": "German",
+    "it": "Italian", "pt": "Portuguese", "ro": "Romanian", "ca": "Catalan",
+    "gl": "Galician", "oc": "Occitan", "la": "Latin",
+    "ru": "Russian", "uk": "Ukrainian", "pl": "Polish", "cs": "Czech",
+    "zh": "Chinese", "ja": "Japanese", "ko": "Korean", "vi": "Vietnamese",
+    "id": "Indonesian", "hi": "Hindi", "ar": "Arabic", "he": "Hebrew",
+    "nl": "Dutch", "sv": "Swedish", "da": "Danish", "no": "Norwegian",
+    "fi": "Finnish", "el": "Greek", "tr": "Turkish", "th": "Thai",
+    "hu": "Hungarian", "bg": "Bulgarian", "mul": "Any other language",
+}
+
+# opus-mt-en-mul is multi target but wants 3 letter ISO 639-3 tokens
+# (>>spa<<, >>deu<<), unlike the Romance bundle which uses 2 letter ones.
+# Without the right token it answers in an arbitrary language, so this mapping
+# rides along in the manifest and the page applies it at translation time.
+EN_MUL_TARGETS = {
+    "es": "spa", "fr": "fra", "de": "deu", "it": "ita", "pt": "por",
+    "ru": "rus", "zh": "zho", "ja": "jpn", "ar": "ara", "hi": "hin",
+    "nl": "nld", "sv": "swe", "pl": "pol", "tr": "tur", "vi": "vie",
+    "id": "ind", "el": "ell", "he": "heb", "th": "tha", "uk": "ukr",
+    "cs": "ces", "da": "dan", "fi": "fin", "ro": "ron", "hu": "hun",
+    "bg": "bul",
+}
+
+ROMANCE = ["es", "fr", "it", "pt", "ro", "ca", "gl", "oc", "la"]
+
+# A pack is one model folder. Rows are (repo, from, to[, prefix map]); a `to`
+# with more than one entry means the model is multi target.
+CATALOG: dict[str, list[tuple]] = {
+    "spanish":    [("Xenova/opus-mt-en-es", ["en"], ["es"]),
+                   ("Xenova/opus-mt-es-en", ["es"], ["en"])],
+    "french":     [("Xenova/opus-mt-en-fr", ["en"], ["fr"]),
+                   ("Xenova/opus-mt-fr-en", ["fr"], ["en"])],
+    "german":     [("Xenova/opus-mt-en-de", ["en"], ["de"]),
+                   ("Xenova/opus-mt-de-en", ["de"], ["en"])],
+    "italian":    [("Xenova/opus-mt-en-it", ["en"], ["it"]),
+                   ("Xenova/opus-mt-it-en", ["it"], ["en"])],
+    "russian":    [("Xenova/opus-mt-en-ru", ["en"], ["ru"]),
+                   ("Xenova/opus-mt-ru-en", ["ru"], ["en"])],
+    "chinese":    [("Xenova/opus-mt-en-zh", ["en"], ["zh"]),
+                   ("Xenova/opus-mt-zh-en", ["zh"], ["en"])],
+    "arabic":     [("Xenova/opus-mt-en-ar", ["en"], ["ar"]),
+                   ("Xenova/opus-mt-ar-en", ["ar"], ["en"])],
+    "hindi":      [("Xenova/opus-mt-en-hi", ["en"], ["hi"]),
+                   ("Xenova/opus-mt-hi-en", ["hi"], ["en"])],
+    "dutch":      [("Xenova/opus-mt-en-nl", ["en"], ["nl"]),
+                   ("Xenova/opus-mt-nl-en", ["nl"], ["en"])],
+    "swedish":    [("Xenova/opus-mt-en-sv", ["en"], ["sv"]),
+                   ("Xenova/opus-mt-sv-en", ["sv"], ["en"])],
+    "ukrainian":  [("Xenova/opus-mt-en-uk", ["en"], ["uk"]),
+                   ("Xenova/opus-mt-uk-en", ["uk"], ["en"])],
+    "vietnamese": [("Xenova/opus-mt-en-vi", ["en"], ["vi"]),
+                   ("Xenova/opus-mt-vi-en", ["vi"], ["en"])],
+    "indonesian": [("Xenova/opus-mt-en-id", ["en"], ["id"]),
+                   ("Xenova/opus-mt-id-en", ["id"], ["en"])],
+    "japanese":   [("Xenova/opus-mt-en-jap", ["en"], ["ja"]),
+                   ("Xenova/opus-mt-ja-en", ["ja"], ["en"])],
+    # into English only: no English to X build exists for these
+    "korean":     [("Xenova/opus-mt-ko-en", ["ko"], ["en"])],
+    "polish":     [("Xenova/opus-mt-pl-en", ["pl"], ["en"])],
+    "turkish":    [("Xenova/opus-mt-tr-en", ["tr"], ["en"])],
+    # bundles: one model, many languages
+    "romance":    [("Xenova/opus-mt-en-ROMANCE", ["en"], ROMANCE),
+                   ("Xenova/opus-mt-ROMANCE-en", ROMANCE, ["en"])],
+    "everything": [("Xenova/opus-mt-mul-en", ["mul"], ["en"]),
+                   ("Xenova/opus-mt-en-mul", ["en"], list(EN_MUL_TARGETS),
+                    EN_MUL_TARGETS)],
+}
+
+# Collections are just lists of the packs above.
+COLLECTIONS = {
+    "starter":  ["spanish", "french"],
+    "asia":     ["chinese", "japanese", "korean", "hindi", "vietnamese",
+                 "indonesian"],
+    "traveler": ["spanish", "french", "german", "italian", "chinese",
+                 "japanese", "arabic", "russian"],
+    "europe":   ["spanish", "french", "german", "italian", "dutch", "swedish",
+                 "polish", "ukrainian", "russian"],
+    "world":    ["spanish", "french", "german", "italian", "dutch", "swedish",
+                 "russian", "ukrainian", "polish", "chinese", "japanese",
+                 "korean", "turkish", "arabic", "hindi", "vietnamese",
+                 "indonesian", "romance", "everything"],
+}
+
+NOTES = {
+    "romance": "One model each way for Spanish, French, Italian, Portuguese "
+               "and Romanian. Much smaller than separate packs, but a bit "
+               "less accurate.",
+    "everything": "Covers a lot of languages, but the translations are noticeably worse.",
+    "korean": "Korean into English only. There is no English into Korean build.",
+    "polish": "Polish into English only. There is no English into Polish build.",
+    "turkish": "Turkish into English only. There is no English into Turkish build.",
+    "japanese": "Japanese into English is good. English into Japanese is weaker.",
+}
+
+# menu order
+COLLECTION_ORDER = ["starter", "asia", "traveler", "europe", "world"]
+PACK_ORDER = ["spanish", "french", "german", "italian",
+              "dutch", "swedish", "russian", "ukrainian", "polish", "chinese",
+              "japanese", "korean", "turkish", "arabic", "hindi", "vietnamese",
+              "indonesian", "romance", "everything"]
+PACK_ORDER = [p for p in PACK_ORDER if p in CATALOG]
+
+
+# catalog helpers
+
+def entries(name: str) -> list[tuple]:
+    """CATALOG rows as (repo, from, to, prefix_map)."""
+    out = []
+    for row in CATALOG[name]:
+        out.append((row[0], row[1], row[2], row[3] if len(row) > 3 else None))
+    return out
+
+
+def expand(names: list[str]) -> list[str]:
+    """Turn collection names into the individual packs they stand for."""
+    out: list[str] = []
+    for n in names:
+        n = n.lower()
+        if n in COLLECTIONS:
+            out.extend(COLLECTIONS[n])
+        elif n in CATALOG:
+            out.append(n)
+        else:
+            raise KeyError(n)
+    seen, uniq = set(), []
+    for n in out:
+        if n not in seen:
+            seen.add(n)
+            uniq.append(n)
+    return uniq
+
+
+# pins
+
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_REV = re.compile(r"^[0-9a-f]{40}$")
+_pins: dict | None = None
+
+
+def _pin_ok(p) -> bool:
+    return (isinstance(p, dict) and isinstance(p.get("sha256"), str) and bool(_SHA256.match(p["sha256"]))
+            and isinstance(p.get("size"), int) and not isinstance(p["size"], bool) and p["size"] >= 0)
+
+
+def load_pins(path: Path | None = None) -> dict:
+    """translate_pins.json as {"runtime": {name: pin}, "models": {repo: {rev, files}},
+    "unusable": {repo: why}}, keeping only well-formed entries. A missing or broken file
+    gives empty lists, so everything is refused: no pin, no download (fail closed)."""
+    global _pins
+    if path is None and _pins is not None:
+        return _pins
+    out = {"runtime": {}, "models": {}, "unusable": {}}
+    try:
+        raw = json.loads((path or PINS_FILE).read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or raw.get("format") != 1:
+            raise ValueError("not format 1")
+    except (OSError, ValueError) as e:
+        print(nc.c("1;31", f"  translate_pins.json is missing or damaged ({e}), so nothing can be "
+                           f"downloaded. Download the tools again."))
+        raw = {}
+    for name, p in (raw.get("runtime") or {}).items():
+        if name in RUNTIME_FILES and _pin_ok(p) and isinstance(p.get("url"), str) \
+                and p["url"].startswith("https://"):
+            out["runtime"][name] = p
+    for repo, m in (raw.get("models") or {}).items():
+        if not isinstance(m, dict) or not isinstance(m.get("rev"), str) or not _REV.match(m["rev"]):
+            continue
+        files = m.get("files")
+        if not isinstance(files, dict):
+            continue
+        files = {k: v for k, v in files.items() if k in MODEL_FILES + ONNX_FILES and _pin_ok(v)}
+        # every file the page needs must be pinned, or the model is no use
+        if all(f in files for f in MODEL_FILES + ONNX_FILES if f not in OPTIONAL_MODEL_FILES):
+            out["models"][repo] = {"rev": m["rev"], "files": files}
+    for repo, why in (raw.get("unusable") or {}).items():
+        if repo not in out["models"]:
+            out["unusable"][repo] = str(why)
+    if path is None:
+        _pins = out
+    return out
+
+
+def repo_size(repo: str) -> int | None:
+    """Bytes of just the files we ship, from the pins. None if the model isn't pinned or
+    has no usable build; either way it won't be downloaded."""
+    m = load_pins()["models"].get(repo)
+    return sum(f["size"] for f in m["files"].values()) if m else None
+
+
+def pack_total(name: str) -> tuple[int, set[str], bool]:
+    """(bytes, languages covered, translates both ways).
+
+    "Both ways" is about direction. Korean only has a Korean into English model,
+    so it is one way even though that model downloads fine.
+    """
+    total, langs = 0, set()
+    into_en, from_en = set(), set()
+    for repo, src, dst, _ in entries(name):
+        if repo_size(repo) is None:
+            continue
+        total += repo_size(repo)
+        langs |= set(src) | set(dst)
+        if "en" in dst:
+            into_en |= set(src) - {"en"}
+        if "en" in src:
+            from_en |= set(dst) - {"en"}
+    # Both ways means into English and back out again. The two sides don't have
+    # to cover the same languages: the "everything" bundle takes almost anything
+    # into English and sends English back out to 26 languages, and that counts.
+    two_way = bool(into_en) and bool(from_en)
+    return total, langs, two_way
+
+
+def covers(langs: set[str], width: int = 34) -> str:
+    names = [LANG_NAMES.get(c, c) for c in sorted(langs) if c not in ("en", "mul")]
+    s = ", ".join(names)
+    return s if len(s) <= width else s[:width - 3] + "..."
+
+
+# card layout
+
+def card_paths(card: str) -> tuple[Path, Path, Path]:
+    root = Path(card) / "Translate"
+    return root, root / "models", root / "manifest.json"
+
+
+def load_manifest(path: Path) -> dict:
+    if path.exists():
+        try:
+            return json.loads(path.read_text())
+        except Exception:
+            pass
+    return {"version": 2, "engine": "transformers.js@2.17.2", "names": {}, "packs": []}
+
+
+def write_manifest(path: Path, man: dict) -> None:
+    used: set[str] = set()
+    for p in man["packs"]:
+        used |= set(p["from"]) | set(p["to"])
+    man["names"] = {c: LANG_NAMES.get(c, c) for c in sorted(used)}
+    man["packs"].sort(key=lambda p: p["id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(man, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def dir_size(path: Path) -> int:
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+
+
+# downloading
+
+def fetch(url: str, dest: Path, log: nc.Progress,
+          label: str, done_before: int, grand_total: int, pin: dict) -> int:
+    """Download one file, reporting progress against the whole job.
+
+    It lands in dest + ".part" first and is hashed on the way. Only bytes with the pinned
+    size and sha256 are renamed into place. Anything else (wrong bytes, too many, too few, a
+    failed connection) deletes the .part and raises, so nothing unchecked is left behind."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    h = hashlib.sha256()
+    got = 0
+    try:
+        with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as f:
+            while True:
+                chunk = r.read(262144)
+                if not chunk:
+                    break
+                got += len(chunk)
+                if got > pin["size"]:
+                    raise RuntimeError(f"{dest.name} is bigger than its pinned {pin['size']} bytes, "
+                                       f"so it wasn't installed")
+                h.update(chunk)
+                f.write(chunk)
+                if grand_total:
+                    pct = (done_before + got) * 100.0 / grand_total
+                    log.pct(pct, f"{label}  {nc.human(done_before + got)} of "
+                                 f"{nc.human(grand_total)}")
+        if got != pin["size"] or h.hexdigest() != pin["sha256"]:
+            raise RuntimeError(f"{dest.name} doesn't match its pinned sha256, so it wasn't installed. "
+                               f"The download was damaged or the file changed")
+    except urllib.error.HTTPError as e:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError(f"couldn't download {url} ({e})") from e
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    os.replace(tmp, dest)
+    return got
+
+
+def matches_pin(path: Path, pin: dict) -> bool:
+    """True if the file at path has the pinned size and sha256."""
+    try:
+        if not path.is_file() or path.stat().st_size != pin["size"]:
+            return False
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest() == pin["sha256"]
+    except OSError:
+        return False
+
+
+def ensure_runtime(root: Path, log: nc.Progress) -> None:
+    """Put the browser runtime on the card. Once per card, shared by all packs. A copy
+    already there is kept only if it matches the pins (about 20 MB to hash)."""
+    rt = root / "runtime"
+    pins = load_pins()["runtime"]
+    unpinned = [f for f in RUNTIME_FILES if f not in pins]
+    if unpinned:
+        raise RuntimeError(f"translate_pins.json has no pin for {', '.join(unpinned)}, so the "
+                           f"Translate page files can't be checked. Download the tools again")
+    missing = [f for f in RUNTIME_FILES if not matches_pin(rt / f, pins[f])]
+    if not missing:
+        return
+    log.step("Translate page files")
+    log(nc.c("2", "  the small bit that runs translation in the phone's browser (only needed once)"))
+    for f in missing:
+        fetch(pins[f]["url"], rt / f, log, f, 0, 0, pins[f])
+        log(f"  {f}  {nc.human((rt / f).stat().st_size)}")
+    log.done()
+
+
+def fetch_model(repo: str, models: Path, log: nc.Progress,
+                done_before: int, grand_total: int) -> tuple[int, int]:
+    """Download one model folder at its pinned commit. Returns (bytes on disk, bytes
+    transferred). A model with no pin raises: it is refused, not fetched unchecked."""
+    pin = load_pins()["models"].get(repo)
+    if not pin:
+        raise RuntimeError(f"{repo} has no pin in translate_pins.json, so it was refused")
+    dest = models.joinpath(*repo.split("/"))
+    moved = 0
+    for rel in MODEL_FILES + ONNX_FILES:
+        if rel not in pin["files"]:                # generation_config.json is absent on some repos
+            continue
+        moved += fetch(f"{HF}/{repo}/resolve/{pin['rev']}/{rel}", dest / rel, log,
+                       repo.split("/")[-1], done_before + moved, grand_total, pin["files"][rel])
+    return dir_size(dest), moved
+
+
+# the interactive menu
+
+def show_menu(installed: set[str]) -> None:
+    mark = lambda name: nc.c("1;33", " ✓ on card") if all(
+        repo.split("/")[-1] in installed for repo, _, _, _ in entries(name)) else ""
+
+    print(nc.c("1", "\nCollections") + nc.c("2", "  (several languages at once)"))
+    for i, name in enumerate(COLLECTION_ORDER, 1):
+        total, langs = 0, set()
+        for sub in COLLECTIONS[name]:
+            t, l, _ = pack_total(sub)
+            total += t
+            langs |= l
+        n = len([c for c in langs if c not in ("en", "mul")])
+        print(f"  {i:>2}. {nc.c('1', name):<22} {nc.human(total):>9}   "
+              f"{n} languages")
+        print(nc.c("2", textwrap.fill(", ".join(p.title() for p in COLLECTIONS[name]),
+                                      74, initial_indent=" " * 8,
+                                      subsequent_indent=" " * 8)))
+
+    print(nc.c("1", "\nSingle languages") + nc.c("2", "  (both ways unless it says otherwise)"))
+    base = len(COLLECTION_ORDER)
+    for j, name in enumerate(PACK_ORDER, base + 1):
+        total, langs, ok = pack_total(name)
+        if total == 0:
+            continue
+        note = "" if ok else nc.c("2", "  one direction only")
+        print(f"  {j:>2}. {nc.c('1', name):<22} {nc.human(total):>9}   "
+              f"{covers(langs)}{note}{mark(name)}")
+        if name in NOTES and name in ("romance", "everything"):
+            print(nc.c("2", f"        {NOTES[name]}"))
+
+
+def menu_names() -> list[str]:
+    return COLLECTION_ORDER + PACK_ORDER
+
+
+def ask_selection() -> list[str] | None:
+    names = menu_names()
+    print(nc.c("1", "\nWhich would you like?"))
+    print(nc.c("2", "  numbers with commas between them, like 1,7,9"))
+    print(nc.c("2", "  or a name like spanish, or 'all' for everything"))
+    while True:
+        raw = input("Choose (0 to cancel): ").strip().lower()
+        if raw in ("0", "", "q", "cancel"):
+            return None
+        if raw == "all":
+            return list(CATALOG)
+        picked: list[str] = []
+        bad = None
+        for part in (p.strip() for p in raw.replace(" ", ",").split(",") if p.strip()):
+            if part.isdigit() and 1 <= int(part) <= len(names):
+                picked.append(names[int(part) - 1])
+            elif part in CATALOG or part in COLLECTIONS:
+                picked.append(part)
+            else:
+                bad = part
+                break
+        if bad:
+            print(f"  don't know '{bad}'. Use the numbers above, a name, or 'all'.")
+            continue
+        if not picked:
+            print("  nothing picked.")
+            continue
+        return picked
+
+
+# the tool
+
+def run(dest: str | None = None, add: list[str] | None = None,
+        remove: list[str] | None = None, list_only: bool = False,
+        assume_yes: bool = False) -> int:
+    """Interactive language pack installer. Keyword args skip the prompts."""
+    nc.banner("Translation languages")
+
+    if list_only:
+        show_menu(set())
+        print(nc.c("2", "\nSizes are how much card space they take. Each phone only copies the"))
+        print(nc.c("2", "language it uses, about 115 MB each way, and keeps it after that."))
+        return 0
+
+    dest = nc.choose_card(dest, prompt="Which card are we adding languages to?")
+    if not dest:
+        print("Cancelled.")
+        return 1
+    root, models, manifest_path = card_paths(dest)
+
+    # The page itself ships with the card frontend, not with this tool.
+    if not (Path(dest) / "translate.html").exists():
+        print(nc.c("1;31", "\n  note: translate.html isn't on this card yet."))
+        print(nc.c("1;31", "  The languages will still go on fine, but the Translate page"))
+        print(nc.c("1;31", "  won't show up until the card's Nomad files are updated."))
+
+    man = load_manifest(manifest_path)
+    installed = {p["id"] for p in man["packs"]}
+    if installed:
+        have = sum(p["bytes"] for p in man["packs"])
+        print(f"\nAlready on this card: {nc.c('1', str(len(installed)))} models, "
+              f"{nc.human(have)}")
+
+    if remove:
+        try:
+            wanted = expand(remove)
+        except KeyError as e:
+            print(nc.c("1;31", f"There's no pack called {e}."))
+            return 1
+        for name in wanted:
+            for repo, _, _, _ in entries(name):
+                pid = repo.split("/")[-1]
+                d = models.joinpath(*repo.split("/"))
+                if d.is_dir():
+                    shutil.rmtree(d)
+                    print(f"  removed {pid}")
+                man["packs"] = [p for p in man["packs"] if p["id"] != pid]
+        write_manifest(manifest_path, man)
+        summarize(man)
+        return 0
+
+    if add:
+        try:
+            wanted = expand(add)
+        except KeyError as e:
+            print(nc.c("1;31", f"There's no pack called {e}. Use --list to see them."))
+            return 1
+    else:
+        show_menu(installed)
+        picked = ask_selection()
+        if not picked:
+            print("Cancelled.")
+            return 1
+        wanted = expand(picked)
+
+    # plan: what's new, how big, does it fit
+    todo: list[tuple[str, list, list, dict | None]] = []
+    skipped, unavailable, unpinned = [], [], []
+    pins = load_pins()
+    for name in wanted:
+        for repo, src, dst, pmap in entries(name):
+            pid = repo.split("/")[-1]
+            if pid in installed:
+                skipped.append(pid)
+                continue
+            if repo in pins["unusable"]:
+                unavailable.append(repo)
+                continue
+            if repo not in pins["models"]:            # fail closed (plan 6.4, decision O6)
+                unpinned.append(repo)
+                continue
+            todo.append((repo, src, dst, pmap))
+
+    if skipped:
+        print(nc.c("2", f"\n  already on the card, skipping: {len(skipped)} model(s)"))
+    if unavailable:
+        print(nc.c("2", f"  no usable build of these, skipping: {', '.join(unavailable)}"))
+    if unpinned:
+        print(nc.c("1;31", f"  refused, as these tools have no pinned hash for them: {', '.join(unpinned)}"))
+        print(nc.c("1;31", "  The tools only install files whose sha256 they know. Download the newest"))
+        print(nc.c("1;31", "  tools; if it's still refused, that language isn't pinned yet."))
+    if not todo:
+        if unpinned:
+            return 1
+        print(nc.c("1", "\nNothing left to do, everything you picked is already there."))
+        summarize(man)
+        return 0
+
+    grand_total = sum(repo_size(r) or 0 for r, _, _, _ in todo)
+    langs: set[str] = set()
+    for _, src, dst, _ in todo:
+        langs |= set(src) | set(dst)
+
+    print(nc.c("1", f"\nTo download: {len(todo)} model(s), {nc.human(grand_total)}"))
+    print(f"  languages: {covers(langs, 60)}")
+    print(f"  going to: {nc.c('1', str(root))}")
+    try:
+        free = shutil.disk_usage(dest).free
+        print(f"  free space: {nc.human(free)}")
+        if free < grand_total * 1.05:
+            print(nc.c("1;31", "  warning: the card may not have room for this."))
+            if free < grand_total:
+                print(nc.c("1;31", "  It almost certainly doesn't. Free up some space or pick fewer."))
+    except OSError:
+        pass
+
+    if not assume_yes:
+        if input("\nDownload these now? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Cancelled.")
+            return 1
+
+    # do it
+    log = nc.Progress()
+    log.plan(["Translate page files", "languages", "finish up"])
+    try:
+        ensure_runtime(root, log)
+        log.step(f"Downloading {len(todo)} model(s), {nc.human(grand_total)}")
+        moved = 0
+        for repo, src, dst, pmap in todo:
+            size, got = fetch_model(repo, models, log, moved, grand_total)
+            moved += got
+            pid = repo.split("/")[-1]
+            man["packs"] = [p for p in man["packs"] if p["id"] != pid]
+            man["packs"].append({
+                "id": pid, "model": repo, "from": src, "to": dst,
+                "bytes": size,
+                "targetPrefix": len(dst) > 1,
+                "prefixMap": pmap or None,
+                "license": "CC-BY-4.0", "source": "Helsinki-NLP OPUS-MT",
+            })
+            # Written after every model. The world collection is several
+            # gigabytes, and if the last one failed the bookkeeping would be
+            # lost and everything fetched again.
+            write_manifest(manifest_path, man)
+            log.done()
+            log(f"  {nc.c('1', pid):<34} {nc.human(size)}")
+    except KeyboardInterrupt:
+        log.done()
+        write_manifest(manifest_path, man)
+        print(nc.c("1;31", "\n  Stopped. What finished is kept, run this again to carry on."))
+        return 130
+    except Exception as exc:
+        log.done()
+        write_manifest(manifest_path, man)
+        print(nc.c("1;31", f"\n  Failed: {exc}"))
+        print(nc.c("2", "  What finished is kept. Run this again to get the rest."))
+        return 1
+    log.done()
+
+    summarize(man)
+    print(nc.c("2", "\nEject the card safely, then open Translate on Nomad."))
+    nc.hidden_page_note(dest, "translate", "Translate")
+    return 1 if unpinned else 0
+
+
+def summarize(man: dict) -> None:
+    """What a user can actually pick in the Translate page now."""
+    if not man["packs"]:
+        print(nc.c("1", "\nNo language packs on this card."))
+        return
+    total = sum(p["bytes"] for p in man["packs"])
+    print(nc.c("1", f"\nOn the card: {len(man['packs'])} models, {nc.human(total)}"))
+
+    pairs = set()
+    for p in man["packs"]:
+        for a in p["from"]:
+            for b in p["to"]:
+                if a != b:
+                    pairs.add((a, b))
+    two_way = sorted({tuple(sorted(x)) for x in pairs if (x[1], x[0]) in pairs})
+    one_way = sorted(x for x in pairs if (x[1], x[0]) not in pairs)
+    name = lambda c: LANG_NAMES.get(c, c)
+    if two_way:
+        print("  both directions: " + ", ".join(
+            f"{name(a)} and {name(b)}" for a, b in two_way))
+    if one_way:
+        print("  one direction:   " + ", ".join(
+            f"{name(a)} to {name(b)}" for a, b in one_way))
+
+
+def rebuild(dest: str | None = None) -> int:
+    """Rewrite the manifest from the models already on a card.
+
+    Re-derives every entry from the current catalog without downloading
+    anything, which repairs a card written by an older version of this tool.
+    """
+    nc.banner("Repair the language list")
+    dest = nc.choose_card(dest, prompt="Which card?")
+    if not dest:
+        return 1
+    root, models, manifest_path = card_paths(dest)
+    if not models.is_dir():
+        print(nc.c("1;31", f"No language models on that card ({models})"))
+        return 1
+
+    known = {}
+    for name in CATALOG:
+        for repo, src, dst, pmap in entries(name):
+            known[repo] = (src, dst, pmap)
+
+    packs, unknown = [], []
+    for owner in sorted(p for p in models.iterdir() if p.is_dir()):
+        for mdl in sorted(p for p in owner.iterdir() if p.is_dir()):
+            repo = f"{owner.name}/{mdl.name}"
+            if repo not in known:
+                unknown.append(repo)
+                continue
+            src, dst, pmap = known[repo]
+            packs.append({
+                "id": mdl.name, "model": repo, "from": src, "to": dst,
+                "bytes": dir_size(mdl),
+                "targetPrefix": len(dst) > 1,
+                "prefixMap": pmap or None,
+                "license": "CC-BY-4.0", "source": "Helsinki-NLP OPUS-MT",
+            })
+
+    man = load_manifest(manifest_path)
+    man["version"] = 2
+    man["packs"] = packs
+    write_manifest(manifest_path, man)
+    print(f"Rebuilt the language list ({manifest_path}) from {len(packs)} models on the card.")
+    if unknown:
+        print(nc.c("2", f"  not ones this tool knows, left alone: {', '.join(unknown)}"))
+    summarize(man)
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="Add language packs for the Translate page to a Nomad card.")
+    ap.add_argument("--list", action="store_true",
+                    help="show the packs and their sizes without downloading anything")
+    ap.add_argument("--add", nargs="+", metavar="PACK",
+                    help="packs or collections to add, like spanish world")
+    ap.add_argument("--remove", nargs="+", metavar="PACK",
+                    help="packs or collections to take off the card")
+    ap.add_argument("--rebuild", action="store_true",
+                    help="fix the language list using the models already on the card")
+    ap.add_argument("-o", "--output", help="where the card is mounted (skips the card picker)")
+    ap.add_argument("-y", "--yes", action="store_true",
+                    help="don't ask before downloading")
+    args = ap.parse_args()
+
+    if args.rebuild:
+        return rebuild(dest=args.output)
+    return run(dest=args.output, add=args.add, remove=args.remove,
+               list_only=args.list, assume_yes=args.yes)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        sys.exit(130)

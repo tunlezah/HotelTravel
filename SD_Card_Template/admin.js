@@ -301,27 +301,11 @@ async function triggerIndexScan() {
 // Theme management
 const THEME_KEY = 'nomad_dark_mode';
 
+// the colours themselves come from the theme (theme-boot.js sets them on <html>)
 function applyThemeFlag(dark) {
   try {
     dark = !!dark;
     document.body.classList.toggle('dark', dark);
-    
-    const root = document.documentElement.style;
-    if (dark) {
-      root.setProperty('--bg', '#121212');
-      root.setProperty('--text', '#e9ecef');
-      root.setProperty('--muted', '#adb5bd');
-      root.setProperty('--card-bg', '#1e1e1e');
-      root.setProperty('--card-border', '#343a40');
-      root.setProperty('--header-text', '#ffffff');
-    } else {
-      root.setProperty('--bg', '#f8f9fa');
-      root.setProperty('--text', '#212529');
-      root.setProperty('--muted', '#6c757d');
-      root.setProperty('--card-bg', '#ffffff');
-      root.setProperty('--card-border', '#dee2e6');
-      root.setProperty('--header-text', '#ffffff');
-    }
   } catch (e) {
     console.warn('applyThemeFlag failed', e);
   }
@@ -338,111 +322,54 @@ if (document.readyState === 'loading') {
   initTheme();
 }
 
+// another tab changing the theme reaches this page as nomad-dark too (theme-boot.js)
 window.addEventListener('nomad-dark', (ev) => applyThemeFlag(ev.detail));
-// Sync theme across tabs
-window.addEventListener('storage', (ev) => {
-  if (ev.key === THEME_KEY) {
-    const dark = ev.newValue === 'true';
-    applyThemeFlag(dark);
-  }
-});
 
-/* SHA-256, HMAC-SHA256 and PBKDF2-HMAC-SHA256 for the admin sign-in, done by hand because
-   crypto.subtle is https-only and Nomad serves plain http. */
-const NomadCrypto = (() => {
-  const K = new Int32Array([
-    0x428a2f98, 0x71374491, -0x4a3f0431, -0x164a245b, 0x3956c25b, 0x59f111f1, -0x6dc07d5c, -0x54e3a12b,
-    -0x27f85568, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, -0x7f214e02, -0x6423f959, -0x3e640e8c,
-    -0x1b64963f, -0x1041b87a, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    -0x67c1aeae, -0x57ce3993, -0x4ffcd838, -0x40a68039, -0x391ff40d, -0x2a586eb9, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, -0x7e3d36d2, -0x6d8dd37b,
-    -0x5d40175f, -0x57e599b5, -0x3db47490, -0x3893ae5d, -0x2e6d17e7, -0x2966f9dc, -0xbf1ca7b, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, -0x7b3787ec, -0x7338fdf8, -0x6f410006, -0x5baf9315, -0x41065c09, -0x398e870e]);
-  const W = new Int32Array(64);
-  function block(H, b, o) {
-    for (let i = 0; i < 16; i++) W[i] = (b[o + 4 * i] << 24) | (b[o + 4 * i + 1] << 16) | (b[o + 4 * i + 2] << 8) | b[o + 4 * i + 3];
-    for (let i = 16; i < 64; i++) {
-      const x = W[i - 15], y = W[i - 2];
-      W[i] = (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) + W[i - 16] +
-             (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10)) + W[i - 7] | 0;
-    }
-    let a = H[0], b1 = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
-    for (let i = 0; i < 64; i++) {
-      const t1 = h + (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) + ((e & f) ^ (~e & g)) + K[i] + W[i] | 0;
-      const t2 = (((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) + ((a & b1) ^ (a & c) ^ (b1 & c)) | 0;
-      h = g; g = f; f = e; e = d + t1 | 0; d = c; c = b1; b1 = a; a = t1 + t2 | 0;
-    }
-    H[0] = H[0] + a | 0; H[1] = H[1] + b1 | 0; H[2] = H[2] + c | 0; H[3] = H[3] + d | 0;
-    H[4] = H[4] + e | 0; H[5] = H[5] + f | 0; H[6] = H[6] + g | 0; H[7] = H[7] + h | 0;
-  }
-  const IV = [0x6a09e667, -0x4498517b, 0x3c6ef372, -0x5ab00ac6, 0x510e527f, -0x64fa9774, 0x1f83d9ab, 0x5be0cd19];
-  function sha256(msg) {
-    const len = msg.length, total = ((len + 9 + 63) >> 6) << 6, b = new Uint8Array(total);
-    b.set(msg); b[len] = 0x80;
-    const bits = len * 8;
-    b[total - 4] = bits >>> 24; b[total - 3] = bits >>> 16; b[total - 2] = bits >>> 8; b[total - 1] = bits;
-    b[total - 5] = Math.floor(bits / 0x100000000);
-    const H = new Int32Array(IV);
-    for (let o = 0; o < total; o += 64) block(H, b, o);
-    const out = new Uint8Array(32);
-    for (let i = 0; i < 8; i++) { out[4 * i] = H[i] >>> 24; out[4 * i + 1] = H[i] >>> 16; out[4 * i + 2] = H[i] >>> 8; out[4 * i + 3] = H[i]; }
-    return out;
-  }
-  function hmac(key, msg) {
-    if (key.length > 64) key = sha256(key);
-    const ip = new Uint8Array(64 + msg.length), op = new Uint8Array(96);
-    for (let i = 0; i < 64; i++) { const k = key[i] || 0; ip[i] = k ^ 0x36; op[i] = k ^ 0x5c; }
-    ip.set(msg, 64);
-    op.set(sha256(ip), 64);
-    return sha256(op);
-  }
-  // one 32-byte block (all the key needs); the HMAC's padded-key states are worked out once
-  function pbkdf2(password, salt, iter) {
-    let key = password;
-    if (key.length > 64) key = sha256(key);
-    const ipad = new Uint8Array(64), opad = new Uint8Array(64);
-    for (let i = 0; i < 64; i++) { const k = key[i] || 0; ipad[i] = k ^ 0x36; opad[i] = k ^ 0x5c; }
-    const Hi = new Int32Array(IV), Ho = new Int32Array(IV);
-    block(Hi, ipad, 0); block(Ho, opad, 0);
-    // a 32-byte message after the 64-byte pad: one more block, padded for 96 bytes
-    const tail = new Uint8Array(64);
-    tail[32] = 0x80; tail[62] = 0x03; tail[63] = 0x00;   // 96 * 8 = 768 bits = 0x300
-    const H = new Int32Array(8), word = (h) => { const o = new Uint8Array(32); for (let i = 0; i < 8; i++) { o[4 * i] = h[i] >>> 24; o[4 * i + 1] = h[i] >>> 16; o[4 * i + 2] = h[i] >>> 8; o[4 * i + 3] = h[i]; } return o; };
-    const step = (msg32) => {
-      tail.set(msg32, 0);
-      H.set(Hi); block(H, tail, 0); const inner = word(H);
-      tail.set(inner, 0);
-      H.set(Ho); block(H, tail, 0); return word(H);
-    };
-    // U1 = HMAC(P, salt || 00000001): the salt is not 32 bytes, so the general HMAC
-    const s = new Uint8Array(salt.length + 4); s.set(salt); s[salt.length + 3] = 1;
-    let u = hmac(password, s);
-    const out = u.slice();
-    for (let n = 1; n < iter; n++) { u = step(u); for (let i = 0; i < 32; i++) out[i] ^= u[i]; }
-    return out;
-  }
-  const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-  const unhex = (s) => new Uint8Array((s.match(/../g) || []).map((x) => parseInt(x, 16)));
-  const utf8 = (s) => new TextEncoder().encode(s);
-  return { sha256, hmac, pbkdf2, hex, unhex, utf8 };
-})();
+/* NomadCrypto (SHA-256, HMAC, PBKDF2) is in /assets/nomad-crypto.js, loaded before this file. */
 
-// session token from POST /auth/login, sent as X-Admin-Token on every state-changing
-// request so the device enforces the password, not just this UI.
-// localStorage when "Keep me signed in" is ticked (Nomad keeps it across restarts too),
-// else sessionStorage.
-let adminToken = (() => { try { return sessionStorage.getItem('nomad_admin_token') || localStorage.getItem('nomad_admin_token') || ''; } catch (e) { return ''; } })();
-
-function setAdminToken(token, remember) {
-  adminToken = token || '';
-  try {
-    sessionStorage.removeItem('nomad_admin_token');
-    localStorage.removeItem('nomad_admin_token');
-    if (adminToken) (remember ? localStorage : sessionStorage).setItem('nomad_admin_token', adminToken);
-  } catch (e) {}
+/*RULES-BEGIN*/
+// The admin password rules (plan 6.1 §4.2): long rather than complicated, NIST SP 800-63B
+// style. Null when the password is fine, else what to change. The same text is in admin.js
+// and in Nomad's own /setup page; tools/setuptest checks they stay the same.
+const NOMAD_COMMON_PW = ['1234567890', '0123456789', '0987654321', '9876543210', '1234554321',
+  'qwertyuiop', 'asdfghjkl;', '1q2w3e4r5t', '1qaz2wsx3edc', 'qwerty1234', 'qwerty12345',
+  'password12', 'password123', 'password1234', 'passw0rd123', 'iloveyou12', 'abcdefghij',
+  'letmein123', 'welcome123', 'changeme123', 'administrator', 'adminadmin', 'admin12345',
+  'nomadnomad', 'jcorpnomad', 'nomadadmin', 'nomad12345', 'jcorp_nomad', 'changebeforecompile',
+  'superman123', 'football123', 'baseball123', 'princess123', 'sunshine123', 'trustno1234'];
+function nomadPwProblem(pw, ssid, wifiPw) {
+  if (pw.length < 10) return 'Use at least 10 characters. Four or more words in a row is easy to remember and hard to guess.';
+  if (pw.length > 64) return 'Use at most 64 characters.';
+  const low = pw.toLowerCase();
+  if (NOMAD_COMMON_PW.indexOf(low) >= 0) return 'That password is one of the most common. Choose another.';
+  if (/^(.)\1*$/.test(pw)) return 'One character over and over is easy to guess.';
+  if (ssid && low === String(ssid).toLowerCase()) return "Don't use the WiFi name.";
+  if (wifiPw && pw === wifiPw) return 'Guests know the WiFi password: choose a different admin password.';
+  return null;
 }
-const tokenKept = () => { try { return !!localStorage.getItem('nomad_admin_token'); } catch (e) { return false; } };
+/*RULES-END*/
+// the hotspot passwords Nomad refuses (NomadSetup.h's list): published, or guessed first
+const NOMAD_PUBLISHED_WIFI_PW = ['password', 'password1', '12345678', '123456789', '1234567890', '00000000',
+  '11111111', '88888888', '87654321', 'qwertyui', 'qwerty123', 'iloveyou', 'jcorp_nomad', 'jcorpnomad',
+  'nomad123', 'nomadnomad', 'changebeforecompile'];
+const wifiPwPublished = (pw, ssid) => NOMAD_PUBLISHED_WIFI_PW.indexOf(String(pw).toLowerCase()) >= 0 ||
+  (!!ssid && String(pw).toLowerCase() === String(ssid).toLowerCase());
+// a hotspot password like the one Nomad makes itself: 12 letters, xxxx-xxxx-xxxx, no i, l or o
+function makeWifiPassword() {
+  const letters = 'abcdefghjkmnpqrstuvwxyz', out = [];
+  const buf = new Uint8Array(64);
+  crypto.getRandomValues(buf);
+  for (let i = 0; i < buf.length && out.length < 12; i++) {
+    if (buf[i] >= 253) continue;          // 253 = 11 * 23: no letter likelier than another
+    out.push(letters[buf[i] % 23]);
+  }
+  return out.slice(0, 4).join('') + '-' + out.slice(4, 8).join('') + '-' + out.slice(8, 12).join('');
+}
+
+// The sign-in is an HttpOnly cookie Nomad sets, sent with X-Nomad-Admin on every admin
+// request (NomadAdmin in nomad-utils.js), so the device enforces the password, not just this
+// page, and no script here can read the token. Firmware from before cookies hands the token
+// over instead, kept for this tab only.
 
 // Sign in without sending the password: Nomad hands out a one-time challenge and gets back
 // HMAC(key, challenge), key = PBKDF2 of the password with the card's salt. A card still on
@@ -456,22 +383,24 @@ async function signIn(password, remember) {
   } else {
     body = { password, remember };
   }
+  // the token as an HttpOnly cookie, and this phone's time (it keeps the 30 days close to real days)
+  body.cookie = true;
+  body.t = Date.now();
   const res = await fetch('/auth/login', { method: 'POST', cache: 'no-store',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ body: JSON.stringify(body) }) });
   let j = {};
   try { j = await res.json(); } catch (e) {}
-  return { status: res.status, token: j.token, wait: j.wait || +(res.headers.get('Retry-After') || 0) };
+  return { status: res.status, token: j.token, ok: !!j.ok, kept: !!j.kept, wait: j.wait || +(res.headers.get('Retry-After') || 0) };
 }
 
-// use for any request that changes device state (restart, settings, LEDs). attaches
-// the admin session token and re-shows the auth overlay if the server rejects it
+// use for any request that changes device state (restart, settings, LEDs). Carries the
+// sign-in, asks for the password again where Nomad wants it (NomadAdmin.fetch), and re-shows
+// the sign-in box if the server rejects the session
 async function adminFetch(url, opts = {}) {
-  const headers = Object.assign({}, opts.headers || {});
-  if (adminToken) headers['X-Admin-Token'] = adminToken;
-  const res = await fetch(url, Object.assign({}, opts, { headers }));
+  const res = await NomadAdmin.fetch(url, opts);
   if (res.status === 401) {
-    setAdminToken('');
+    NomadAdmin.signedOut();
     const overlay = document.getElementById('auth-overlay');
     if (overlay) overlay.classList.remove('hidden');
   }
@@ -529,6 +458,9 @@ async function loadSettings(attempt = 0) {
     // TV support (DLNA), default on when the firmware doesn't report it
     const dlnaEl = document.getElementById('dlna-enabled');
     if (dlnaEl) dlnaEl.checked = (s.dlnaEnabled !== undefined) ? !!s.dlnaEnabled : true;
+    // ...and on the home network in WiFi Mode: off unless asked for (older firmware: no row)
+    const dlnaStaEl = document.getElementById('dlna-sta');
+    if (dlnaStaEl) { dlnaStaEl.checked = !!s.dlnaSta; dlnaStaEl.closest('.adm-row').hidden = s.dlnaSta === undefined; }
 
     // captive DNS mode (WiFi Mode popup checkbox), default targeted
     const dnsEl = document.getElementById('wifi-dns-catchall');
@@ -566,6 +498,8 @@ async function saveSettings() {
       screenQr: document.getElementById('screen-qr') ? document.getElementById('screen-qr').checked : true,
       dlnaEnabled: document.getElementById('dlna-enabled') ? document.getElementById('dlna-enabled').checked : true
     };
+    const dlnaStaEl = document.getElementById('dlna-sta');
+    if (dlnaStaEl && !dlnaStaEl.closest('.adm-row').hidden) settings.dlnaSta = dlnaStaEl.checked;
 
     const res = await adminFetch('/settings', {
       method: 'POST',
@@ -661,22 +595,24 @@ async function updateAdminPassword() {
   const confirmPw = document.getElementById('confirm-password').value;
   const msg = document.getElementById('password-msg');
   const say = (t) => { if (msg) msg.textContent = t; else alert(t); };
-  if (newPw.length < 4) { say('Use at least 4 characters.'); return; }
   if (newPw !== confirmPw) { say("The two passwords don't match."); return; }
+  const ssidEl = document.getElementById('ssid'), wifiEl = document.getElementById('wifi-password');
+  const problem = nomadPwProblem(newPw, ssidEl ? ssidEl.value : '', wifiEl ? wifiEl.value : '');
+  if (problem) { say(problem); return; }
   try {
     const salt = crypto.getRandomValues(new Uint8Array(16)), iter = 10000;
     const key = NomadCrypto.pbkdf2(NomadCrypto.utf8(newPw), salt, iter);
-    const keep = tokenKept() || !adminToken;
-    let res = await postPassword({ salt: NomadCrypto.hex(salt), iter, key: NomadCrypto.hex(key), remember: keep });
+    const keep = NomadAdmin.kept();
+    let res = await postPassword({ salt: NomadCrypto.hex(salt), iter, key: NomadCrypto.hex(key), remember: keep, cookie: true });
     if (res.status === 404) {
       // older firmware without /auth/password: send it to /settings, it hashes it there
       res = await adminFetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ body: JSON.stringify({ adminPassword: newPw }) }) });
-      if (res.ok) { setAdminToken(''); say('Password set. Sign in with it.'); location.reload(); return; }
+      if (res.ok) { NomadAdmin.signedOut(); say('Password set. Sign in with it.'); location.reload(); return; }
     }
-    if (!res.ok) { say(`Nomad refused (HTTP ${res.status}).`); return; }
+    if (!res.ok) { say(`${NOMAD_NAME} refused (HTTP ${res.status}).`); return; }
     const j = await res.json().catch(() => ({}));
-    if (j.token) setAdminToken(j.token, keep);
+    if (j.token || j.ok) NomadAdmin.signedIn(j.token, j.token ? false : j.kept);   // a token: firmware before cookies
     document.getElementById('new-password').value = '';
     document.getElementById('confirm-password').value = '';
     say('Password set. Other devices need to sign in again.');
@@ -684,7 +620,7 @@ async function updateAdminPassword() {
     refreshSessionInfo();
   } catch (e) {
     console.error('Error updating admin password:', e);
-    say("Couldn't reach Nomad.");
+    say("Couldn't reach " + NOMAD_NAME + ".");
   }
 }
 
@@ -694,29 +630,30 @@ async function refreshSessionInfo() {
   const outBtns = document.getElementById('signout-buttons');
   if (!el) return;
   try {
-    const r = await fetch('/auth/sessions', { cache: 'no-store', headers: adminToken ? { 'X-Admin-Token': adminToken } : {} });
+    const r = await fetch('/auth/sessions', { cache: 'no-store', headers: NomadAdmin.headers() });
     if (!r.ok) { el.textContent = ''; if (outBtns) outBtns.hidden = true; return; }
     const j = await r.json();
     const chip = document.getElementById('account-btn');
     if (j.mode === 'none') {
-      el.textContent = 'No password set. Anyone on the WiFi can change these settings.';
+      el.textContent = 'No password set (older firmware): anyone on the WiFi can change these settings. Update the firmware.';
       if (outBtns) outBtns.hidden = true;
       if (chip) chip.hidden = true;
       return;
     }
-    if (chip) { chip.hidden = false; chip.textContent = tokenKept() ? 'Signed in (kept)' : 'Signed in'; }
+    const kept = j.me ? !!j.me.kept : NomadAdmin.kept();
+    if (chip) { chip.hidden = false; chip.textContent = kept ? 'Signed in (kept)' : 'Signed in'; }
     el.textContent = `Signed in on ${j.signedIn} device${j.signedIn === 1 ? '' : 's'}. ` +
-      (tokenKept() ? 'This one stays signed in.' : 'This one until you close the tab.');
+      (kept ? `This one stays signed in for up to ${j.cookie ? '30 days' : 'a while'}.` : 'This one until you close the tab, or an hour unused.');
     if (outBtns) outBtns.hidden = false;
   } catch (e) { el.textContent = ''; }
 }
 async function signOut(all) {
   if (all && !confirm('Sign out every device, this one included?')) return;
   try {
-    await fetch('/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Admin-Token': adminToken },
+    await fetch('/auth/logout', { method: 'POST', headers: NomadAdmin.headers({ 'Content-Type': 'application/x-www-form-urlencoded' }),
       body: new URLSearchParams({ body: JSON.stringify({ all: !!all }) }) });
   } catch (e) {}
-  setAdminToken('');
+  NomadAdmin.signedOut();
   location.reload();
 }
 
@@ -730,15 +667,16 @@ async function updateWiFiSettings() {
   const say = (t) => { if (msg) msg.textContent = t; else alert(t); };
   if (!ssid || ssid.length > 32) { say('The network name needs 1 to 32 characters.'); return; }
   if (wifiPassword && (wifiPassword.length < 8 || wifiPassword.length > 63)) { say('A WiFi password needs 8 to 63 characters.'); return; }
+  if (wifiPassword && wifiPwPublished(wifiPassword, ssid)) { say('That WiFi password is published or easy to guess. Choose another.'); return; }
   const open = !wifiPassword;
-  if (open && !confirm('Leave the password empty? Anyone nearby can join Nomad\'s WiFi.')) return;
+  if (open && !confirm('Leave the password empty? Anyone nearby can join ' + NOMAD_NAME + '\'s WiFi.')) return;
   const body = { wifiSSID: ssid };
   if (open) { body.wifiPassword = ''; body.wifiOpen = true; } else body.wifiPassword = wifiPassword;
   try {
     const res = await adminFetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ body: JSON.stringify(body) }) });
-    say(res.ok ? 'Saved. Takes effect after a restart.' : `Nomad refused (HTTP ${res.status}).`);
-  } catch (e) { say("Couldn't reach Nomad."); }
+    say(res.ok ? 'Saved. Takes effect after a restart.' : `${NOMAD_NAME} refused (HTTP ${res.status}).`);
+  } catch (e) { say("Couldn't reach " + NOMAD_NAME + "."); }
 }
 
 // Brightness control
@@ -774,7 +712,7 @@ async function generateMediaJson() {
     msg.textContent = res.ok ? 'Indexing started.'
       : res.status === 409 ? 'An index or card scan is already running.'
       : res.status === 401 ? 'Sign in first.'
-      : `Nomad didn't start it (HTTP ${res.status}).`;
+      : `${NOMAD_NAME} didn't start it (HTTP ${res.status}).`;
     if (res.ok) setTimeout(() => { msg.textContent = ''; }, 8000);
   } catch (e) {
     console.error('Failed to generate media:', e);
@@ -988,9 +926,25 @@ async function openWifiModal() {
     if (!res.ok) throw new Error('status ' + res.status);
     const s = await res.json();
 
-    document.getElementById('wifi-connect-btn').disabled = false;
+    // older firmware leaves these out: don't block on what it can't say
+    const needPw = s.adminPasswordSet === false;
+    document.getElementById('wifi-connect-btn').disabled = needPw;
     document.getElementById('wifi-disable-btn').disabled = false;
+    const needEl = document.getElementById('wifi-need-pw');
+    if (needEl) needEl.hidden = !needPw;
+    const upEl = document.getElementById('wifi-uploads-open');
+    if (upEl) {
+      upEl.hidden = !s.uploadsOpen;
+      upEl.textContent = 'Visitor uploads are on: anyone on that network can add files to the pages with uploads on (Admin, Pages).';
+    }
+    const goPw = document.getElementById('wifi-go-pw');
+    if (goPw && !goPw._wired) {
+      goPw._wired = true;
+      goPw.addEventListener('click', () => { closeWifiModal(); const el = document.getElementById('new-password'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } });
+    }
     wifiStoredPasswordSet = !!s.staPasswordSet;
+    const tvEl = document.getElementById('wifi-dlna-sta');
+    if (tvEl) { tvEl.checked = !!s.dlnaSta; tvEl.closest('label').hidden = s.dlnaSta === undefined; }
 
     const ssidEl = document.getElementById('wifi-sta-ssid');
     if (!ssidEl.value && s.staSSID) ssidEl.value = s.staSSID;
@@ -1082,17 +1036,24 @@ async function wifiConnect() {
   }
 
   const ok = confirm(
-    `Restart Nomad and join "${ssid}"?\n\n` +
-    `The hotspot turns off. If Nomad can't reach "${ssid}", it goes back to the hotspot.\n\n` +
+    `Restart ${NOMAD_NAME} and join "${ssid}"?\n\n` +
+    `The hotspot turns off. If ${NOMAD_NAME} can't reach "${ssid}", it goes back to the hotspot.\n\n` +
     (persist
-      ? 'To get the hotspot back, hold the side button while Nomad boots.'
-      : 'To get the hotspot back, unplug and replug Nomad.')
+      ? 'To get the hotspot back, hold the side button while ' + NOMAD_NAME + ' boots.'
+      : 'To get the hotspot back, unplug and replug ' + NOMAD_NAME + '.')
   );
   if (!ok) return;
 
   const body = { action: 'connect', ssid: ssid, persist: persist };
+  const tvEl = document.getElementById('wifi-dlna-sta');
+  if (tvEl && !tvEl.closest('label').hidden) body.dlnaSta = tvEl.checked;   // TVs there may find Nomad
   // empty field + a stored password = keep it (the device never echoes it back)
   if (pass || !wifiStoredPasswordSet) body.password = pass;
+  // an open network: anyone nearby can read what Nomad sends, the admin sign-in included
+  if (!pass && !wifiStoredPasswordSet) {
+    if (!confirm(`"${ssid}" is an open network. Anyone nearby can see what ${NOMAD_NAME} sends, including your admin sign-in. Join it anyway?`)) return;
+    body.open = true;
+  }
 
   try {
     const res = await adminFetch('/api/wifi-mode', {
@@ -1103,19 +1064,19 @@ async function wifiConnect() {
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       addConsoleLog(`WiFi Mode: restarting to join "${ssid}"`, 'info');
-      alert(`Nomad is restarting. Connect this device to "${ssid}", then open http://nomad.local or the address on Nomad's screen.`);
+      alert(`${NOMAD_NAME} is restarting. Connect this device to "${ssid}", then open http://nomad.local or the address on ${NOMAD_NAME}'s screen.`);
       closeWifiModal();
     } else {
       alert("Couldn't switch WiFi Mode: " + (data.error || ('HTTP ' + res.status)));
     }
   } catch (e) {
     addConsoleLog('WiFi mode change failed to send', 'error');
-    alert("Couldn't reach Nomad.");
+    alert("Couldn't reach " + NOMAD_NAME + ".");
   }
 }
 
 async function wifiDisable() {
-  const ok = confirm('Restart Nomad in hotspot mode?');
+  const ok = confirm('Restart ' + NOMAD_NAME + ' in hotspot mode?');
   if (!ok) return;
   try {
     const res = await adminFetch('/api/wifi-mode', {
@@ -1127,7 +1088,7 @@ async function wifiDisable() {
     if (res.ok) {
       if (data.status === 'restarting') {
         addConsoleLog('WiFi Mode off, restarting in hotspot mode', 'info');
-        alert('Nomad is restarting in hotspot mode. Reconnect to its WiFi in a moment.');
+        alert(NOMAD_NAME + ' is restarting in hotspot mode. Reconnect to its WiFi in a moment.');
         closeWifiModal();
       } else {
         addConsoleLog('WiFi Mode disabled', 'info');
@@ -1137,7 +1098,7 @@ async function wifiDisable() {
       alert("Couldn't switch WiFi Mode: " + (data.error || ('HTTP ' + res.status)));
     }
   } catch (e) {
-    alert("Couldn't reach Nomad.");
+    alert("Couldn't reach " + NOMAD_NAME + ".");
   }
 }
 
@@ -1193,15 +1154,13 @@ async function requireAdminAuth(passedSettings) {
     return;
   }
 
-  // a saved sign-in: ask Nomad whether it still stands (a restart ends a sign-in that
-  // wasn't kept, a password change ends them all)
-  if (adminToken) {
-    try {
-      const r = await fetch('/auth/sessions', { cache: 'no-store', headers: { 'X-Admin-Token': adminToken } });
-      if (r.ok || r.status === 404) { overlay.classList.add('hidden'); return; }   // 404: firmware from before /auth/sessions
-    } catch (e) { overlay.classList.add('hidden'); return; }                       // can't tell: let adminFetch find out
-    setAdminToken('');
-  }
+  // a sign-in from before: ask Nomad whether it still stands (the cookie can't be read here;
+  // a restart ends a sign-in that wasn't kept, a password change ends them all)
+  try {
+    const r = await fetch('/auth/sessions', { cache: 'no-store', headers: NomadAdmin.headers() });
+    if (r.ok || (r.status === 404 && NomadAdmin.hinted())) { overlay.classList.add('hidden'); return; }   // 404: firmware from before /auth/sessions
+  } catch (e) { if (NomadAdmin.hinted()) { overlay.classList.add('hidden'); return; } }   // can't tell: let adminFetch find out
+  NomadAdmin.signedOut();
 
   overlay.classList.remove('hidden');
   passwordInput.focus();
@@ -1244,19 +1203,25 @@ function attachAuthHandlers() {
         if (r.status === 401 && inputPw.trim() !== inputPw) r = await signIn(inputPw.trim(), keep);
         submitBtn.textContent = label;
         submitBtn.disabled = false;
-        if (r.status === 200 && r.token) {
-          setAdminToken(r.token, keep);
+        if (r.status === 200 && (r.token || r.ok)) {
+          NomadAdmin.signedIn(r.token, r.token ? false : r.kept);   // a token: firmware before cookies, this tab only
           overlay.classList.add('hidden');
           if (errorDiv) errorDiv.classList.add('hidden');
+          // an old password that wouldn't pass today's rules: say so, without blocking
+          const weak = document.getElementById('weak-pw-note');
+          if (weak) weak.hidden = !nomadPwProblem(inputPw.trim(), '', '');
           passwordInput.value = '';
-          // signed in: what was held back before (the hotspot password) loads now
+          // signed in: what was held back before (the hotspot password, the update card) loads now
           loadSettings();
           if (typeof refreshSessionInfo === 'function') refreshSessionInfo();
+          NomadUpdate.init();
+        } else if (r.status === 409) {
+          location.replace('/setup');       // no admin password yet: set one with the screen code
         } else if (r.status === 429) {
           passwordInput.value = '';
           lockFor(r.wait || 30);
         } else {
-          showError(r.status === 401 ? 'Wrong password.' : `Nomad didn't answer (HTTP ${r.status}).`);
+          showError(r.status === 401 ? 'Wrong password.' : `${NOMAD_NAME} didn't answer (HTTP ${r.status}).`);
           passwordInput.value = '';
           passwordInput.focus();
         }
@@ -1264,7 +1229,7 @@ function attachAuthHandlers() {
         submitBtn.textContent = label;
         submitBtn.disabled = false;
         console.error('Authentication error:', e);
-        showError("Couldn't reach Nomad. Check you're on its WiFi.");
+        showError("Couldn't reach " + NOMAD_NAME + ". Check you're on its WiFi.");
       }
     };
 
@@ -1277,6 +1242,19 @@ function attachAuthHandlers() {
 }
 // Initialize everything when DOM is ready
 document.addEventListener('DOMContentLoaded', async () => {
+  // a Nomad nobody has set up yet: its own /setup page (the firmware redirects too), and a
+  // reset code on the screen: offer the way to use it
+  try {
+    const ch = await (await fetch('/auth/challenge', { cache: 'no-store' })).json();
+    if (ch.mode === 'setup') { location.replace('/setup'); return; }
+    const resetLink = document.getElementById('auth-reset-link');
+    if (resetLink) resetLink.hidden = !ch.reset;
+  } catch (e) {}
+  const makePw = document.getElementById('wifi-make-pw');
+  if (makePw) makePw.addEventListener('click', () => {
+    const el = document.getElementById('wifi-password');
+    if (el) { el.value = makeWifiPassword(); el.type = 'text'; }
+  });
   // Initialize console
   addConsoleLog('Admin opened', 'info');
   attachAuthHandlers();
@@ -1284,7 +1262,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Load settings and authenticate
   await loadSettings();
   refreshSessionInfo();
-  NomadUpdate.init();   // draws the Update card only on home WiFi with the server reachable
+  NomadUpdate.init();   // the Update card: fetches nothing outside until Check for updates
   
   // initial data (refreshConsole is kicked off by the adaptive poll loop below)
   fetchSD();
@@ -1339,14 +1317,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   const restartBtn = document.getElementById('btn-restart');
   if (restartBtn) {
     restartBtn.addEventListener('click', async () => {
-      if (!confirm('Restart Nomad?')) return;
+      if (!confirm('Restart ' + NOMAD_NAME + '?')) return;
       try {
         await adminFetch('/restart', { method: 'POST' });
         addConsoleLog('Restart command sent', 'info');
-        alert('Nomad is restarting. Reconnect in a moment.');
+        alert(NOMAD_NAME + ' is restarting. Reconnect in a moment.');
       } catch {
-        addConsoleLog('Nomad disconnected, restarting', 'warning');
-        alert('Nomad is restarting. Reconnect in a moment.');
+        addConsoleLog(NOMAD_NAME + ' disconnected, restarting', 'warning');
+        alert(NOMAD_NAME + ' is restarting. Reconnect in a moment.');
       }
     });
   }
@@ -1354,21 +1332,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   const shutdownBtn = document.getElementById('btn-shutdown');
   if (shutdownBtn) {
     shutdownBtn.addEventListener('click', async () => {
-      const ok = confirm('Shut down Nomad?');
+      const ok = confirm('Shut down ' + NOMAD_NAME + '?');
       if (!ok) return;
 
       try {
         const res = await adminFetch('/shutdown', { method: 'POST' });
         if (res.ok) {
           addConsoleLog('Shutting down', 'info');
-          alert('Nomad is shutting down.');
+          alert(NOMAD_NAME + ' is shutting down.');
         } else {
           addConsoleLog('Shutdown command failed', 'error');
-          alert("Nomad didn't shut down. Try again.");
+          alert(NOMAD_NAME + " didn't shut down. Try again.");
         }
       } catch (err) {
-        addConsoleLog('Nomad disconnected, shutting down', 'warning');
-        alert("Nomad disconnected. It's probably shutting down.");
+        addConsoleLog(NOMAD_NAME + ' disconnected, shutting down', 'warning');
+        alert(NOMAD_NAME + " disconnected. It's probably shutting down.");
       }
     });
   }
@@ -1377,18 +1355,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (usbBtn) {
     usbBtn.addEventListener('click', async () => {
       const ok = confirm(
-        'Restart Nomad in USB mode?\n\n' +
+        'Restart ' + NOMAD_NAME + ' in USB mode?\n\n' +
         'The card can take over a minute to show up on the computer. ' +
-        'To leave USB mode, unplug and replug Nomad.'
+        'To leave USB mode, unplug and replug ' + NOMAD_NAME + '.'
       );
       if (!ok) return;
       try {
         await adminFetch('/enterUsb', { method: 'POST' });
         addConsoleLog('USB mode command sent', 'info');
-        alert('Nomad is restarting in USB mode.');
+        alert(NOMAD_NAME + ' is restarting in USB mode.');
       } catch {
-        addConsoleLog('Nomad disconnected, USB mode starting', 'warning');
-        alert('Nomad disconnected. Check your computer in about a minute.');
+        addConsoleLog(NOMAD_NAME + ' disconnected, USB mode starting', 'warning');
+        alert(NOMAD_NAME + ' disconnected. Check your computer in about a minute.');
       }
     });
   }
@@ -1396,15 +1374,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   const flashBtn = document.getElementById('btn-flashmode');
   if (flashBtn) {
     flashBtn.addEventListener('click', async () => {
-      const ok = confirm('Restart Nomad in flash mode?');
+      const ok = confirm('Restart ' + NOMAD_NAME + ' in flash mode?');
       if (!ok) return;
       try {
         await adminFetch('/flash-mode', { method: 'POST' });
         addConsoleLog('Flash mode command sent', 'info');
-        alert('Nomad is restarting in flash mode.');
+        alert(NOMAD_NAME + ' is restarting in flash mode.');
       } catch {
-        addConsoleLog('Nomad disconnected, flash mode starting', 'error');
-        alert('Nomad disconnected. Flash mode is probably starting.');
+        addConsoleLog(NOMAD_NAME + ' disconnected, flash mode starting', 'error');
+        alert(NOMAD_NAME + ' disconnected. Flash mode is probably starting.');
       }
     });
   }
@@ -1479,35 +1457,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // TV support toggle - firmware starts/stops SSDP announcements on save.
   // TVs that already cached the entry can take a minute to drop it.
+  const dlnaStaToggle = document.getElementById('dlna-sta');
+  if (dlnaStaToggle) dlnaStaToggle.addEventListener('change', () => {
+    saveSettings();
+    addConsoleLog(`TV support in WiFi Mode ${dlnaStaToggle.checked ? 'on' : 'off'}`, 'info');
+  });
   const dlnaToggle = document.getElementById('dlna-enabled');
   if (dlnaToggle) {
     dlnaToggle.addEventListener('change', () => {
       saveSettings();
       const msg = document.getElementById('dlna-msg');
       if (msg) msg.textContent = dlnaToggle.checked
-        ? 'TVs list Nomad within a minute or two.'
-        : 'TVs may still list Nomad until they refresh.';
+        ? 'TVs list ' + NOMAD_NAME + ' within a minute or two.'
+        : 'TVs may still list ' + NOMAD_NAME + ' until they refresh.';
       addConsoleLog(`TV support (DLNA) ${dlnaToggle.checked ? 'enabled' : 'disabled'}`, 'info');
-    });
-  }
-
-  // Disable password button
-  const disablePasswordBtn = document.getElementById('btn-disable-password');
-  if (disablePasswordBtn) {
-    disablePasswordBtn.addEventListener('click', async () => {
-      if (!confirm('Remove the admin password? Anyone on the WiFi will be able to change settings.')) return;
-      try {
-        let res = await postPassword({ disable: true });
-        if (res.status === 404) {
-          res = await adminFetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ body: JSON.stringify({ adminPassword: '' }) }) });
-        }
-        if (res.ok) { setAdminToken(''); location.reload(); }
-        else alert(`Nomad refused (HTTP ${res.status}).`);
-      } catch (e) {
-        console.error('Error disabling admin password:', e);
-        alert("Couldn't reach Nomad.");
-      }
     });
   }
 
@@ -1603,8 +1566,9 @@ window.addEventListener('message', (ev) => {
   if (ev.data.type === 'nomad-theme-height') f.style.height = Math.max(300, Math.ceil(+ev.data.height || 0)) + 'px';
   // saved in the editor: apply it here at once (the editor already updated the shared copy)
   if (ev.data.type === 'nomad-theme-saved' && window.ThemeManager) {
-    if ('colors' in ev.data) ThemeManager.applyThemeColors(ev.data.colors);
-    if ('mode' in ev.data) ThemeManager.applyDarkMode(ThemeManager.getDarkMode());
+    // the frame saved the card's theme and updated this browser's copy: paint from it
+    // (this browser's own choice, if it has one, still wins)
+    if ('colors' in ev.data || 'mode' in ev.data) ThemeManager.paint();
   }
 });
 document.addEventListener('DOMContentLoaded', () => {
@@ -1626,7 +1590,8 @@ const UI_PAGES = [
   ['chat',    'Chat'],    ['translate','Translate'],
   ['cookbook','Cookbook'], ['workshop', 'Workshop'],
 ];
-let uiCfg = { hiddenPages: [], downloadsDisabled: false, uploadsDisabled: false, dlOff: [], ulOff: [], motd: '', watchOff: false, marksOff: false };
+// uploads start off: what the firmware does with no config (plan 6.2 §4.4)
+let uiCfg = { hiddenPages: [], downloadsDisabled: false, uploadsDisabled: true, dlOff: [], ulOff: [], motd: '', watchOff: false, marksOff: false };
 // which pages have downloads and uploads to turn off
 const DL_PAGES = ['movies', 'shows', 'music', 'books', 'files', 'archive', 'workshop'];
 const UL_PAGES = ['gallery', 'files', 'cookbook'];
@@ -1647,6 +1612,17 @@ async function loadUiConfig() {
   } catch (e) {}
   ['hiddenPages', 'dlOff', 'ulOff'].forEach(k => { if (!Array.isArray(uiCfg[k])) uiCfg[k] = []; });
   renderPerms();
+  // An older config on the card had visitor uploads on; the firmware read it as off and says
+  // so once (ulReset, in its RAM copy only). Saving the Pages card, either way, ends it.
+  const reset = document.getElementById('ui-ul-reset');
+  if (reset) {
+    reset.hidden = !uiCfg.ulReset;
+    const keep = document.getElementById('ui-ul-keep');
+    if (keep && !keep._wired) {
+      keep._wired = true;
+      keep.addEventListener('click', async () => { await saveUiConfig('ui-pages-msg'); reset.hidden = true; });
+    }
+  }
   document.getElementById('ui-motd').value = uiCfg.motd || '';
   // Watch Together and video bookmarks: the switch shows it's on
   [['ui-watch', 'watchOff'], ['ui-marks', 'marksOff']].forEach(([id, key]) => {
@@ -1698,6 +1674,8 @@ function savePerms() {
   uiCfg.downloadsDisabled = !document.getElementById('ui-downloads').checked;
   uiCfg.uploadsDisabled = !document.getElementById('ui-uploads').checked;
   paintPermMasters();
+  const reset = document.getElementById('ui-ul-reset');
+  if (reset) reset.hidden = true;   // a choice has been made
   const msg = document.getElementById('ui-pages-msg');
   if (msg) msg.textContent = 'Saving…';
   clearTimeout(_permTimer);
@@ -1713,7 +1691,8 @@ function saveMotd() {
 
 async function saveUiConfig(msgId) {
   const msg = document.getElementById(msgId);
-  const payload = JSON.stringify({ v: 1, hiddenPages: uiCfg.hiddenPages,
+  // known keys only: ulReset is the firmware's notice and is never sent back
+  const payload = JSON.stringify({ v: 2, hiddenPages: uiCfg.hiddenPages,
     downloadsDisabled: !!uiCfg.downloadsDisabled, uploadsDisabled: !!uiCfg.uploadsDisabled,
     dlOff: uiCfg.dlOff || [], ulOff: uiCfg.ulOff || [], motd: uiCfg.motd || '',
     watchOff: !!uiCfg.watchOff, marksOff: !!uiCfg.marksOff });
@@ -1755,7 +1734,7 @@ async function clearChatHistory() {
   try {
     const r = await adminFetch('/api/chat/clear', { method: 'POST' });
     if (r.ok) { if (msg) msg.textContent = 'Chat history cleared.'; return; }
-    if (r.status !== 404) { if (msg) msg.textContent = `Nomad didn't clear the chat (HTTP ${r.status}).`; return; }
+    if (r.status !== 404) { if (msg) msg.textContent = `${NOMAD_NAME} didn't clear the chat (HTTP ${r.status}).`; return; }
   } catch (e) {}
   return clearCommunityDir('/.chat', 'chat history', true);
 }
@@ -1844,17 +1823,25 @@ async function computeLibraryStats() {
 // delayed start so the admin page's initial settings/status fetches finish first
 setTimeout(computeLibraryStats, 2500);
 
-// Interface updates. The Update card shows only on home WiFi with the update server
-// reachable; in hotspot mode nothing is fetched from outside. The phone downloads each file
-// and stages it (/api/update/stage, kept only if size and SHA-256 match the manifest), then
-// /api/update/commit swaps them all in at once. Device side: NomadUpdate.h; server side:
-// tools/ui-manifest.py.
+// Interface updates (plan 6.6 §4.7). Nothing is fetched from outside until the admin presses
+// Check for updates, and only in WiFi Mode. The phone fetches the signed list and hands Nomad
+// the exact bytes; Nomad checks the signature against the keys in its firmware (a phone can't:
+// crypto.subtle needs https) and says which files differ. The phone then fetches each one and
+// stages it by its index in the list (/api/update/stage); Nomad keeps a file only if it hashes
+// to the signed sha, and swaps them all in at commit. Device side: NomadUpdate.h; the list is
+// made by tools/ui-manifest.py.
+// the flash page, for firmware too old to say where it is
+const NOMAD_FLASH_PAGE = 'https://tunlezah.github.io/nomad/flash/';
 const NomadUpdate = {
   el: {},
-  manifest: null,
+  env: null,
   manifestUrl: '',
-  pending: [],
-  at: 0,          // the file a stopped run carries on from: the ones before it are staged
+  base: '',
+  files: [],      // [{size, sha, path}] parsed from the list, in its order (the indexes Nomad uses)
+  pending: [],    // the indexes to fetch
+  removes: 0,
+  ready: null,
+  at: 0,          // where a stopped run carries on: the ones before it are staged
 
   // a 503 or a dropped request is asked again with backoff; any other answer is returned as is
   async retry(send, tries = 8) {
@@ -1869,105 +1856,174 @@ const NomadUpdate = {
 
   async init() {
     const $ = id => document.getElementById(id);
-    this.el = { card: $('update-card'), summary: $('update-summary'), btn: $('update-btn'),
-                list: $('update-list'), progress: $('update-progress'), bar: $('update-bar') };
+    this.el = { card: $('update-card'), summary: $('update-summary'), btn: $('update-btn'), list: $('update-list'),
+                progress: $('update-progress'), bar: $('update-bar'), check: $('update-check'), older: $('update-older'),
+                cancel: $('update-cancel'), installed: $('update-installed'), date: $('update-date') };
     if (!this.el.card) return;
-    let env;
-    try { env = await (await fetch('/api/update/env', { cache: 'no-store' })).json(); } catch (e) { return; }
-    // ?update=test shows the card in hotspot mode, against ?manifest=, on bench builds only
+    let r, env;
+    try { r = await adminFetch('/api/update/env', { cache: 'no-store' }); } catch (e) { return; }
+    if (!r || !r.ok) return;   // signed out, or firmware without the updater
+    try { env = await r.json(); } catch (e) { return; }
+    this.env = env;
+    this.show();
+    // ?update=test lets a bench build check against ?manifest= in hotspot mode
     const qs = new URLSearchParams(location.search);
     const test = env.testMode && qs.get('update') === 'test';
-    if (env.mode !== 'station' && !test) return;
     this.manifestUrl = (test && qs.get('manifest')) || env.manifest;
-
-    try {
-      const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 6000);
-      const r = await fetch(this.manifestUrl, { cache: 'no-store', signal: ctl.signal });
-      clearTimeout(t);
-      if (!r.ok) return;
-      this.manifest = await r.json();
-    } catch (e) { return; }   // no internet: stay out of the way
-    if (!this.manifest || this.manifest.format !== 1 || !Array.isArray(this.manifest.files)) return;
-
-    this.show();
-    const m = this.manifest;
-    if (this.olderThan(env.firmware, m.minFirmware)) {
-      this.say(`Build ${m.build} needs firmware ${m.minFirmware} · Nomad has ${env.firmware} · `,
-               'https://nomadflash.jcorptech.net', 'Flash it');
+    const { check, cancel } = this.el;
+    check.onclick = () => this.check();
+    cancel.onclick = () => this.cancel();
+    if (env.uiFormat !== 2) {
+      // old firmware takes unsigned lists: never fall back to that
+      this.say("This firmware can't check interface updates safely. Update the firmware first, or copy the SD template from a release.");
+      check.hidden = true;
       return;
     }
-    this.say('Checking files…');
-    const local = await this.localHashes(m.files.map(f => f.path));
-    if (!local) return;
-    this.pending = m.files.filter(f => !local[f.path] || local[f.path][1] !== f.sha256)
-                          .map(f => Object.assign({ isNew: !local[f.path] }, f));
-    this.render();
+    this.el.installed.textContent = env.installed
+      ? `Interface build ${env.installed.build}${env.installed.version ? ' (' + env.installed.version + ')' : ''}, installed by this ${NOMAD_NAME}.`
+      : 'Interface not installed by this ' + NOMAD_NAME + ' yet.';
+    if (!env.keys) {
+      this.say("This firmware build has no update key, so it can't check interface updates. Update the firmware over USB: ",
+               env.flash || NOMAD_FLASH_PAGE, 'the flash page');
+      check.disabled = true;
+      return;
+    }
+    const online = env.mode === 'station' || test;
+    check.disabled = !online;
+    check.title = online ? `Fetch the list from ${env.source || 'the update site'} and check it` : 'Needs WiFi Mode on a network with internet';
+    if (['verifying', 'hashing', 'committing'].includes(env.phase)) this.poll();
   },
 
   show() { this.el.card.hidden = false; },
 
+  // text only: nothing the device or the list says is ever HTML
   say(text, href, linkText) {
     const s = this.el.summary;
     s.textContent = text;
     if (href) {
       const a = document.createElement('a');
-      a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = linkText;
+      a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = linkText;
       s.appendChild(a);
     }
-  },
-
-  olderThan(a, b) {
-    const pa = String(a || '0').split(/[.+-]/).map(n => parseInt(n, 10) || 0);
-    const pb = String(b || '0').split(/[.+-]/).map(n => parseInt(n, 10) || 0);
-    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-      if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0);
-    }
-    return false;
   },
 
   size(n) {
     return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
   },
 
-  async localHashes(paths) {
-    const r = await this.retry(() => adminFetch('/api/update/hash', { method: 'POST',
-      headers: { 'Content-Type': 'text/plain' }, body: paths.join('\n') }));
-    if (r.status === 401) { this.say('Sign in to check for updates'); return null; }
-    if (!r.ok) { this.say("Couldn't check files (" + r.status + ')'); return null; }
-    for (let i = 0; i < 600; i++) {
-      await new Promise(res => setTimeout(res, 500));
+  // the list as text, for showing and for knowing which file is which index (Nomad parsed and
+  // checked the same bytes; this side only reads them)
+  parse(buf) {
+    const text = new TextDecoder().decode(buf);
+    const files = [];
+    let count = -1, base = '', date = '';
+    for (const line of text.split('\n')) {
+      if (line.startsWith('f ')) {
+        const a = line.indexOf(' ', 2), b = line.indexOf(' ', a + 1);
+        files.push({ size: +line.slice(2, a), sha: line.slice(a + 1, b), path: line.slice(b + 1) });
+      } else if (line.startsWith('files ')) count = +line.slice(6);
+      else if (line.startsWith('base ')) base = line.slice(5);
+      else if (line.startsWith('date ')) date = line.slice(5);
+    }
+    return { files, count, base, date };
+  },
+
+  async check() {
+    const { check, btn, list, older } = this.el;
+    check.disabled = true;
+    btn.hidden = true;
+    list.innerHTML = '';
+    this.say('Fetching the list…');
+    let buf;
+    try {
+      // no cookies and no Referer: the update site needn't learn this Nomad's address
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 10000);
+      // ?t= misses the site's 10-minute cache: right after a channel moves, a stale list would
+      // name files the site no longer has (file URLs resolve against the list's path, not its query)
+      const listUrl = this.manifestUrl + (this.manifestUrl.includes('?') ? '&' : '?') + 't=' + Date.now();
+      const r = await fetch(listUrl, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal });
+      clearTimeout(t);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      buf = await r.arrayBuffer();   // the exact bytes: text() could change them
+    } catch (e) {
+      this.say(`Couldn't reach ${this.env.source || 'the update site'}. Is this phone online?`);
+      check.disabled = false;
+      return;
+    }
+    const m = this.parse(buf);
+    if (m.count < 1 || m.count !== m.files.length) { this.say('The list from the update site is malformed.'); check.disabled = false; return; }
+    this.files = m.files;
+    this.base = m.base || 'files/';
+    this.el.date.hidden = !m.date;
+    this.el.date.textContent = m.date ? 'Released ' + m.date : '';
+    const r = await this.retry(() => adminFetch('/api/update/manifest' + (older.checked ? '?older=1' : ''), { method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' }, body: buf }));
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      this.say(j.error || `${NOMAD_NAME} couldn't take the list (HTTP ${r.status}).`);
+      check.disabled = false;
+      return;
+    }
+    this.poll();
+  },
+
+  async poll() {
+    const { check } = this.el;
+    for (let i = 0; i < 2400; i++) {
       let j;
       try {   // a busy or dropped poll is just a poll missed
-        const p = await fetch('/api/update/hash', { cache: 'no-store' });
-        if (!p.ok) continue;
+        const p = await adminFetch('/api/update/check', { cache: 'no-store' });
+        if (p.status === 401) return;
+        if (!p.ok) { await new Promise(res => setTimeout(res, 500)); continue; }
         j = await p.json();
-      } catch (e) { continue; }
-      if (j.state === 'done') return j.files;
-      if (j.state === 'error') break;
-      if (j.total) this.say(`Checking files… ${j.done} of ${j.total}`);
+      } catch (e) { await new Promise(res => setTimeout(res, 500)); continue; }
+      if (j.state === 'verifying') this.say('Checking the signature…');
+      else if (j.state === 'hashing') this.say(`Checking files… ${j.done} of ${j.total}`);
+      else if (j.state === 'committing') this.say(`Putting files in place… ${j.done} of ${j.total}`);
+      else if (j.state === 'ready') { this.ready = j; this.render(); check.disabled = false; return j; }
+      else if (j.state === 'done') return j;
+      else if (j.state === 'failed') {
+        if (j.code === 'firmware') this.say(j.error + ' ', '#fw-card', 'Firmware');
+        else this.say(j.error || 'The update was refused.');
+        check.disabled = false;
+        return j;
+      } else { check.disabled = false; return j; }
+      await new Promise(res => setTimeout(res, 500));
     }
-    this.say("Couldn't check files");
+    check.disabled = false;
     return null;
   },
 
   render() {
-    const { list, btn } = this.el;
+    const { list, btn, cancel } = this.el;
+    const j = this.ready;
     list.innerHTML = '';
-    const m = this.manifest;
-    if (!this.pending.length) {
-      this.say(`Up to date · ${m.build}`);
-      btn.hidden = true;
+    if (!this.files.length) {   // the page reloaded mid-update: check again to see the files
+      this.say(`Build ${j.build} is checked. Check for updates again to continue.`);
+      cancel.hidden = false;
       return;
     }
-    const changed = this.pending.filter(f => !f.isNew).length;
-    const added = this.pending.length - changed;
-    const bytes = this.pending.reduce((n, f) => n + f.size, 0);
-    this.say([changed && `${changed} changed`, added && `${added} new`, this.size(bytes), m.build]
-             .filter(Boolean).join(' · '));
-    for (const f of this.pending) {
+    const want = (j.changed || []).concat(j.added || []).filter(i => i >= 0 && i < this.files.length).sort((a, b) => a - b);
+    const added = new Set(j.added || []);
+    this.pending = want;
+    this.removes = (j.remove || []).length;
+    const signer = j.signer ? ` · signed by ${j.signer}` : '';
+    if (!want.length && !this.removes) {
+      this.say(`Up to date · build ${j.build}${signer}`);
+      btn.hidden = true;
+      cancel.hidden = true;
+      return;
+    }
+    const bytes = want.reduce((n, i) => n + this.files[i].size, 0);
+    const changed = want.filter(i => !added.has(i)).length;
+    this.say([changed && `${changed} changed`, added.size && `${added.size} new`,
+              this.removes && `${this.removes} file${this.removes === 1 ? '' : 's'} will be removed`,
+              bytes && this.size(bytes), `build ${j.build}${signer}`].filter(Boolean).join(' · '));
+    for (const i of want) {
+      const f = this.files[i];
       const li = document.createElement('li');
-      if (f.isNew) li.className = 'is-new';
+      if (added.has(i)) li.className = 'is-new';
       const name = document.createElement('span');
       name.textContent = f.path.replace(/^\//, '');
       const sz = document.createElement('span');
@@ -1977,78 +2033,95 @@ const NomadUpdate = {
     }
     btn.hidden = false;
     btn.disabled = false;
-    btn.textContent = `Update ${this.pending.length} file${this.pending.length === 1 ? '' : 's'}`;
+    cancel.hidden = false;
+    btn.textContent = want.length ? `Update ${want.length} file${want.length === 1 ? '' : 's'}` : 'Update';
     this.at = 0;
     btn.onclick = () => this.run();
   },
 
   fileUrl(path) {
-    // base: where the files live relative to the manifest (the flasher points it at the
-    // template it already stages for the SD card tab); files/ is ui-manifest.py's layout
-    const base = new URL(this.manifest.base || 'files/', this.manifestUrl);
+    // base: where the files live relative to the list ("../ui/<version>/", D3)
+    const base = new URL(this.base, this.manifestUrl);
     return new URL(path.replace(/^\//, '').split('/').map(encodeURIComponent).join('/'), base).href;
   },
 
   async run() {
-    const { btn, progress, bar } = this.el;
+    const { btn, progress, bar, cancel, check } = this.el;
     btn.disabled = true;
+    check.disabled = true;
     progress.hidden = false;
-    const files = this.pending;
-    const total = files.reduce((n, f) => n + f.size, 0);
-    // a stopped run carries on where it stopped: the files before that are already staged
-    let done = files.slice(0, this.at).reduce((n, f) => n + f.size, 0);
+    // empty files are made by Nomad at commit
+    const todo = this.pending.filter(i => this.files[i].size > 0);
+    const total = todo.reduce((n, i) => n + this.files[i].size, 0) || 1;
+    let done = todo.slice(0, this.at).reduce((n, i) => n + this.files[i].size, 0);
     bar.style.width = Math.round(done * 100 / total) + '%';
-    for (let i = this.at; i < files.length; i++) {
-      const f = files[i];
-      this.say(`Updating ${i + 1} of ${files.length} · ${f.path.replace(/^\//, '')}`);
-      let ok = false;
-      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+    for (let k = this.at; k < todo.length; k++) {
+      const i = todo[k], f = this.files[i];
+      this.say(`Updating ${k + 1} of ${todo.length} · ${f.path.replace(/^\//, '')}`);
+      let ok = false, refused = false;
+      for (let attempt = 0; attempt < 3 && !ok && !refused; attempt++) {
         if (attempt) await new Promise(res => setTimeout(res, 1500 * attempt));
         try {
-          const r = await fetch(this.fileUrl(f.path), { cache: 'no-store' });
+          const r = await fetch(this.fileUrl(f.path), { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
           const blob = r.ok ? await r.blob() : null;
           if (!blob || blob.size !== f.size) continue;   // a short download: fetch it again
-          const q = `path=${encodeURIComponent(f.path)}&size=${f.size}&sha256=${f.sha256}`;
-          const s = await this.retry(() => adminFetch('/api/update/stage?' + q, { method: 'POST',
+          const s = await this.retry(() => adminFetch(`/api/update/stage?i=${i}&path=${encodeURIComponent(f.path)}`, { method: 'POST',
             headers: { 'Content-Type': 'application/octet-stream' }, body: blob }));
           ok = s.ok;
+          refused = s.status === 409;   // the list Nomad holds went away: check again
         } catch (e) { ok = false; }
       }
       if (!ok) {
         // nothing is replaced until the commit, so the staged files can wait for the retry
-        this.at = i;
+        this.at = k;
         progress.hidden = true;
-        this.say(`Update stopped at ${f.path.replace(/^\//, '')} · nothing was changed`);
-        btn.disabled = false;
+        this.say(refused ? NOMAD_NAME + ' no longer has that list. Check for updates again.'
+                         : `Update stopped at ${f.path.replace(/^\//, '')} · nothing was changed`);
+        btn.disabled = refused;
+        check.disabled = false;
         btn.textContent = 'Try again';
         return;
       }
       done += f.size;
       bar.style.width = Math.round(done * 100 / total) + '%';
     }
+    this.say('Putting files in place…');
     const c = await this.retry(() => adminFetch('/api/update/commit', { method: 'POST' }));
-    if (!c.ok) {
-      // some files went in, some didn't: checking again finds what still differs
+    if (c.status !== 202) {
+      const j = await c.json().catch(() => ({}));
       progress.hidden = true;
-      this.say("Some files couldn't be replaced · see Logs");
+      this.say(j.error ? `Not updated: ${j.error}` : `Not updated (HTTP ${c.status}).`);
       btn.disabled = false;
-      btn.textContent = 'Check again';
-      btn.onclick = async () => {
-        btn.disabled = true;
-        this.say('Checking files…');
-        const local = await this.localHashes(this.manifest.files.map(x => x.path));
-        if (!local) { btn.disabled = false; return; }
-        this.pending = this.manifest.files.filter(x => !local[x.path] || local[x.path][1] !== x.sha256)
-                                          .map(x => Object.assign({ isNew: !local[x.path] }, x));
-        this.render();
-      };
+      check.disabled = false;
       return;
     }
-    // Scripts and styles are cached for 10 minutes and a reload does not revalidate them,
+    const end = await this.poll();
+    progress.hidden = true;
+    cancel.hidden = true;
+    if (!end || end.state !== 'done' || (end.failed && end.failed.length)) {
+      this.say("Some files couldn't be replaced · see Logs. Check for updates again to finish.");
+      check.disabled = false;
+      return;
+    }
+    // Scripts and styles may be cached for 10 minutes and a reload does not revalidate them,
     // so refresh each replaced file in the cache first, or the page comes back half old.
-    await Promise.all(files.map(f => fetch(f.path, { cache: 'reload' }).catch(() => {})));
-    this.say(`Updated to ${this.manifest.build} · reloading`);
+    await Promise.all(todo.map(i => fetch(this.files[i].path, { cache: 'reload' }).catch(() => {})));
+    this.say(`Updated to build ${this.ready.build} · reloading`);
     setTimeout(() => location.reload(), 800);
+  },
+
+  async cancel() {
+    const r = await adminFetch('/api/update/abort', { method: 'POST' });
+    if (r.ok) {
+      this.el.btn.hidden = true;
+      this.el.cancel.hidden = true;
+      this.el.list.innerHTML = '';
+      this.el.progress.hidden = true;
+      this.say('Cancelled. Nothing was changed.');
+    } else {
+      const j = await r.json().catch(() => ({}));
+      this.say(j.error || 'Not cancelled.');
+    }
   }
 };
 
@@ -2069,7 +2142,7 @@ const Activity = {
       // older firmware answers any address it doesn't know with its start page, under a 200
       const old = r.status === 404 || !/json/.test(r.headers.get('content-type') || '');
       if (!r.ok || old) {
-        list.innerHTML = `<div class="adm-tiles-note">${old ? "This firmware has no Activity. Update the firmware." : "Nomad didn't answer (HTTP " + r.status + ').'}</div>`;
+        list.innerHTML = `<div class="adm-tiles-note">${old ? "This firmware has no Activity. Update the firmware." : NOMAD_NAME + " didn't answer (HTTP " + r.status + ').'}</div>`;
         if (old) this.stop();
         return;
       }
@@ -2110,7 +2183,7 @@ const Activity = {
         body: new URLSearchParams({ id: String(id) }) });
       const j = await r.json().catch(() => ({}));
       msg.textContent = r.ok ? (what === 'stop' ? 'Stopped.' : 'Allowed again.') : (j.error || 'HTTP ' + r.status);
-    } catch (e) { msg.textContent = "Couldn't reach Nomad."; }
+    } catch (e) { msg.textContent = "Couldn't reach " + NOMAD_NAME + "."; }
     this.tick();
   },
 };
@@ -2134,12 +2207,12 @@ const CardHealth = {
       if (r.status === 404 || (r.ok && !/json/.test(r.headers.get('content-type') || ''))) {
         sum.textContent = "This firmware doesn't have card health yet."; document.getElementById('hl-check').hidden = true; return null;
       }
-      if (!r.ok) { sum.textContent = "Nomad didn't answer (HTTP " + r.status + ').'; return null; }
+      if (!r.ok) { sum.textContent = NOMAD_NAME + " didn't answer (HTTP " + r.status + ').'; return null; }
       const d = await r.json();
       this.render(d);
       this.loaded = true;
       return d;
-    } catch (e) { sum.textContent = "Couldn't reach Nomad."; return null; }
+    } catch (e) { sum.textContent = "Couldn't reach " + NOMAD_NAME + "."; return null; }
   },
   render(d) {
     const b = d.boot || {}, c = d.check || {}, card = d.card || {};
@@ -2178,7 +2251,7 @@ const CardHealth = {
     try {
       const r = await adminFetch('/api/storage-health/check', { method: 'POST' });
       if (!r.ok && r.status !== 409) { const j = await r.json().catch(() => ({})); msg.textContent = j.error || 'HTTP ' + r.status; return; }
-    } catch (e) { msg.textContent = "Couldn't reach Nomad."; return; }
+    } catch (e) { msg.textContent = "Couldn't reach " + NOMAD_NAME + "."; return; }
     for (let i = 0; i < 90; i++) {
       await new Promise(res => setTimeout(res, 1000));
       const d = await this.load();
@@ -2193,7 +2266,8 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 /* Backup: settings to a file and back */
-const BACKUP_SETTINGS = ['wifiSSID', 'wifiPassword', 'rgbMode', 'rgbColor', 'brightness', 'autoGenerateMedia', 'flipScreen', 'screenQr', 'dlnaEnabled', 'dnsCatchAll'];
+// never WiFi Mode's network or the admin password: those live in Nomad itself (plan 6.5, D6)
+const BACKUP_SETTINGS = ['wifiSSID', 'wifiPassword', 'rgbMode', 'rgbColor', 'brightness', 'autoGenerateMedia', 'flipScreen', 'screenQr', 'dlnaEnabled', 'dlnaSta', 'dnsCatchAll'];
 async function backupDownload() {
   const msg = document.getElementById('bk-msg');
   try {
@@ -2215,24 +2289,27 @@ async function backupDownload() {
 async function backupRestore(f) {
   const msg = document.getElementById('bk-msg');
   let b;
-  try { b = JSON.parse(await f.text()); } catch (e) { msg.textContent = "That file isn't a Nomad backup."; return; }
-  if (!b || b.nomadBackup !== 1 || typeof b.settings !== 'object') { msg.textContent = "That file isn't a Nomad backup."; return; }
+  try { b = JSON.parse(await f.text()); } catch (e) { msg.textContent = "That file isn't a " + NOMAD_NAME + " backup."; return; }
+  if (!b || b.nomadBackup !== 1 || typeof b.settings !== 'object') { msg.textContent = "That file isn't a " + NOMAD_NAME + " backup."; return; }
   const when = b.saved ? new Date(b.saved).toLocaleString() : 'an unknown date';
   if (!confirm(`Restore the settings from ${when}? This replaces the hotspot, pages, theme, screen and lights settings.`)) return;
   const done = [], failed = [];
+  let skippedPw = false;            // a published hotspot password in the backup is left out
   const post = (url, body) => adminFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ body: JSON.stringify(body) }) });
   try {
     const s = {};
     for (const k of BACKUP_SETTINGS) if (k in b.settings) s[k] = b.settings[k];
     if (s.wifiPassword === '') s.wifiOpen = true;
+    if (s.wifiPassword && wifiPwPublished(s.wifiPassword, s.wifiSSID)) { delete s.wifiPassword; skippedPw = true; }
     ((await post('/settings', s)).ok ? done : failed).push('settings');
     if (b.pages && typeof b.pages === 'object') ((await post('/api/ui-config', b.pages)).ok ? done : failed).push('pages');
     const t = await ThemeManager.writeCard(b.theme && typeof b.theme === 'object' ? b.theme : null);
     (t.ok ? done : failed).push('theme');
   } catch (e) { failed.push('the rest (' + e.message + ')'); }
-  msg.textContent = failed.length ? `Restored ${done.join(', ') || 'nothing'}. Not restored: ${failed.join(', ')}.`
-    : 'Restored. Hotspot changes take effect after a restart.';
+  msg.textContent = (failed.length ? `Restored ${done.join(', ') || 'nothing'}. Not restored: ${failed.join(', ')}.`
+    : 'Restored. Hotspot changes take effect after a restart.') +
+    (skippedPw ? ' The hotspot password was not restored (it was a published one).' : '');
   try { loadSettings(); loadUiConfig(); ThemeManager.sync(); } catch (e) {}
 }
 document.addEventListener('DOMContentLoaded', () => {
@@ -2345,7 +2422,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 /* Firmware over the air or from a file (NomadFirmware.h). Nomad writes the spare slot,
-   checks the file (signed by nomadflash, for this board, newer unless allowed) and only
+   checks the file (signed by this project's key, for this board, newer unless allowed) and only
    then offers the restart. */
 const Firmware = {
   data: null,
@@ -2357,7 +2434,8 @@ const Firmware = {
       // only a 404 (or the portal page in its place) means no update route. A 503 or an
       // expired sign-in (401) keeps what is shown until the next poll
       if (r.status === 404 || (r.ok && !json)) {
-        this.el('fw-now').textContent = "This firmware can't update itself yet. Update it once over USB from nomadflash.";
+        this.el('fw-now').textContent = "This firmware can't update itself yet. Update it once over USB.";
+        this.flashLink(this.el('fw-source'), 'Flash page');
         this.el('fw-actions').hidden = true;
         return null;
       }
@@ -2368,12 +2446,51 @@ const Firmware = {
       return this.data;
     } catch (e) { return null; }
   },
+  // a link out, made as an element (never HTML from the device), with no Referer
+  flashLink(el, text, href) {
+    const a = document.createElement('a');
+    a.href = href || (this.data && this.data.flash) || NOMAD_FLASH_PAGE;
+    a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = text;
+    el.appendChild(document.createTextNode(' '));
+    el.appendChild(a);
+  },
+  // whose updates this Nomad takes (plan U §4.5), and the channel it follows
+  renderSource(d) {
+    const src = this.el('fw-source');
+    if (!src) return;
+    src.textContent = '';
+    if (Array.isArray(d.keys)) {
+      const keys = d.keys.map(k => `${k.name} (${k.id})`).join(' or ');
+      src.textContent = d.keys.length
+        ? `Updates from ${d.source || 'the update site'}. Accepts firmware signed with ${keys}; compare the ids with the release page.`
+        : `Updates from ${d.source || 'the update site'}, once this build has a signing key. Until then, update over USB:`;
+      if (!d.keys.length) this.flashLink(src, 'Flash page', d.flash);
+    } else {
+      // firmware from the original project: it takes the original author's updates only
+      src.textContent = "This firmware only takes updates from the original project's site. To get tunlezah/nomad updates, flash it once over USB:";
+      this.flashLink(src, 'Flash page', d.flash);
+    }
+    const wrap = this.el('fw-chan-wrap'), sel = this.el('fw-chan');
+    if (wrap && sel) {
+      wrap.hidden = !Array.isArray(d.channels);
+      if (d.channel) sel.value = d.channel;
+      if (!sel._wired) {
+        sel._wired = true;
+        sel.addEventListener('change', async () => {
+          const r = await adminFetch('/api/update/channel?name=' + encodeURIComponent(sel.value), { method: 'POST' });
+          if (!r.ok) alert("Couldn't change the update channel.");
+          this.load();
+        });
+      }
+    }
+  },
   render(d) {
     this.el('fw-now').textContent = `Running ${d.version} for ${d.board}, ${d.channel} channel.`;
+    this.renderSource(d);
     const last = this.el('fw-last');
     last.textContent = d.proving ? 'Checking the update works. Give it a minute.'
       : d.last && d.last.result === 'ok' ? `Updated to ${d.last.version}.`
-      : d.last && d.last.result === 'back' ? `Tried ${d.last.version}, but ${d.last.why || 'it didn\'t start'}. Nomad went back to ${d.version}.`
+      : d.last && d.last.result === 'back' ? `Tried ${d.last.version}, but ${d.last.why || 'it didn\'t start'}. ${NOMAD_NAME} went back to ${d.version}.`
       : '';
     const pull = this.el('fw-pull'), pick = this.el('fw-pick');
     const busy = ['receiving', 'pulling', 'checking'].includes(d.state);
@@ -2382,7 +2499,7 @@ const Firmware = {
     pull.title = d.canPull ? '' : 'Needs WiFi Mode on a network with internet';
     const msg = this.el('fw-msg');
     if (!d.signed) msg.textContent = "This build can only be updated over USB.";
-    else if (!d.spare) msg.textContent = "Nomad has no spare firmware slot. Update it once over USB from nomadflash.";
+    else if (!d.spare) msg.textContent = NOMAD_NAME + " has no spare firmware slot. Update it once over USB.";
     else if (d.state === 'failed') msg.textContent = d.error || 'The update stopped.';
     else if (d.state === 'idle' && d.error) msg.textContent = d.error;
     else if (!busy && d.state !== 'ready') msg.textContent = '';
@@ -2392,12 +2509,13 @@ const Firmware = {
       const pct = d.total ? Math.round(d.written / d.total * 100) : 0;
       this.el('fw-bar').style.width = pct + '%';
       this.el('fw-progress-text').textContent = d.state === 'checking' ? 'Checking the firmware…'
-        : d.state === 'pulling' && !d.total ? 'Asking nomadflash…'
+        : d.state === 'pulling' && !d.total ? 'Asking the update site…'
         : `${d.state === 'pulling' ? 'Downloading' : 'Writing'} ${(d.written / 1e6).toFixed(1)} of ${(d.total / 1e6).toFixed(1)} MB`;
     }
     const ready = this.el('fw-ready');
     ready.hidden = d.state !== 'ready';
-    if (d.ready) this.el('fw-ready-text').textContent = `${d.ready.version} for ${d.ready.board} is checked and ready.`;
+    if (d.ready) this.el('fw-ready-text').textContent = `${d.ready.version} for ${d.ready.board} is checked and ready` +
+      (d.ready.signer ? `, signed by ${d.ready.signer}.` : '.');
   },
   async poll() {
     for (let i = 0; i < 600; i++) {
@@ -2407,7 +2525,7 @@ const Firmware = {
     }
   },
   async pull() {
-    if (!confirm('Check nomadflash for new firmware? Films pause for a minute or two while it downloads. Nothing changes until you restart into it.')) return;
+    if (!confirm(`Check ${(this.data && this.data.source) || 'the update site'} for new firmware? Films pause for a minute or two while it downloads. Nothing changes until you restart into it.`)) return;
     const older = this.el('fw-older').checked ? '?older=1' : '';
     const r = await adminFetch('/api/firmware/pull' + older, { method: 'POST' });
     if (!r.ok) { const j = await r.json().catch(() => ({})); this.el('fw-msg').textContent = j.error || 'HTTP ' + r.status; return; }
@@ -2442,11 +2560,12 @@ const Firmware = {
   async apply() {
     const d = this.data || {};
     if (!d.ready) return;
-    if (!confirm(`Restart into ${d.ready.version}? Everything playing stops for about a minute. If it doesn't start right, Nomad goes back to ${d.version} on its own.`)) return;
-    const r = await adminFetch('/api/firmware/apply', { method: 'POST' });
+    if (!confirm(`Restart into ${d.ready.version}? Everything playing stops for about a minute. If it doesn't start right, ${NOMAD_NAME} goes back to ${d.version} on its own.`)) return;
+    // the version shown here: Nomad refuses if a different build was checked since
+    const r = await adminFetch('/api/firmware/apply?version=' + encodeURIComponent(d.ready.version), { method: 'POST' });
     if (!r.ok) { const j = await r.json().catch(() => ({})); this.el('fw-msg').textContent = j.error || 'HTTP ' + r.status; return; }
     this.el('fw-ready').hidden = true;
-    this.el('fw-msg').textContent = 'Restarting. This page reconnects when Nomad is back.';
+    this.el('fw-msg').textContent = 'Restarting. This page reconnects when ' + NOMAD_NAME + ' is back.';
     await new Promise((res) => setTimeout(res, 8000));
     for (let i = 0; i < 60; i++) {
       const back = await this.load();

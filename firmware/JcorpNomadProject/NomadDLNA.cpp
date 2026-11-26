@@ -1,10 +1,12 @@
 // NomadDLNA.cpp - see NomadDLNA.h for the overview.
 
 #include "NomadDLNA.h"
+#include "NomadBrand.h"   // NOMAD_APP_NAME: what TVs list this server as
 #include <WiFi.h>
 #include <AsyncUDP.h>
 #include <ArduinoJson.h>
 #include "NomadSD.h"
+#include "NomadNetGuard.h"   // NomadSsdpGate: our network only, and no faster than TVs need
 
 // the sketch aliases SD_MMC to the SdFat shim, do the same here
 #define SD_MMC NomadSD
@@ -20,6 +22,8 @@ extern void webLogf(const String &type, const char *format, ...);
 extern IPAddress nomadLocalIP();  // STA address in WiFi Mode, AP address on the hotspot
 
 static AsyncUDP s_ssdp;
+static NomadSsdpGate s_gate;                       // only touched on the async_udp task, and by dlnaSetNetwork
+static volatile uint32_t s_ssdpAnswered = 0, s_ssdpDropped = 0;
 static bool s_enabled = true;
 static bool s_started = false;
 static unsigned long s_lastNotify = 0;
@@ -28,7 +32,9 @@ static char s_uuid[48] = "";
 static const char *ST_ROOT = "upnp:rootdevice";
 static const char *ST_MS   = "urn:schemas-upnp-org:device:MediaServer:1";
 static const char *ST_CDS  = "urn:schemas-upnp-org:service:ContentDirectory:1";
-static const char *SSDP_SERVER = "FreeRTOS/10 UPnP/1.0 JcorpNomad/4.8";
+// the product token is the name with no spaces in it (spaces end a token here): set one
+// in NomadBrand.h with spaces and TVs read only its first word
+static const char *SSDP_SERVER = "FreeRTOS/10 UPnP/1.0 " NOMAD_APP_NAME "/5";
 
 // one flags string everywhere. OP=01 = byte seek, and the LG-required
 // realTimeInfo header is added by handleRangeRequest on the stream itself.
@@ -87,51 +93,63 @@ static void ssdpAnnounce(bool alive) {
   s_ssdp.print(ssdpNotify(ST_CDS, false, alive));
 }
 
-// case-insensitive header pull out of a raw SSDP packet. must anchor to line
-// starts: every M-SEARCH has a HOST: line that ends in "st:", so an unanchored
-// search for ST: grabs the host address and no discovery request ever matches
-static String ssdpHeader(const String &pkt, const char *name) {
-  String low = pkt;
-  low.toLowerCase();
-  String key = String(name) + ":";
-  key.toLowerCase();
-  int i = -1;
-  int from = 0;
-  while ((i = low.indexOf(key, from)) >= 0) {
-    if (i == 0 || low.charAt(i - 1) == '\n') break;  // header names start a line
-    from = i + 1;
+// the ST header's value, found in place (a line that starts "ST:", any case), into st;
+// false when there is none or it doesn't fit. Anchored to line starts: every M-SEARCH has a
+// HOST: line that ends in "st:", so an unanchored search would read the host address.
+static bool ssdpFindST(const uint8_t *d, size_t n, char *st, size_t cap) {
+  for (size_t i = 0; i + 3 < n; ++i) {
+    if (i && d[i - 1] != '\n') continue;
+    if ((d[i] | 0x20) != 's' || (d[i + 1] | 0x20) != 't' || d[i + 2] != ':') continue;
+    size_t j = i + 3, k = 0;
+    while (j < n && (d[j] == ' ' || d[j] == '\t')) ++j;
+    while (j < n && d[j] != '\r' && d[j] != '\n') { if (k + 1 >= cap) return false; st[k++] = (char)d[j++]; }
+    while (k && (st[k - 1] == ' ' || st[k - 1] == '\t')) --k;
+    st[k] = 0;
+    return k > 0;
   }
-  if (i < 0) return "";
-  int e = pkt.indexOf('\r', i);
-  if (e < 0) e = pkt.length();
-  String v = pkt.substring(i + key.length(), e);
-  v.trim();
-  return v;
+  return false;
 }
 
+// An M-SEARCH from Nomad's own network gets its answer, within a shared budget (NomadSsdpGate:
+// 12 at once, then 4 a second). Anything else is dropped before a byte is copied: no Strings
+// for packets that get no answer, and no answers to a spoofed address elsewhere.
 static void onSSDPPacket(AsyncUDPPacket packet) {
   if (!s_enabled) return;
-  if (packet.length() < 20 || packet.length() > 1024) return;
-  String pkt;
-  pkt.reserve(packet.length());
-  for (size_t i = 0; i < packet.length(); i++) pkt += (char)packet.data()[i];
-  if (!pkt.startsWith("M-SEARCH")) return;
-
-  String st = ssdpHeader(pkt, "ST");
+  const size_t n = packet.length();
+  const uint8_t *d = packet.data();
+  if (n < 20 || n > 1024 || memcmp(d, "M-SEARCH", 8)) return;
   IPAddress ip = packet.remoteIP();
+  if (!s_gate.onOurNetwork((uint32_t)ip)) { s_ssdpDropped++; return; }
+  char st[64];
+  if (!ssdpFindST(d, n, st, sizeof(st))) { s_ssdpDropped++; return; }
+  const bool all = !strcasecmp(st, "ssdp:all");
+  const uint16_t cost = all ? 3 : (!strcasecmp(st, ST_ROOT) || !strcasecmp(st, ST_MS) || !strcasecmp(st, ST_CDS)) ? 1 : 0;
+  if (!cost) return;                                     // something else on the network: not us
+  if (!s_gate.take(millis(), cost)) { s_ssdpDropped++; return; }
+  s_ssdpAnswered++;
   uint16_t port = packet.remotePort();
 
-  if (st.equalsIgnoreCase("ssdp:all")) {
+  if (all) {
     ssdpSendTo(ssdpResponse(ST_ROOT, false), ip, port);
     ssdpSendTo(ssdpResponse(ST_MS, false), ip, port);
     ssdpSendTo(ssdpResponse(ST_CDS, false), ip, port);
-  } else if (st.equalsIgnoreCase(ST_ROOT)) {
+  } else if (!strcasecmp(st, ST_ROOT)) {
     ssdpSendTo(ssdpResponse(ST_ROOT, false), ip, port);
-  } else if (st.equalsIgnoreCase(ST_MS)) {
+  } else if (!strcasecmp(st, ST_MS)) {
     ssdpSendTo(ssdpResponse(ST_MS, false), ip, port);
-  } else if (st.equalsIgnoreCase(ST_CDS)) {
+  } else {
     ssdpSendTo(ssdpResponse(ST_CDS, false), ip, port);
   }
+}
+
+void dlnaSetNetwork(IPAddress ip, IPAddress mask) {
+  const uint32_t m = (uint32_t)mask;
+  s_gate.net = (uint32_t)ip & m;
+  s_gate.mask = m;
+}
+void dlnaStats(uint32_t &answered, uint32_t &dropped) {
+  answered = s_ssdpAnswered;
+  dropped = s_ssdpDropped;
 }
 
 void dlnaStart() {
@@ -182,10 +200,9 @@ static void sendDeviceXml(AsyncWebServerRequest *request) {
     "<specVersion><major>1</major><minor>0</minor></specVersion>"
     "<device>"
     "<deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>"
-    "<friendlyName>Nomad</friendlyName>"
-    "<manufacturer>Jcorp</manufacturer>"
-    "<manufacturerURL>http://jcorp.local</manufacturerURL>"
-    "<modelName>Nomad Media Server</modelName>"
+    "<friendlyName>" NOMAD_APP_NAME "</friendlyName>"
+    "<manufacturer>" NOMAD_APP_NAME "</manufacturer>"
+    "<modelName>" NOMAD_APP_NAME " Media Server</modelName>"
     "<modelDescription>Offline SD card media server</modelDescription>"
     "<modelNumber>Mk4</modelNumber>"
     "<UDN>" + String(deviceUUID()) + "</UDN>"
@@ -591,7 +608,7 @@ static void handleBrowse(AsyncWebServerRequest *request, const String &body) {
   if (objectId == "0" || objectId == "") {
     if (metadata) {
       didl += "<container id=\"0\" parentID=\"-1\" restricted=\"1\" searchable=\"0\">"
-              "<dc:title>Nomad</dc:title><upnp:class>object.container.storageFolder</upnp:class></container>";
+              "<dc:title>" NOMAD_APP_NAME "</dc:title><upnp:class>object.container.storageFolder</upnp:class></container>";
       returned = 1; total = 1;
     } else {
       for (int i = 0; i < NBUCKETS; i++) {

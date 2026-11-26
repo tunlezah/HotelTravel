@@ -49,10 +49,10 @@ function toast(msg, ms = 2600) {
 
 function whyFailed(e) {
   const m = String((e && e.message) || e || '');
-  if (/busy/i.test(m)) return "Nomad's card is busy. Try again in a moment.";
-  if (e instanceof TypeError || /fetch|network|load failed/i.test(m)) return "Lost touch with Nomad. Check this phone is still on Nomad's WiFi, then try again.";
+  if (/busy/i.test(m)) return NOMAD_NAME + "'s card is busy. Try again in a moment.";
+  if (e instanceof TypeError || /fetch|network|load failed/i.test(m)) return "Lost touch with " + NOMAD_NAME + ". Check this phone is still on " + NOMAD_NAME + "'s WiFi, then try again.";
   if (/HTTP 404/.test(m)) return 'A map file is missing from the card. Copy the map pack again with Nomad-Tools.';
-  if (/HTTP 5\d\d/.test(m)) return "Nomad couldn't read the card. Try again, or restart Nomad.";
+  if (/HTTP 5\d\d/.test(m)) return NOMAD_NAME + " couldn't read the card. Try again, or restart " + NOMAD_NAME + ".";
   return 'Something went wrong (' + esc(m) + '). Try again.';
 }
 const errBox = (msg, retryId) => `<div class="err"><span class="ic">${icon('warning', 18)}</span><div>${msg}${retryId ? `<div><button class="btn" id="${retryId}">Try again</button></div>` : ''}</div></div>`;
@@ -382,7 +382,7 @@ function boundsOf(list) {
 }
 
 const COORD_FMTS = [['dd', 'Lat/Lon'], ['dms', 'D° M′ S″'], ['utm', 'UTM'], ['mgrs', 'MGRS']];
-const FLAVORS = [['auto', 'Nomad'], ['light', 'Light'], ['dark', 'Dark'], ['white', 'White'], ['grayscale', 'Gray'], ['black', 'Black']];
+const FLAVORS = [['auto', NOMAD_NAME], ['light', 'Light'], ['dark', 'Dark'], ['white', 'White'], ['grayscale', 'Gray'], ['black', 'Black']];
 function renderPanel() {
   const P = $('panel');
   if (prefs.pack !== 'all' && !packs.some((p) => p.id === prefs.pack)) prefs.pack = 'all';
@@ -569,7 +569,7 @@ async function placesNamed(q) {
   found.sort((a, b) => (a.score || 0) - (b.score || 0));
   const list = out.concat(found).slice(0, 12);
   let note = '';
-  if (failed) note = "Lost touch with Nomad while searching. Check you are still on its WiFi.";
+  if (failed) note = "Lost touch with " + NOMAD_NAME + " while searching. Check you are still on its WiFi.";
   else if (!list.length) note = more ? 'Keep typing…'
     : `Nothing called “${esc(q.trim())}” on these maps. Try part of the name, a town, an address like “1200 Main St”, or coordinates.`;
   return { list, note };
@@ -1594,9 +1594,9 @@ async function roadBlocked() {
 // Nomad is out of reach: what is on screen still works, a new plan has to wait
 function outOfReach() {
   if (!nav) return;
-  $('bWhat').textContent = "Out of Nomad's range: keep to the route shown";
-  $('bThen').textContent = "Rerouting resumes on Nomad's WiFi";
-  toast("Out of Nomad's range", 5000);
+  $('bWhat').textContent = "Out of " + NOMAD_NAME + "'s range: keep to the route shown";
+  $('bThen').textContent = "Rerouting resumes on " + NOMAD_NAME + "'s WiFi";
+  toast("Out of " + NOMAD_NAME + "'s range", 5000);
 }
 function arrive() {
   const short = nav && nav.r.res.offRoad && nav.r.res.offRoad[1] > 1000 ? nav.r.res.offRoad[1] : 0;

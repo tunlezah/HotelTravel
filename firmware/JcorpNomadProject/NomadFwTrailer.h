@@ -23,8 +23,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <ArduinoJson.h>
-#include <mbedtls/sha256.h>
-#include <mbedtls/pk.h>
+#include "NomadSign.h"   // the one signature check, shared with interface updates (D5)
 
 static const size_t NOMAD_FW_TRAILER_BYTES = 512;
 
@@ -46,8 +45,7 @@ struct FwTrailerMeta { char board[24]; char version[24]; char channel[24]; };
 
 // t: the last 512 bytes; total: the whole file's size; imageSha: SHA-256 of everything before t.
 // keys: any struct with .der and .len (U's NomadPubKey, or a one-key stand-in); a key with no
-// bytes is skipped. *signer: the index of the key that verified it, or -1. One
-// mbedtls_pk_context at a time, freed before the next, so the stack cost is one key's worth.
+// bytes is skipped. *signer: the index of the key that verified it, or -1 (nomadVerifyAnyKey).
 template <typename K>
 static FwTrailerResult fwParseTrailer(const uint8_t *t, uint32_t total, const uint8_t imageSha[32],
                                       const K *keys, size_t keyCount, int *signer, FwTrailerMeta *out) {
@@ -65,18 +63,8 @@ static FwTrailerResult fwParseTrailer(const uint8_t *t, uint32_t total, const ui
   if (sigLen == 0 || sigAt + 2 + sigLen > NOMAD_FW_TRAILER_BYTES) return FWT_SIG_LEN;
   if (keyCount == 0) return FWT_NO_KEY;
   uint8_t signedSha[32];
-  mbedtls_sha256(t, sigAt, signedSha, 0);
-  int who = -1;
-  for (size_t k = 0; k < keyCount && who < 0; k++) {
-    if (!keys[k].der || keys[k].len == 0) continue;
-    mbedtls_pk_context pk;
-    mbedtls_pk_init(&pk);
-    int rc = mbedtls_pk_parse_public_key(&pk, keys[k].der, keys[k].len);
-    // mbedTLS refuses DER with bytes after the signature, so the length must be exact
-    if (rc == 0) rc = mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, signedSha, 32, t + sigAt + 2, sigLen);
-    mbedtls_pk_free(&pk);
-    if (rc == 0) who = (int)k;
-  }
+  nomadSha256(t, sigAt, signedSha);
+  const int who = nomadVerifyAnyKey(keys, keyCount, signedSha, t + sigAt + 2, sigLen);
   if (who < 0) return FWT_BAD_SIG;
   if (signer) *signer = who;
   StaticJsonDocument<384> meta;

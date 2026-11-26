@@ -8,11 +8,11 @@
 <link rel="icon" href="/favicon.ico">
 <link rel="stylesheet" href="/master.css">
 <link rel="stylesheet" href="/assets/plyr.css">
-<script src="/theme-boot.js?v=5"></script>
+<script src="/theme-boot.js?v=10"></script>
 <script src="/nomad-icons.js?v=1"></script>
-<script src="/nomad-utils.js?v=52"></script>
+<script src="/nomad-utils.js?v=55"></script>
 <script src="/assets/plyr.min.js"></script>
-<script src="/theme-manager.js?v=5"></script>
+<script src="/theme-manager.js?v=7"></script>
 <style>
   /* Watch together. The party state lives on Nomad (NomadParty.h). */
   :root { --wt-r: 14px; }
@@ -24,8 +24,8 @@
   .wt-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .wt-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 16px; border-radius: 11px;
     border: 1px solid var(--card-border); background: var(--card-bg, var(--card)); color: var(--text); font: inherit; font-weight: 700; font-size: .9rem; cursor: pointer; }
-  .wt-btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
-  .wt-btn.danger { color: #e5484d; border-color: color-mix(in srgb, #e5484d 40%, transparent); }
+  .wt-btn.primary { background: var(--primary); border-color: var(--primary); color:var(--color-on-primary); }
+  .wt-btn.danger { color: #e5484d; border-color: rgba(229, 72, 77, 0.4); }
   .wt-btn:disabled { opacity: .5; cursor: default; }
   .wt-btn svg { width: 18px; height: 18px; }
   .wt-input { height: 42px; padding: 0 12px; border-radius: 11px; border: 1px solid var(--card-border); background: var(--bg); color: var(--text); font: inherit; font-size: 1rem; box-sizing: border-box; min-width: 0; }
@@ -35,7 +35,7 @@
   .wt-start { display: grid; gap: 12px; grid-template-columns: 1fr; }
   @media (min-width: 720px) { .wt-start { grid-template-columns: 1fr 1fr; } }
   .wt-big { display: flex; flex-direction: column; gap: 10px; }
-  .wt-big .ico { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); }
+  .wt-big .ico { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: rgba(var(--primary-rgb), 0.14); color: var(--primary); }
   .wt-big .ico svg { width: 24px; height: 24px; }
   #codeIn { letter-spacing: .35em; text-transform: uppercase; font-weight: 800; text-align: center; width: 9rem; }
   .wt-name { margin-bottom: 12px; }
@@ -43,15 +43,15 @@
 
   /* the room */
   .wt-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .wt-code { font-size: 1.6rem; font-weight: 900; letter-spacing: .3em; padding: 6px 12px; border-radius: 12px; background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); cursor: pointer; }
+  .wt-code { font-size: 1.6rem; font-weight: 900; letter-spacing: .3em; padding: 6px 12px; border-radius: 12px; background: rgba(var(--primary-rgb), 0.12); color: var(--primary); cursor: pointer; }
   .wt-top .grow { flex: 1; min-width: 160px; }
   .wt-title { font-weight: 800; font-size: 1.05rem; margin: 0; overflow-wrap: anywhere; }
   .wt-people { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .wt-person { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: .8rem; font-weight: 700;
-    background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--text); }
+    background: rgba(128, 128, 140, 0.14); color: var(--text); }
   .wt-person .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .5; }
   .wt-person.ready .dot { background: #16a34a; opacity: 1; }
-  .wt-person.me { outline: 2px solid color-mix(in srgb, var(--primary) 50%, transparent); }
+  .wt-person.me { outline: 2px solid rgba(var(--primary-rgb), 0.5); }
   .wt-person .host { font-size: .68rem; color: var(--primary); text-transform: uppercase; letter-spacing: .04em; }
 
   .wt-stage { position: relative; border-radius: var(--wt-r); overflow: hidden; background: #000; margin-bottom: 12px; }
@@ -61,7 +61,7 @@
   .wt-banner { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 20; padding: 8px 14px; border-radius: 999px;
     background: rgba(0,0,0,.72); color: #fff; font-weight: 700; font-size: .85rem; pointer-events: none; white-space: nowrap; }
   .wt-sound { position: absolute; top:0;right:0;bottom:0;left:0;inset:0; z-index: 25; display: grid; place-items: center; background: rgba(0,0,0,.35); border: 0; cursor: pointer; }
-  .wt-sound span { display: inline-flex; gap: 8px; align-items: center; padding: 12px 20px; border-radius: 999px; background: var(--primary); color: #fff; font-weight: 800; font-size: 1rem; }
+  .wt-sound span { display: inline-flex; gap: 8px; align-items: center; padding: 12px 20px; border-radius: 999px; background: var(--primary); color:var(--color-on-primary); font-weight: 800; font-size: 1rem; }
   .wt-sound svg { width: 20px; height: 20px; }
   .wt-status { display: flex; gap: 12px; flex-wrap: wrap; font-size: .82rem; color: var(--muted); }
   .wt-status b { color: var(--text); }
@@ -69,15 +69,15 @@
   /* voting */
   .wt-vote-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
   .wt-vote-head h2 { margin: 0; flex: 1; }
-  .wt-chip { font-size: .72rem; font-weight: 800; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); }
+  .wt-chip { font-size: .72rem; font-weight: 800; padding: 3px 9px; border-radius: 999px; background: rgba(var(--primary-rgb), 0.14); color: var(--primary); }
   .wt-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 10px; }
   .wt-pick { position: relative; border: 2px solid transparent; border-radius: 12px; overflow: hidden; background: var(--bg); cursor: default; text-align: left; padding: 0; font: inherit; color: inherit; }
   .wt-pick.can { cursor: pointer; }
   .wt-pick.mine { border-color: var(--primary); }
-  .wt-pick.win { border-color: #16a34a; box-shadow: 0 0 0 3px color-mix(in srgb, #16a34a 30%, transparent); }
-  .wt-pick .poster { aspect-ratio: 2 / 3; background: color-mix(in srgb, var(--muted) 18%, transparent); position: relative; }
+  .wt-pick.win { border-color: #16a34a; box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.3); }
+  .wt-pick .poster { aspect-ratio: 2 / 3; background: rgba(128, 128, 140, 0.18); position: relative; }
   .wt-pick .poster img { position: absolute; top:0;right:0;bottom:0;left:0;inset:0; width: 100%; height: 100%; object-fit: cover; }
-  .wt-pick .votes { position: absolute; top: 6px; right: 6px; min-width: 26px; height: 26px; border-radius: 13px; background: var(--primary); color: #fff;
+  .wt-pick .votes { position: absolute; top: 6px; right: 6px; min-width: 26px; height: 26px; border-radius: 13px; background: var(--primary); color:var(--color-on-primary);
     font-weight: 900; display: grid; place-items: center; font-size: .85rem; padding: 0 6px; box-sizing: border-box; }
   .wt-pick .meta { padding: 7px 8px 9px; }
   .wt-pick .meta b { display: block; font-size: .82rem; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -96,13 +96,13 @@
   .wt-panel .ph h3 { margin: 0; font-size: 1rem; flex: 1; min-width: 120px; color: var(--text); }
   .wt-seg { display: flex; gap: 3px; padding: 3px; border-radius: 11px; background: var(--bg); border: 1px solid var(--card-border); }
   .wt-seg button { border: 0; background: none; padding: 7px 14px; border-radius: 8px; font: inherit; font-weight: 800; font-size: .85rem; color: var(--muted); cursor: pointer; }
-  .wt-seg button.on { background: var(--primary); color: #fff; }
+  .wt-seg button.on { background: var(--primary); color:var(--color-on-primary); }
   .wt-find { position: relative; flex: 1 1 100%; }
   .wt-find svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--muted); }
   .wt-find .wt-input { width: 100%; padding-left: 34px; }
   .wt-grid { flex: 1; overflow: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 10px; align-content: start; -webkit-overflow-scrolling: touch; }
   .wt-tile { border: 0; padding: 0; background: none; text-align: left; cursor: pointer; color: var(--text); font: inherit; }
-  .wt-tile .poster { aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; position: relative; background: color-mix(in srgb, var(--muted) 18%, transparent); display: grid; place-items: center; }
+  .wt-tile .poster { aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; position: relative; background: rgba(128, 128, 140, 0.18); display: grid; place-items: center; }
   .wt-tile .poster img { position: absolute; top:0;right:0;bottom:0;left:0;inset:0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .3s; }
   .wt-tile .poster img.loaded { opacity: 1; }
   .wt-tile .poster .fb { padding: 8px; text-align: center; font-weight: 800; font-size: .8rem; color: var(--muted); }
@@ -110,10 +110,10 @@
   .wt-tile:hover .poster { outline: 2px solid var(--primary); }
   .wt-eps { flex: 1; overflow: auto; padding: 8px 12px 16px; }
   .wt-eps h4 { margin: 14px 4px 6px; font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
-  .wt-ep { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--card-border) 60%, transparent);
+  .wt-ep { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--card-border);
     background: none; padding: 11px 6px; font: inherit; color: var(--text); cursor: pointer; border-radius: 8px; }
-  .wt-ep:hover { background: color-mix(in srgb, var(--primary) 7%, transparent); }
-  .wt-ep .n { flex: 0 0 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-size: .75rem; font-weight: 800; background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); }
+  .wt-ep:hover { background: rgba(var(--primary-rgb), 0.07); }
+  .wt-ep .n { flex: 0 0 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-size: .75rem; font-weight: 800; background: rgba(var(--primary-rgb), 0.12); color: var(--primary); }
   .wt-note { padding: 30px 12px; text-align: center; color: var(--muted); grid-column: 1 / -1; }
 
   .wt-modes { display: grid; gap: 8px; }
@@ -128,9 +128,14 @@
 </style>
 </head>
 <body>
-<header>
-  <h1>Watch together</h1>
-  <a class="back-btn" href="/games.html">← Games</a>
+<header class="nx-header">
+  <a class="nx-back" href="/games.html" aria-label="Back to Games" title="Back to Games"><span class="nx-ic nx-ic-back" aria-hidden="true"></span><span class="nx-back-text">Games</span></a>
+  <span class="nx-logo" aria-hidden="true"><img src="/Logo.png" alt="" width="18" height="24"></span>
+  <div class="nx-titles"><span class="nx-name" data-brand></span><h1 class="nx-title">Watch together</h1></div>
+  <div class="nx-actions">
+    <button type="button" class="nx-btn" data-nomad="theme" aria-label="Dark mode" aria-pressed="false" title="Light or dark"><span class="nx-ic nx-ic-sun" aria-hidden="true"></span><span class="nx-ic nx-ic-moon" aria-hidden="true"></span></button>
+    <button type="button" class="nx-btn" data-nomad="settings" aria-label="Appearance and settings" aria-haspopup="dialog" title="Appearance and settings"><span class="nx-ic nx-ic-gear" aria-hidden="true"></span></button>
+  </div>
 </header>
 
 <main class="wt">
@@ -558,7 +563,7 @@ async function poll(force) {
     pollFail = 0;
   } catch (e) {
     pollFail++;
-    showBanner("Can't reach Nomad. Trying again…");
+    showBanner("Can't reach " + NOMAD_NAME + ". Trying again…");
   } finally {
     polling = false;
   }

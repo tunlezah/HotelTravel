@@ -3,41 +3,21 @@
 <html lang="en">
 <head>
     <link rel="stylesheet" href="/master.css">
-    <script src="/theme-boot.js?v=5"></script>
+    <script src="/theme-boot.js?v=10"></script>
 <script src="/nomad-icons.js?v=1"></script>
   <meta charset="UTF-8">
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Nomad • Admin</title>
   <style>
+    /* the colours are the design system's (master.css, theme-boot.js); only the
+       admin page's lighter shadows are its own */
     :root {
-      --primary: #007bff;
-      --primary-dark: #0056b3;
-      --success: #28a745;
-      --warning: #ffc107;
-      --danger: #dc3545;
-      --info: #17a2b8;
-      --secondary: #6c757d;
-      
-      /* Light theme */
-      --bg: #f8f9fa;
-      --text: #212529;
-      --muted: #6c757d;
-      --card-bg: #ffffff;
-      --card-border: #dee2e6;
-      --header-text: #ffffff;
       --shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075);
       --shadow-large: 0 0.5rem 1rem rgba(0, 0, 0, 0.15);
     }
 
-    /* Dark theme */
     body.dark {
-      --bg: #121212;
-      --text: #e9ecef;
-      --muted: #adb5bd;
-      --card-bg: #1e1e1e;
-      --card-border: #343a40;
-      --header-text: #ffffff;
       --shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.3);
       --shadow-large: 0 0.5rem 1rem rgba(0, 0, 0, 0.4);
     }
@@ -160,7 +140,7 @@
 
     .btn-primary {
       background: var(--primary);
-      color: white;
+      color:var(--color-on-primary);
     }
 
     .btn-success {
@@ -282,7 +262,7 @@
     .form-control:focus {
       outline: none;
       border-color: var(--primary);
-      box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+      box-shadow: var(--focus-ring);
     }
 
     /* brightness slider - the blue fill is a gradient JS sets on the background directly
@@ -721,7 +701,7 @@
       transform: translateX(26px);
     }
   </style>
-  <script src="theme-manager.js?v=5"></script>
+  <script src="theme-manager.js?v=7"></script>
 
   <style>
   /* Admin page layout: one sticky top, one section at a time, one card and control
@@ -732,7 +712,11 @@
   /* the top: header and sections in one block */
   .adm-top{position:sticky;top:0;z-index:50;background:var(--primary);box-shadow:0 2px 10px rgba(0,0,0,.12);}
   header.adm-header{position:static;box-shadow:none;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;
-    padding:6px 12px;min-height:0;height:44px;box-sizing:border-box;max-width:1200px;margin:0 auto;}
+    padding:6px 12px;min-height:0;height:52px;box-sizing:border-box;max-width:1200px;margin:0 auto;}
+  .adm-head-right{align-items:center;}
+  .adm-head-right .nx-btn{width:40px;height:40px;}
+  .adm-theme-note{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+  .adm-theme-note p{margin:0;flex:1 1 260px;color:var(--muted);font-size:.9rem;}
   header.adm-header h1{display:block;margin:0;font-size:1.05rem;font-weight:800;flex:1;white-space:nowrap;}
   header.adm-header .menu-button{width:auto;order:-1;padding:5px 11px;font-size:.85rem;font-weight:700;white-space:nowrap;border-radius:999px;}
   .adm-head-right{display:flex;gap:6px;}
@@ -743,7 +727,7 @@
   .adm-tabs::-webkit-scrollbar{display:none;}
   .adm-tabs button{flex:0 0 auto;border:0;background:rgba(255,255,255,.14);color:var(--header-text,#fff);border-radius:999px;padding:6px 13px;
     font-weight:700;font-size:.85rem;cursor:pointer;opacity:.85;}
-  .adm-tabs button.active{background:#fff;color:var(--primary);opacity:1;}
+  .adm-tabs button.active{background:var(--color-on-primary);color:var(--color-primary);opacity:1;}
 
   /* the sections */
   .container{padding:var(--adm-gap);}
@@ -763,7 +747,7 @@
   .adm-sections .btn,.adm-safe .btn{min-height:var(--adm-ctl);padding:0 14px;border-radius:10px;font-size:.88rem;font-weight:700;justify-content:center;width:auto;}
   .adm-sections .btn-secondary,.adm-safe .btn-secondary{background:var(--card-bg);color:var(--text);border:1px solid var(--card-border);}
   .adm-sections .btn-secondary:hover,.adm-safe .btn-secondary:hover{border-color:var(--primary);color:var(--primary);}
-  .adm-sections .btn-danger{background:var(--card-bg);color:#e5484d;border:1px solid color-mix(in srgb,#e5484d 45%,transparent);}
+  .adm-sections .btn-danger{background:var(--card-bg);color:#e5484d;border:1px solid rgba(229, 72, 77, 0.45);}
   .adm-sections .btn-danger:hover{background:#e5484d;color:#fff;}
   .adm-sections .card > .btn{width:100%;}
   .adm-sections .toggle-switch{width:46px;height:26px;flex:0 0 auto;}
@@ -773,8 +757,8 @@
   .adm-hint{font-size:.8rem;color:var(--muted);margin:0 0 10px;line-height:1.45;}
   .adm-msg{font-size:.8rem;color:var(--muted);margin-top:8px;}
   .adm-msg:empty{display:none;}
-  .adm-safe{margin:0 0 14px;padding:12px 14px;border-radius:12px;border:1px solid color-mix(in srgb,#f59e0b 60%,var(--card-border));
-    background:color-mix(in srgb,#f59e0b 12%,var(--card-bg, var(--bg)));display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;}
+  .adm-safe{margin:0 0 14px;padding:12px 14px;border-radius:12px;border:1px solid rgba(245, 158, 11, 0.6);
+    background:rgba(245, 158, 11, 0.12);display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;}
   .adm-safe[hidden]{display:none;}
   .adm-safe b{display:block;}
   .adm-safe span{display:block;font-size:.85rem;color:var(--muted);margin-top:2px;}
@@ -831,7 +815,7 @@
   .adm-seg-row{display:flex;align-items:center;gap:10px;}
   .adm-seg{flex:1;display:flex;background:var(--bg);border:1px solid var(--card-border);border-radius:10px;padding:3px;gap:3px;}
   .adm-sections .adm-seg .btn{flex:1;min-height:32px;border:0;background:none;color:var(--muted);border-radius:8px;}
-  .adm-sections .adm-seg .btn.btn-primary{background:var(--primary);color:#fff;}
+  .adm-sections .adm-seg .btn.btn-primary{background:var(--primary);color:var(--color-on-primary);}
   .adm-swatch{width:40px;height:40px;flex:0 0 40px;border:1px solid var(--card-border);border-radius:50%;padding:0;cursor:pointer;
     overflow:hidden;-webkit-appearance:none;appearance:none;background:none;}
   .adm-swatch::-webkit-color-swatch-wrapper{padding:0;}
@@ -845,9 +829,9 @@
   .adm-stat .k{display:block;font-size:.66rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700;}
   .adm-stat .v{display:block;font-weight:800;font-size:.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   /* firmware: marked as the risky one */
-  .adm-sections .card.adm-risky{border-color:color-mix(in srgb,#f59e0b 55%,var(--card-border));}
+  .adm-sections .card.adm-risky{border-color:rgba(245, 158, 11, 0.55);}
   .adm-risk{font-size:.8rem;line-height:1.45;margin:8px 0 10px;padding:8px 10px;border-radius:10px;
-    background:color-mix(in srgb,#f59e0b 12%,transparent);color:var(--text);}
+    background:rgba(245, 158, 11, 0.12);color:var(--text);}
   #fw-actions .adm-check{margin-top:2px;}
   /* popups (the WiFi QR code) */
   .adm-pop{position:fixed;top:0;right:0;bottom:0;left:0;inset:0;z-index:9000;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;}
@@ -858,7 +842,7 @@
   .adm-pop-card h2{margin:0;font-size:1rem;font-weight:800;flex:1;}
   .adm-pop .btn{min-height:38px;padding:0 14px;border-radius:10px;font-size:.88rem;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;}
   .adm-pop .btn-secondary{background:var(--card-bg,var(--card));color:var(--text);border:1px solid var(--card-border);}
-  .adm-pop .btn-primary{background:var(--primary);color:#fff;border:1px solid var(--primary);}
+  .adm-pop .btn-primary{background:var(--primary);color:var(--color-on-primary);border:1px solid var(--primary);}
   .adm-pop .btn.adm-ic{width:38px;padding:0;}
   .adm-pop .adm-ic svg{width:17px;height:17px;}
   .adm-pop .adm-seg{display:flex;gap:3px;padding:3px;border-radius:10px;background:var(--bg);border:1px solid var(--card-border);}
@@ -889,22 +873,22 @@
   .adm-facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0 4px;font-size:.84rem;}
   .adm-facts dt{color:var(--muted);font-weight:600;}
   .adm-facts dd{margin:0;font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere;}
-  .adm-badge.good{background:color-mix(in srgb,#16a34a 16%,transparent);color:#16a34a;}
-  .adm-badge.warn{background:color-mix(in srgb,#f59e0b 20%,transparent);color:#b45309;}
-  .adm-badge.bad{background:color-mix(in srgb,#e5484d 18%,transparent);color:#e5484d;}
+  .adm-badge.good{background:rgba(22, 163, 74, 0.16);color:#16a34a;}
+  .adm-badge.warn{background:rgba(245, 158, 11, 0.2);color:#b45309;}
+  .adm-badge.bad{background:rgba(229, 72, 77, 0.18);color:#e5484d;}
   body.dark .adm-badge.warn{color:#fbbf24;}
   /* activity */
   .act-list{display:flex;flex-direction:column;gap:8px;}
   .act-row{border:1px solid var(--card-border);border-radius:12px;padding:10px 12px;display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;}
   .act-title{font-weight:700;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .act-sub{grid-column:1 / -1;font-size:.76rem;color:var(--muted);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .act-bar{grid-column:1 / -1;height:6px;border-radius:999px;background:color-mix(in srgb,var(--muted) 22%,transparent);overflow:hidden;}
+  .act-bar{grid-column:1 / -1;height:6px;border-radius:999px;background:rgba(128, 128, 140, 0.22);overflow:hidden;}
   .act-bar > i{display:block;height:100%;background:var(--primary);border-radius:999px;transition:width .6s;}
   .act-meta{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:.76rem;color:var(--muted);font-variant-numeric:tabular-nums;}
   .act-state{font-size:.72rem;font-weight:800;padding:2px 8px;border-radius:999px;white-space:nowrap;}
-  .act-state.on{background:color-mix(in srgb,#16a34a 16%,transparent);color:#16a34a;}
-  .act-state.idle{background:color-mix(in srgb,var(--muted) 18%,transparent);color:var(--muted);}
-  .act-state.stopped{background:color-mix(in srgb,#e5484d 16%,transparent);color:#e5484d;}
+  .act-state.on{background:rgba(22, 163, 74, 0.16);color:#16a34a;}
+  .act-state.idle{background:rgba(128, 128, 140, 0.18);color:var(--muted);}
+  .act-state.stopped{background:rgba(229, 72, 77, 0.16);color:#e5484d;}
   .act-actions{grid-column:1 / -1;display:flex;justify-content:flex-end;gap:6px;}
   .adm-sections .act-actions .btn{min-height:32px;padding:0 12px;font-size:.8rem;}
   /* pages: a row a page, a box per thing it can do */
@@ -913,7 +897,7 @@
   .perm-table th:first-child,.perm-table td:first-child{text-align:left;}
   .perm-table td{padding:6px 2px;border-top:1px solid var(--card-border);text-align:center;}
   .perm-table td:first-child{font-weight:600;}
-  .perm-table .perm-all td{font-weight:800;color:var(--primary);border-top:0;background:color-mix(in srgb,var(--primary) 6%,transparent);}
+  .perm-table .perm-all td{font-weight:800;color:var(--primary);border-top:0;background:rgba(var(--primary-rgb), 0.06);}
   .perm-table .perm-all td:first-child{border-radius:8px 0 0 8px;padding-left:8px;}
   .perm-table .perm-all td:last-child{border-radius:0 8px 8px 0;}
   .perm-table .na{color:var(--muted);opacity:.45;}
@@ -956,9 +940,14 @@
       <div class="form-group">
         <input type="password" id="auth-password" class="form-control" placeholder="Admin password" autocomplete="current-password">
       </div>
-      <label class="adm-check auth-keep"><input type="checkbox" id="auth-keep" checked> Keep me signed in</label>
+      <label class="adm-check auth-keep"><input type="checkbox" id="auth-keep" checked> Keep me signed in on this phone (30 days)</label>
       <button id="auth-submit" class="btn btn-primary" style="width: 100%;">Sign in</button>
       <div id="auth-error" class="auth-error hidden">Wrong password.</div>
+      <p id="auth-reset-link" hidden><a href="/setup"><span data-brand></span> is showing a reset code: set a new password</a></p>
+      <details class="auth-forgot">
+        <summary>Forgot the password?</summary>
+        <p>Unplug <span data-brand></span> and plug it back in. Once the main screen shows, hold the BOOT button for 10 seconds (within 2 minutes of plugging in). <span data-brand></span> shows a reset code: then choose "set a new password" here and type it within 10 minutes. Don't hold BOOT while plugging in, that starts the chip's flashing mode.</p>
+      </details>
       <a href="/menu" class="auth-back">Back to the menu</a>
     </div>
   </div>
@@ -987,12 +976,23 @@
         <span>Reconnect on every boot</span>
       </label>
 
+      <label class="wifi-persist-row">
+        <input type="checkbox" id="wifi-dlna-sta">
+        <span>Let TVs on this network find <span data-brand></span> (DLNA)</span>
+      </label>
+
       <label class="wifi-persist-row" title="Legacy. Stops phones on the hotspot using mobile data.">
         <input type="checkbox" id="wifi-dns-catchall">
         <span>Catch-all DNS</span>
       </label>
 
-      <p class="wifi-help">Set an admin password before joining a shared network.</p>
+      <!-- what has to be true first, and what joining means (plan 6.5 §4.5) -->
+      <div id="wifi-prereq" class="wifi-help">
+        <p id="wifi-need-pw" hidden>WiFi Mode needs an admin password: everyone on your network could otherwise change <span data-brand></span>.
+          <button type="button" class="btn btn-secondary" id="wifi-go-pw">Set the admin password</button></p>
+        <p id="wifi-uploads-open" hidden></p>
+        <p><span data-brand></span> answers only to its own address and nomad.local on that network. A guest network is still the better choice: everyone on the same WiFi can see what <span data-brand></span> sends.</p>
+      </div>
 
       <div class="wifi-actions">
         <button id="wifi-connect-btn" class="btn btn-primary">Connect</button>
@@ -1010,6 +1010,8 @@
       <div class="adm-head-right">
         <button id="cpu-temp" class="adm-chip" title="Temperature">--&deg;C</button>
         <button id="account-btn" class="adm-chip" hidden onclick="showSection('device')">Signed in</button>
+        <button type="button" class="nx-btn" data-nomad="theme" aria-label="Dark mode" aria-pressed="false" title="Light or dark"><span class="nx-ic nx-ic-sun" aria-hidden="true"></span><span class="nx-ic nx-ic-moon" aria-hidden="true"></span></button>
+        <button type="button" class="nx-btn" data-nomad="settings" aria-label="Appearance and settings" aria-haspopup="dialog" title="Appearance and settings"><span class="nx-ic nx-ic-gear" aria-hidden="true"></span></button>
       </div>
     </header>
     <nav class="adm-tabs" id="adm-tabs" aria-label="Admin sections">
@@ -1028,7 +1030,7 @@
   <div class="container">
     <!-- safe mode: shown on every section until Nomad starts normally -->
     <div id="safe-banner" class="adm-safe" role="alert" hidden>
-      <div><b>Nomad started in safe mode</b><span id="safe-why"></span></div>
+      <div><b><span data-brand></span> started in safe mode</b><span id="safe-why"></span></div>
       <div class="adm-btn-row">
         <button id="safe-save" class="btn btn-secondary">Save support file</button>
         <button id="safe-normal" class="btn btn-primary">Start normally</button>
@@ -1043,11 +1045,18 @@
         <div class="adm-stat"><span class="k">Index</span><span id="strip-index" class="v">Idle</span></div>
       </div>
       <div class="card update-card" data-sec="overview" id="update-card" hidden>
-        <h2>Update</h2>
+        <h2>Interface update</h2>
+        <div id="update-installed" class="adm-sub"></div>
         <div class="update-row">
           <span class="update-summary" id="update-summary"></span>
           <button class="btn btn-primary" id="update-btn" hidden>Update</button>
         </div>
+        <div id="update-date" class="adm-sub" hidden></div>
+        <div class="adm-btn-row">
+          <button class="btn btn-secondary" id="update-check" title="Needs WiFi Mode on a network with internet">Check for updates</button>
+          <button class="btn btn-secondary" id="update-cancel" hidden>Cancel</button>
+        </div>
+        <label class="adm-check"><input type="checkbox" id="update-older"> Allow older builds</label>
         <div class="progress" id="update-progress" hidden><div class="progress-bar" id="update-bar" style="width: 0%"></div></div>
         <ul class="update-list" id="update-list"></ul>
       </div>
@@ -1096,7 +1105,7 @@
       <div class="card" data-sec="activity" id="use-card">
         <div class="adm-h2row"><h2>Activity</h2>
           <div class="adm-seg use-when" role="group" aria-label="Which totals">
-            <button class="btn btn-primary" data-v="now" title="Resets when Nomad restarts">Since restart</button>
+            <button class="btn btn-primary" data-v="now" title="Resets when Nomad restarts" data-brand-attr="title">Since restart</button>
             <button class="btn btn-secondary" data-v="all">All time</button>
           </div></div>
         <div class="adm-tiles" id="use-tiles"><div class="adm-tiles-note">Counting&hellip;</div></div>
@@ -1144,6 +1153,10 @@
           </thead>
           <tbody id="ui-pages"></tbody>
         </table>
+        <div id="ui-ul-reset" class="adm-hint" hidden>Visitor uploads are off. An older setting on this card had them on, and this version of <span data-brand></span> starts with them off until you choose.
+          <div class="adm-btn-row"><button type="button" class="btn" id="ui-ul-keep">Keep them off</button></div>
+        </div>
+        <p class="adm-sub">Upload lets visitors add photos to Gallery, files to Files and write recipes in Cookbook. They can't change or remove anything else. Off unless you turn it on.</p>
         <div id="ui-pages-msg" class="adm-msg"></div>
       </div>
 
@@ -1159,6 +1172,10 @@
         <div class="adm-row">
           <span title="Smart TVs, Roku, VLC, Kodi">TV support (DLNA)</span>
           <label class="toggle-switch"><input type="checkbox" id="dlna-enabled"><span class="slider"></span></label>
+        </div>
+        <div class="adm-row">
+          <span title="In WiFi Mode, every TV and phone on that network could find Nomad" data-brand-attr="title">Also on the home network (WiFi Mode)</span>
+          <label class="toggle-switch"><input type="checkbox" id="dlna-sta"><span class="slider"></span></label>
         </div>
         <div id="dlna-msg" class="adm-msg"></div>
         <div class="adm-row">
@@ -1187,6 +1204,7 @@
         <div class="form-group">
           <label class="form-label" for="wifi-password">Password</label>
           <input type="text" id="wifi-password" class="form-control" maxlength="63" autocomplete="off" title="8 to 63 characters, or empty for an open network">
+          <button type="button" id="wifi-make-pw" class="btn btn-secondary" style="margin-top:.4rem">Make one</button>
         </div>
         <div class="adm-btn-row">
           <button onclick="updateWiFiSettings()" class="btn btn-primary">Save hotspot</button>
@@ -1196,7 +1214,7 @@
       </div>
       <div class="card" data-sec="network">
         <h2>WiFi Mode</h2>
-        <button id="btn-wifimode" class="btn btn-primary" title="Needed for updates from nomadflash">Join a WiFi network&hellip;</button>
+        <button id="btn-wifimode" class="btn btn-primary" title="Needed for online updates">Join a WiFi network&hellip;</button>
       </div>
 
       <div class="card" data-sec="device">
@@ -1204,13 +1222,14 @@
         <div class="adm-power">
           <button id="btn-restart" class="btn btn-secondary">Restart</button>
           <button id="btn-shutdown" class="btn btn-danger">Shut down</button>
-          <button id="btn-usbmode" class="btn btn-secondary" title="Shows the card to the computer Nomad is plugged into">USB mode</button>
+          <button id="btn-usbmode" class="btn btn-secondary" title="Shows the card to the computer Nomad is plugged into" data-brand-attr="title">USB mode</button>
           <button id="btn-flashmode" class="btn btn-secondary" title="For new firmware over USB">Flash mode</button>
         </div>
       </div>
       <div class="card" data-sec="device">
         <h2>Admin password</h2>
         <div id="session-info" class="adm-hint"></div>
+        <div id="weak-pw-note" class="adm-hint" hidden>Your admin password is short or common. Set a longer one below: four or more words in a row is easy to remember and hard to guess.</div>
         <div class="adm-btn-row" id="signout-buttons" hidden>
           <button class="btn btn-secondary" onclick="signOut(false)">Sign out</button>
           <button class="btn btn-secondary" onclick="signOut(true)">Sign out everywhere</button>
@@ -1225,19 +1244,24 @@
         </div>
         <div class="adm-btn-row">
           <button onclick="updateAdminPassword()" class="btn btn-primary">Set password</button>
-          <button id="btn-disable-password" class="btn btn-secondary">Remove password</button>
         </div>
         <div id="password-msg" class="adm-msg"></div>
       </div>
       <div class="card" data-sec="device" id="fw-card">
         <h2>Firmware</h2>
-        <div id="fw-now" class="adm-sub">Asking Nomad&hellip;</div>
-        <p class="adm-risk">Keep Nomad plugged in while it updates.</p>
+        <div id="fw-now" class="adm-sub">Asking <span data-brand></span>&hellip;</div>
+        <div id="fw-source" class="adm-hint"></div>
+        <label id="fw-chan-wrap" class="adm-check" hidden>Update channel
+          <select id="fw-chan" class="form-control" style="width:auto;display:inline-block;margin-left:6px">
+            <option value="stable">Stable</option><option value="experimental">Experimental</option>
+          </select>
+        </label>
+        <p class="adm-risk">Keep <span data-brand></span> plugged in while it updates.</p>
         <div id="fw-last" class="adm-msg"></div>
         <div id="fw-actions">
           <div class="adm-btn-row">
-            <button id="fw-pull" class="btn btn-secondary" title="Needs WiFi Mode on a network with internet">Check nomadflash</button>
-            <button id="fw-pick" class="btn btn-secondary" title=".nomadfw from nomadflash, works offline">Upload a file&hellip;</button>
+            <button id="fw-pull" class="btn btn-secondary" title="Needs WiFi Mode on a network with internet">Check for updates</button>
+            <button id="fw-pick" class="btn btn-secondary" title=".nomadfw from the Releases page, works offline">Upload a file&hellip;</button>
           </div>
           <input type="file" id="fw-file" accept=".nomadfw" hidden>
           <label class="adm-check"><input type="checkbox" id="fw-older"> Allow older versions</label>
@@ -1326,6 +1350,13 @@
         <div id="nf-host" class="nf-host"></div>
       </div>
 
+      <!-- the Appearance panel (the header's gear) does this for everyone now; the old
+           editor stays below until it is retired -->
+      <div class="card adm-theme-note" data-sec="theme">
+        <p>Everyone can pick their own look from the gear in the header. To set the look every device starts with, pick it there and press <b>Save as everyone's default</b>, or use the editor below.</p>
+        <button type="button" class="btn btn-primary" data-nomad="settings" aria-haspopup="dialog">Open Appearance</button>
+      </div>
+
       <!-- theme editor at its full height, no scroll of its own -->
       <div class="adm-wide adm-bare" data-sec="theme">
         <iframe id="theme-iframe" data-src="/theme-customization-ui.html?embed=1" title="Theme" class="adm-theme-frame" scrolling="no"></iframe>
@@ -1352,9 +1383,10 @@
   </div>
 
   <!-- version query busts the firmware's max-age file caching (bump when admin.js changes) -->
-  <script src="/nomad-utils.js?v=52"></script>
-  <script src="/assets/nomad-files.js?v=4"></script>
-  <script src="admin.js?v=58"></script>
+  <script src="/nomad-utils.js?v=55"></script>
+  <script src="/assets/nomad-files.js?v=7"></script>
+  <script src="/assets/nomad-crypto.js?v=1"></script>
+  <script src="admin.js?v=66"></script>
 </body>
 </html>
 

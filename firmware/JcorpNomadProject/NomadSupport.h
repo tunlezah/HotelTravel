@@ -259,7 +259,13 @@ static String supportJson() {
   d["v"] = 1;
   d["version"] = NOMAD_FW_VERSION;
   d["board"] = NOMAD_BOARD_ID;
-  d["channel"] = NOMAD_FW_CHANNEL;
+  d["channel"] = fwChannel();
+  // whose updates this Nomad takes: the site and the keys' short ids
+  d["updateBase"] = NOMAD_UPDATE_BASE;
+  {
+    JsonArray ks = d["keys"].to<JsonArray>();
+    for (size_t i = 0; i < FW_KEY_COUNT; i++) { char id[17]; fwKeyId(FW_KEYS[i], id); ks.add(id); }
+  }
   // the whole hash (esp_app_get_elf_sha256 gives only a short prefix), so a crash can be
   // matched to its build and decoded later
   const esp_app_desc_t *app = esp_app_get_description();
@@ -327,7 +333,16 @@ static String supportJson() {
   JsonObject net = d["net"].to<JsonObject>();
   net["mode"] = g_staMode ? "wifi" : "hotspot";
   net["phones"] = getConnectedUserCount();
-  net["dlna"] = settings.dlnaEnabled && !g_safeMode;
+  net["dlna"] = dlnaWanted();
+  {
+    uint32_t a = 0, dr = 0;
+    dlnaStats(a, dr);
+    net["ssdpAnswered"] = a;   // TV searches answered, and dropped (not our network, or past the budget)
+    net["ssdpDropped"] = dr;
+  }
+  net["hostRefused"] = g_nomadHostRefused;     // a foreign Host (rebinding, a router's own name)
+  net["crossRefused"] = g_nomadCrossRefused;   // writes other pages made a browser send
+  net["lastBadHost"] = g_nomadLastBadHost;     // why a router's name for Nomad redirects
 
   if (g_crash.stored) {
     JsonObject c = d["crash"].to<JsonObject>();

@@ -1,0 +1,4 @@
+# ui-removed.txt - interface files that releases used to ship and that Nomad should delete from
+# cards on update (plan 6.6 section 4.8). One path per line, as the card had it ("/old-page.html").
+# Cumulative: add to it, never take a line out. tools/ui-manifest.py build --removed reads it;
+# with --previous it also removes whatever the previous release listed and this one doesn't.

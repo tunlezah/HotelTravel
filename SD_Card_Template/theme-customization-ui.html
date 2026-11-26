@@ -5,26 +5,20 @@
   <meta charset="UTF-8">
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Jcorp Nomad Theme Customization">
+  <meta name="description" content="Nomad, your personal media library: theme">
   <title>Nomad • Theme</title>
   <link rel="icon" href="/favicon.ico" />
   <link rel="stylesheet" href="/master.css">
-  <script src="/theme-boot.js?v=5"></script>
-  <script src="/theme-manager.js?v=5"></script>
+  <script src="/theme-boot.js?v=10"></script>
+  <script src="/theme-manager.js?v=7"></script>
   <script>
   // ?embed=1: framed in the admin page (no background or padding, admin-style cards,
   // reports its height)
   if (/[?&]embed=1\b/.test(location.search)) document.documentElement.classList.add('embed');
 </script>
 <style>
+    /* the colours are the design system's (master.css, theme-boot.js) */
     :root {
-      --primary: #007bff;
-      --primary-dark: #0056b3;
-      --bg: #f4f4f9;
-      --card: #ffffff;
-      --text: #333333;
-      --muted: #6b7280;
-      --primary-dark-theme: #4aa3ff;
       --success-bg: rgba(16, 185, 129, 0.1);
       --success-text: #10b981;
       --success-border: rgba(16, 185, 129, 0.3);
@@ -33,13 +27,6 @@
       --danger-border: rgba(239, 68, 68, 0.3);
     }
 
-    body.dark-mode, body.dark {
-      --bg: #071226;
-      --card: #071722;
-      --text: #eaf6ff;
-      --muted: #93a9c6;
-      --primary: #4aa3ff;
-    }
 
     * {
       margin: 0;
@@ -261,7 +248,7 @@
 
     .btn-primary {
       background: var(--primary);
-      color: white;
+      color:var(--color-on-primary);
     }
 
     .btn-primary:hover:not(:disabled) {
@@ -309,21 +296,21 @@
     }
 
     .status-info {
-      background: color-mix(in srgb, var(--primary) 10%, transparent);
+      background: rgba(var(--primary-rgb), 0.1);
       color: var(--text);
-      border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
+      border: 1px solid rgba(var(--primary-rgb), 0.3);
     }
     /* presets are buttons so a keyboard can use them too */
     button.theme-card { font: inherit; color: inherit; text-align: left; width: 100%; display: block; }
     .btn-secondary { background: transparent; color: var(--text); border: 1px solid var(--card-border, rgba(0,0,0,.15)); }
     .btn-secondary:hover:not(:disabled) { background: transparent; color: var(--primary); border-color: var(--primary); box-shadow: none; }
     .btn { font-weight: 700; border-radius: 10px; min-height: 38px; }
-    .btn-primary.dirty { box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent); }
+    .btn-primary.dirty { box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.3); }
     .actions { margin-top: 12px; }
     /* light / dark / match device */
     .seg { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--bg); border: 1px solid var(--card-border, rgba(0,0,0,.12)); }
     .seg button { flex: 1; min-height: 32px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-weight: 700; font-size: .85rem; cursor: pointer; }
-    .seg button.on { background: var(--primary); color: #fff; }
+    .seg button.on { background: var(--primary); color:var(--color-on-primary); }
     /* the small "how this works" under a control */
     details.why { margin-top: 10px; font-size: .8rem; color: var(--muted); }
     details.why summary { cursor: pointer; font-weight: 700; list-style: none; display: inline-flex; align-items: center; gap: 5px; }
@@ -565,7 +552,7 @@
       themes = await ThemeManager.loadThemes();
       if (!themes.length) {
         showStatus("Couldn't load the presets. Only the default is shown.", 'error');
-        themes = [{ id: DEFAULT_ID, name: 'Default Blue', description: '', colors: { primary: '#007bff', primaryDark: '#0056b3', bgLight: '#f4f4f9', cardLight: '#ffffff', textLight: '#333333', mutedLight: '#6b7280', bgDark: '#071226', cardDark: '#071722', textDark: '#eaf6ff', mutedDark: '#93a9c6', primaryDarkTheme: '#4aa3ff' } }];
+        themes = [{ id: DEFAULT_ID, name: 'Default Blue', description: '', colors: { primary: '#0878f9', primaryDark: '#0762cc', bgLight: '#f4f5fa', cardLight: '#ffffff', textLight: '#1c2738', mutedLight: '#697386', bgDark: '#0f1218', cardDark: '#1a1e27', textDark: '#e7eaf0', mutedDark: '#9aa3b2', primaryDarkTheme: '#0878f9' } }];
       }
       renderThemes();
       setupColorInputs();
@@ -573,7 +560,7 @@
       setupMode();
       // start from what the card has, not from the default
       const file = await ThemeManager.fetchCard();
-      if (file === undefined) showStatus("Couldn't reach Nomad. Showing this browser's copy.", 'error');
+      if (file === undefined) showStatus("Couldn't reach " + NOMAD_NAME + ". Showing this browser's copy.", 'error');
       savedColors = file === undefined ? ThemeManager.loadThemeFromStorage() : ThemeManager.colorsOf(file);
       cardMode = file === undefined ? (localStorage.getItem(ThemeManager.DEFAULT_KEY) || 'light') : ThemeManager.modeOf(file);
       showColors(savedColors || defaultColors());

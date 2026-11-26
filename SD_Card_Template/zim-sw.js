@@ -1,4 +1,6 @@
-// <!-- Version 1 -->
+// <!-- Version 2 -->
+// Used only by the online demo now (archive.html, plan 6.4 §4.1.6): a page a service worker
+// controls can't be isolated, so on a Nomad the firmware serves /zimview/ itself.
 /* zim-sw.js - the archive reader's full mode: a service worker that answers /zimview/
  * straight out of a ZIM, as kiwix-js does in ServiceWorker mode. Pages open at a real
  * address, /zimview/<archive>/<namespace>/<path> (e.g. /zimview/4/C/Paris), so their own
@@ -107,7 +109,7 @@ async function serve(u, request) {
     const content = await zim.getContent(entry);
     let type = content.mimeType || mimeOf(entry.url) || 'application/octet-stream';
     if (/^text\/|javascript|json|xml|svg/.test(type) && !/charset=/i.test(type)) type += '; charset=utf-8';
-    const isPage = /^text\/html|xhtml/.test(type);
+    const isPage = /^text\/html|xhtml/i.test(type);
     return withRange(isPage ? withFrameScript(content.data) : content.data, type, request, isPage);
   } catch (err) {
     return new Response(page('Couldn\'t read this from the archive',
@@ -162,6 +164,8 @@ function fromCard(zim, raw, type, request) {
   const total = raw.size;
   const m = /bytes=(\d*)-(\d*)/.exec(request.headers.get('Range') || '');
   const base = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
+  // a big page or document straight from the card is still an archive's: the same policy
+  if (/^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml)/i.test(type)) base['Content-Security-Policy'] = pagePolicy();
   if (!m || (!m[1] && !m[2])) {
     // no range (a download): the whole file, read from the card as it goes out
     let at = 0;

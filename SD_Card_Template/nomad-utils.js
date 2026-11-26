@@ -315,6 +315,168 @@ const NomadSubs = {
 
 /* UI configuration from /.system-ui.json (admin-controlled, stored on the
    card). A missing or invalid file means everything is enabled. */
+/* The admin sign-in (plan 6.3 §4.5). It is an HttpOnly cookie that no script on Nomad can
+   read, so a page or a document opened here can't take it or post it anywhere. The header
+   X-Nomad-Admin says "I mean to use it": a link, a form or a picture can't send it, so they
+   never act as the admin. Firmware from before this release hands the token over instead;
+   that copy is kept for this tab only (sessionStorage), never in localStorage.
+     headers(extra)   what every admin request carries
+     fetch(url, opts) fetch with those, and once more after confirm() if Nomad asks for it
+     confirm()        the password again (403 {"confirm":true}): changes that outlast the visit
+     hinted()         this browser signed in, as far as it knows (for showing admin buttons;
+                      the firmware decides) */
+const NomadAdmin = {
+  KEY: 'nomad_admin_token',
+  HINT: 'nomad_admin_hint',
+  headers(extra){
+    const h = Object.assign({ 'X-Nomad-Admin': '1' }, extra || {});
+    try { const t = sessionStorage.getItem(this.KEY); if (t) h['X-Admin-Token'] = t; } catch (e) {}
+    return h;
+  },
+  async fetch(url, opts = {}){
+    const go = () => fetch(url, Object.assign({}, opts, { headers: this.headers(opts.headers) }));
+    let r = await go();
+    if (r.status === 403 && (await r.clone().json().catch(() => ({}))).confirm && await this.confirm()) r = await go();
+    return r;
+  },
+  // after a sign-in: token only from firmware before cookies; kept: "Keep me signed in"
+  signedIn(token, kept){
+    try {
+      this.signedOut();
+      if (token) sessionStorage.setItem(this.KEY, token);
+      (kept ? localStorage : sessionStorage).setItem(this.HINT, '1');
+    } catch (e) {}
+  },
+  signedOut(){
+    try { for (const s of [sessionStorage, localStorage]) { s.removeItem(this.KEY); s.removeItem(this.HINT); } } catch (e) {}
+  },
+  hinted(){
+    try { return !!(sessionStorage.getItem(this.HINT) || localStorage.getItem(this.HINT) || sessionStorage.getItem(this.KEY)); }
+    catch (e) { return false; }
+  },
+  kept(){ try { return !!localStorage.getItem(this.HINT); } catch (e) { return false; } },
+
+  _asking: null,
+  // one prompt at a time: several requests asking at once share it
+  confirm(){
+    if (!this._asking) this._asking = this._ask().finally(() => { this._asking = null; });
+    return this._asking;
+  },
+  async _crypto(){
+    if (typeof NomadCrypto !== 'undefined') return true;
+    await new Promise((res) => {
+      const s = document.createElement('script');
+      s.src = '/assets/nomad-crypto.js?v=1';
+      s.onload = s.onerror = res;
+      document.head.appendChild(s);
+    });
+    return typeof NomadCrypto !== 'undefined';
+  },
+  // what /auth/confirm takes: a proof from the challenge, or the password itself for a card
+  // still holding the old form (the same as signing in)
+  async _answer(pw){
+    const ch = await (await fetch('/auth/challenge', { cache: 'no-store' })).json();
+    if (ch.mode !== 'v2') return { password: pw };
+    if (!await this._crypto()) throw new Error("Couldn't load the sign-in code.");
+    const key = NomadCrypto.pbkdf2(NomadCrypto.utf8(pw), NomadCrypto.unhex(ch.salt), ch.iter);
+    return { nonce: ch.nonce, proof: NomadCrypto.hex(NomadCrypto.hmac(key, NomadCrypto.unhex(ch.nonce))) };
+  },
+  _ask(){
+    if (!this._el) {
+      const st = document.createElement('style');
+      st.textContent = '.na-overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:7100;display:none;align-items:center;justify-content:center;padding:20px}'
+        + '.na-overlay.open{display:flex}.na-card{background:var(--card,#fff);color:var(--text,#111);border:1px solid var(--line,#ddd);border-radius:12px;max-width:380px;width:100%;padding:20px;box-shadow:0 12px 40px rgba(0,0,0,.35)}'
+        + '.na-title{font-weight:700;font-size:1.05rem;margin-bottom:.35rem}.na-text{font-size:.9rem;color:var(--muted,#777);margin-bottom:.75rem}'
+        + '.na-card input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid var(--line,#ccc);background:var(--bg,#fff);color:inherit;font-size:1rem}'
+        + '.na-err{color:#c0392b;font-size:.85rem;min-height:1.2em;margin-top:.4rem}.na-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:.6rem}'
+        + '.na-actions button{border-radius:8px;padding:9px 18px;cursor:pointer;border:1px solid var(--primary,#0b62d6);background:transparent;color:var(--primary,#0b62d6)}'
+        + '.na-actions .na-ok{background:var(--primary,#0b62d6);color:var(--color-white,#fff)}';
+      document.head.appendChild(st);
+      const o = document.createElement('div');
+      o.className = 'na-overlay';
+      o.setAttribute('role', 'dialog');
+      o.setAttribute('aria-modal', 'true');
+      const card = document.createElement('form');
+      card.className = 'na-card';
+      const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+      const title = mk('div', 'na-title', 'Confirm your password');
+      const text = mk('div', 'na-text', NOMAD_NAME + ' asks for the admin password again before changes like this one.');
+      const input = mk('input');
+      input.type = 'password';
+      input.autocomplete = 'current-password';
+      input.setAttribute('aria-label', 'Admin password');
+      const err = mk('div', 'na-err');
+      const actions = mk('div', 'na-actions');
+      const cancel = mk('button', '', 'Cancel');
+      cancel.type = 'button';
+      const ok = mk('button', 'na-ok', 'Confirm');
+      ok.type = 'submit';
+      actions.append(cancel, ok);
+      card.append(title, text, input, err, actions);
+      o.appendChild(card);
+      document.body.appendChild(o);
+      this._el = { o, card, input, err, cancel, ok };
+    }
+    const { o, card, input, err, cancel, ok } = this._el;
+    return new Promise((done) => {
+      let timer = null;
+      const finish = (v) => {
+        clearInterval(timer);
+        o.classList.remove('open');
+        card.onsubmit = cancel.onclick = o.onkeydown = null;
+        input.value = '';
+        done(v);
+      };
+      const wait = (secs) => {
+        let left = Math.max(1, secs | 0);
+        ok.disabled = true;
+        clearInterval(timer);
+        const tick = () => {
+          if (left <= 0) { clearInterval(timer); ok.disabled = false; err.textContent = 'Try again now.'; return; }
+          err.textContent = `Too many wrong passwords. Try again in ${left} s.`;
+          left--;
+        };
+        tick();
+        timer = setInterval(tick, 1000);
+      };
+      err.textContent = '';
+      ok.disabled = false;
+      ok.textContent = 'Confirm';
+      o.classList.add('open');
+      setTimeout(() => input.focus(), 0);
+      cancel.onclick = () => finish(false);
+      o.onkeydown = (e) => { if (e.key === 'Escape') finish(false); };
+      card.onsubmit = async (e) => {
+        e.preventDefault();
+        const pw = input.value;
+        if (!pw || ok.disabled) return;
+        ok.disabled = true;
+        ok.textContent = 'Checking…';
+        try {
+          const r = await fetch('/auth/confirm', { method: 'POST', cache: 'no-store',
+            headers: this.headers({ 'Content-Type': 'application/x-www-form-urlencoded' }),
+            body: new URLSearchParams({ body: JSON.stringify(await this._answer(pw)) }) });
+          const j = await r.json().catch(() => ({}));
+          ok.textContent = 'Confirm';
+          ok.disabled = false;
+          if (r.ok) { finish(true); return; }
+          input.value = '';
+          if (r.status === 429) wait(j.wait || +(r.headers.get('Retry-After') || 30));
+          else if (r.status === 401 && !j.confirm) { this.signedOut(); err.textContent = 'Signed out. Sign in again on the admin page.'; }
+          else err.textContent = r.status === 401 ? 'Wrong password.' : `${NOMAD_NAME} didn't answer (HTTP ${r.status}).`;
+          input.focus();
+        } catch (ex) {
+          ok.textContent = 'Confirm';
+          ok.disabled = false;
+          err.textContent = "Couldn't reach " + NOMAD_NAME + ".";
+        }
+      };
+    });
+  },
+};
+// kept sign-ins used to be the token itself, in localStorage, where any page on Nomad could read it
+try { localStorage.removeItem('nomad_admin_token'); } catch (e) {}
+
 const NomadUI = {
   _cfg: null,
   async config(){
@@ -345,7 +507,15 @@ const NomadUI = {
     return ({ epub: 'books', pdf: 'books', comics: 'books', songs: 'music', playlist: 'music', queue: 'music' })[p] || p || 'menu';
   },
   canDownload(cfg, key){ return !cfg.downloadsDisabled && !(cfg.dlOff || []).includes(key || this.pageKey()); },
-  canUpload(cfg, key){ return !cfg.uploadsDisabled && !(cfg.ulOff || []).includes(key || this.pageKey()); },
+  // A browser signed in as the admin keeps its upload buttons with visitor uploads off: the
+  // firmware lets a signed-in admin write anywhere but /config, whatever the switches say.
+  canUpload(cfg, key){
+    if (this.isAdminBrowser()) return true;
+    return !cfg.uploadsDisabled && !(cfg.ulOff || []).includes(key || this.pageKey());
+  },
+  // The admin's sign-in, as headers for a write (NomadAdmin). A visitor's carry no sign-in.
+  authHeaders(){ return NomadAdmin.headers(); },
+  isAdminBrowser(){ return NomadAdmin.hinted(); },
   async applyDownloadPolicy(...els){
     const cfg = await this.config();
     const off = !this.canDownload(cfg);
@@ -1069,13 +1239,8 @@ const NomadUpload = {
 
   _el(id){ return document.getElementById(id); },
 
-  _headers(){
-    // an admin logged in on this tab may upload what visitors cannot (pages, scripts)
-    try {
-      const t = sessionStorage.getItem('nomad_admin_token') || localStorage.getItem('nomad_admin_token');   // kept sign-ins live in localStorage
-      return t ? { 'X-Admin-Token': t } : {};
-    } catch (e) { return {}; }
-  },
+  // an admin signed in on this browser may upload what visitors cannot (pages, scripts)
+  _headers(){ return NomadAdmin.headers(); },
 
   _size(n){
     return n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1e3) + ' KB';
@@ -1092,14 +1257,19 @@ const NomadUpload = {
 
   // what the device has under this name: {size, part, free}, -1 for none or unknown.
   // null: it can't say (no answer, or firmware from before resumable uploads).
-  async _status(path, total){
+  async _status(path, total, again){
     try {
       const r = await fetch('/upload-status?path=' + encodeURIComponent(path) + '&total=' + total,
                             { cache: 'no-store', credentials: 'same-origin', headers: this._headers() });
       if (r.status === 404) return { legacy: true };
       if (r.status === 401 || r.status === 403) {
         let j = {}; try { j = await r.json(); } catch (e) {}
-        throw this._fail(r.status === 401 ? 'That folder needs the admin password.' : (j.error || 'Uploads are turned off on Nomad.'), 'all');
+        // a page or script: the admin's password again, then ask once more
+        if (r.status === 403 && j.confirm && !again) {
+          if (await NomadAdmin.confirm()) return this._status(path, total, true);
+          throw this._fail('Not uploaded: the password wasn\'t confirmed.', 'all');
+        }
+        throw this._fail(r.status === 401 ? 'That folder needs the admin password.' : (j.error || 'Uploads are turned off on ' + NOMAD_NAME + '.'), 'all');
       }
       if (!r.ok) return null;
       return await r.json();
@@ -1175,11 +1345,12 @@ const NomadUpload = {
         if (r.status === 507) throw this._fail('The card is full.', 'file');
         if (r.status === 413) throw this._fail('Too big for this card. The limit is 4 GB.', 'file');
         if (r.status === 401) throw this._fail('That folder needs the admin password.', 'all');
-        if (r.status === 403) throw this._fail(j.error || 'Uploads are turned off on Nomad.', 'all');
-        if (r.status === 400) throw this._fail('Nomad refused this file name.', 'file');
+        if (r.status === 403 && j.confirm && await NomadAdmin.confirm()) continue;   // the same slice again
+        if (r.status === 403) throw this._fail(j.error || 'Uploads are turned off on ' + NOMAD_NAME + '.', 'all');
+        if (r.status === 400) throw this._fail(NOMAD_NAME + ' refused this file name.', 'file');
         // lost connection, the card busy (503), the same file coming from another phone
         // (409 busy): wait, ask how much arrived, carry on
-        if (++misses > this.RETRIES) throw this._fail('Connection to Nomad lost. Try again to carry on from where it stopped.', 'file');
+        if (++misses > this.RETRIES) throw this._fail('Connection to ' + NOMAD_NAME + ' lost. Try again to carry on from where it stopped.', 'file');
         show(offset, 'Connection lost. Trying again (' + misses + ')');
         await this._wait(Math.min(15000, 1000 * 2 ** (misses - 1)));
         st = await this._status(base + '/' + name, file.size);
@@ -1208,8 +1379,8 @@ const NomadUpload = {
     if (r.status >= 200 && r.status < 300) return 'done';
     if (r.status === 409) throw this._fail('A file by this name is already on the card.', 'file');
     if (r.status === 401) throw this._fail('That folder needs the admin password.', 'all');
-    if (r.status === 403) throw this._fail(r.json.error || 'Uploads are turned off on Nomad.', 'all');
-    throw this._fail(r.status ? 'Nomad refused the upload (HTTP ' + r.status + ').' : 'The connection to Nomad was lost.', 'file');
+    if (r.status === 403) throw this._fail(r.json.error || 'Uploads are turned off on ' + NOMAD_NAME + '.', 'all');
+    throw this._fail(r.status ? NOMAD_NAME + ' refused the upload (HTTP ' + r.status + ').' : 'The connection to ' + NOMAD_NAME + ' was lost.', 'file');
   },
 
   /* uploads `files` into `dir`, one at a time, resolves with how many were added */
