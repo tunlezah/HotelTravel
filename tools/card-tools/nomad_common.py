@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -209,6 +210,101 @@ class CardSpace:
         self.refresh()
         print(f"  {self.bar()}  {human(self.used)} used of {human(self.total)}, {human(self.free)} free"
               + (f"  ({human(self.tally)} added)" if self.tally else ""))
+
+
+# paths on the card that someone else named
+
+class BadCardPath(ValueError):
+    """A path from a pack list, a pack's manifest or the card itself that would land somewhere
+    it must not: outside the card, outside /Maps, or on a file type the card would run."""
+
+
+# Plan 6.4 §4.3.3 and U §4.6. A pack list comes from a server (or a local folder, --index),
+# and a pack's manifest.json comes from the card. Either can be spoofed or tampered with, so
+# a path in them is only used once it passes these rules:
+#   - a pack file is /Maps/<parts>, each part a letter or digit then letters, digits, . _ -
+#     (so no "..", no hidden files, no spaces), ending in one of PACK_ENDINGS
+#   - .tsv is on that list as well as U's four: the live pack list (2026-11-26) ships
+#     places/places.tsv, essentials/near.tsv and addresses/streets.tsv. All five are data the
+#     device serves as JSON or octet-stream; .html, .js, .svg and .css never pass
+#   - a shared map block is exactly /Maps/blocks/<zoom>/<x>/<y>.pmtiles, numbers only
+#   - a pack's folder is /Maps/<pack id>, and a pack id is lowercase letters, digits, _ and -
+#   - a pack list's per-pack file is packs/<pack id>.json, inside the list's own folder
+# On top of the pattern: no Windows device names (con, nul, com1...), no ":" (a drive or a
+# Windows stream), no backslash, and the final path must resolve inside the root without
+# going through a link. A FAT or exFAT card can't hold links, so a link means the card isn't
+# what it seems. The root check uses os.path.commonpath, not Path.is_relative_to, so
+# Python 3.8 still works.
+PACK_FILE = re.compile(r"^/Maps/[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$")
+PACK_ENDINGS = (".pmtiles", ".json", ".bin", ".idx", ".tsv")
+PACK_ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+BLOCK_DIR = "/Maps/blocks"
+_BLOCK = re.compile(r"^/Maps/blocks/[0-9]{1,2}/[0-9]{1,9}/[0-9]{1,9}\.pmtiles$")
+_PACK_DIR = re.compile(r"^/Maps/[a-z0-9][a-z0-9_-]*$")
+_CATALOG_FILE = re.compile(r"^/?packs/[a-z0-9][a-z0-9_-]*\.json$")
+_WINDOWS_DEVICES = {"con", "prn", "aux", "nul"} | {f"{p}{n}" for p in ("com", "lpt") for n in range(10)}
+
+
+def pack_id_ok(pid) -> bool:
+    """True if `pid` is a pack id a folder may be named after."""
+    return isinstance(pid, str) and bool(PACK_ID.match(pid))
+
+
+def block_rel(dir_, zoom, x, y) -> str:
+    """A shared map block's path from a manifest's blocks entry. The folder must be exactly
+    /Maps/blocks, and zoom, x and y go through int(), so nothing else can ride along."""
+    if dir_ != BLOCK_DIR:
+        raise BadCardPath(f"map blocks must live in {BLOCK_DIR}, not {dir_!r}")
+    try:
+        z, bx, by = int(zoom), int(x), int(y)
+    except (TypeError, ValueError, OverflowError):
+        raise BadCardPath(f"a map block's zoom, x and y must be numbers, not {zoom!r}, {x!r}, {y!r}") from None
+    return f"{BLOCK_DIR}/{z}/{bx}/{by}.pmtiles"
+
+
+def check_card_rel(rel, kind: str) -> str:
+    """The pattern half of card_path(): raise BadCardPath unless `rel` is a path of this kind.
+    For a path that is not on a disk here, like a file on the pack server."""
+    if not isinstance(rel, str) or not rel:
+        raise BadCardPath(f"not a path: {rel!r}")
+    if "\\" in rel or ":" in rel or "\0" in rel:
+        raise BadCardPath(f"{rel!r} has a backslash, a colon or a NUL in it")
+    if kind == "file":
+        ok = PACK_FILE.match(rel) and rel.lower().endswith(PACK_ENDINGS)
+    elif kind == "block":
+        ok = _BLOCK.match(rel)
+    elif kind == "pack":
+        ok = _PACK_DIR.match(rel)
+    elif kind == "catalog":
+        ok = _CATALOG_FILE.match(rel)
+    else:
+        raise ValueError(f"card_path: unknown kind {kind!r}")
+    if not ok:
+        raise BadCardPath(f"{rel!r} isn't a map pack {kind} path this version accepts")
+    for part in rel.strip("/").split("/"):
+        if part.split(".", 1)[0].lower() in _WINDOWS_DEVICES:
+            raise BadCardPath(f"{rel!r} uses {part!r}, a name Windows keeps for a device")
+    return rel
+
+
+def card_path(root, rel, kind: str = "file") -> Path:
+    """Where `rel` lands under `root`, or BadCardPath if it would land anywhere else.
+
+    kind is what the path should be:
+      "file"     a map pack's file, as a pack list names it (/Maps/...)
+      "block"    a shared map block (/Maps/blocks/<zoom>/<x>/<y>.pmtiles)
+      "pack"     a pack's own folder (/Maps/<pack id>)
+      "catalog"  a pack list's per-pack file (packs/<pack id>.json), under the list's folder
+    The result is the resolved path, so what was checked is what gets written."""
+    check_card_rel(rel, kind)
+    base = Path(root).resolve()
+    want = base.joinpath(*rel.strip("/").split("/"))
+    got = want.resolve()
+    if os.path.commonpath([str(got), str(base)]) != str(base):
+        raise BadCardPath(f"{rel!r} leads outside {base}")
+    if os.path.normcase(str(got)) != os.path.normcase(str(want)):
+        raise BadCardPath(f"{rel!r} goes through a link on the card")
+    return got
 
 
 # card discovery and selection

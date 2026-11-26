@@ -183,6 +183,11 @@ You get the newest OpenStreetMap data and pick what each area gets.
 - It shows the sizes and checks your free space first. If a download stops, run it again and
   it picks up where it left off.
 - Needs internet while it downloads, nothing after that.
+- Map packs come from the original author's server, nomadflash.jcorptech.net; set
+  NOMAD_PACKS_INDEX to use another.
+- Every file a pack list names must stay inside the card's `/Maps` folder and be map data,
+  so a pack list that's been tampered with can't put anything else on your computer or card.
+  A pack that breaks that rule is skipped with a warning.
 
 ### 11. Download map tiles
 Downloads map tiles for any area you pick, so the **Maps** page works with no internet. You

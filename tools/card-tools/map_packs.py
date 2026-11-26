@@ -21,6 +21,14 @@ Every file is checked against its SHA-256 before it counts, an interrupted downl
 picks up where it stopped, and /Maps/packs.json remembers what was checked so a card
 is never hashed twice.
 
+Paths in the pack list and in the card's pack manifests are checked with
+nomad_common.card_path before anything is written, read for a pack or deleted: they must
+stay inside the card's /Maps, on data file types only (plan 6.4 §4.3.3, U §4.6). A pack
+with a path that breaks the rules is skipped with a warning, and nothing of it is written.
+
+The packs come from the original author's server unless NOMAD_PACKS_INDEX names another
+pack list (a URL or a local folder); --index does the same for one run.
+
     ./map_packs.py                                        # pick a card, then packs
     ./map_packs.py /media/me/NOMAD --list                 # what's available, download nothing
     ./map_packs.py /media/me/NOMAD --get "US Northeast"   # a collection, by name or id
@@ -41,7 +49,8 @@ from pathlib import Path
 import add_media
 import nomad_common as nc
 
-INDEX = "https://nomadflash.jcorptech.net/packs/v2/index.json"
+# the original author's pack list; NOMAD_PACKS_INDEX (a URL or a local catalog folder) swaps it
+INDEX = os.environ.get("NOMAD_PACKS_INDEX") or "https://nomadflash.jcorptech.net/packs/v2/index.json"
 UA = "nomad-card-tools-map-packs/2.0"
 FAT32_MAX = 4 * 1024 ** 3 - 1
 RECORD = "Maps/packs.json"            # path -> sha256 of every pack file checked onto this card
@@ -73,6 +82,10 @@ class Catalog:
         if self.idx.get("format") != 2:
             raise ValueError("this pack list is in a format this version can't read. Update Nomad Tools and try again")
         self.packs = [p for p in self.idx["packs"] if p.get("kind") == "maps"]
+        # a pack id becomes a folder name on the card, so a strange one drops the pack
+        for p in [p for p in self.packs if not nc.pack_id_ok(p.get("id"))]:
+            print(nc.c("33", f"  Skipping a pack with the id {p.get('id')!r}: not a name this version accepts."))
+            self.packs.remove(p)
         self.collections = self.idx.get("collections", [])
         self.by_id = {p["id"]: p for p in self.packs}
         self._full: dict[str, dict] = {}
@@ -81,12 +94,14 @@ class Catalog:
         return self.base + path.lstrip("/")
 
     def full(self, pid: str) -> dict:
+        """A pack's own file list. Its path in the list must be packs/<id>.json (raises
+        nc.BadCardPath otherwise), so a local list can't point outside its own folder."""
         if pid not in self._full:
-            rel = self.by_id[pid]["manifest"]
+            rel = self.by_id[pid].get("manifest")
             if self.local:
-                self._full[pid] = json.loads((self.local / rel).read_text(encoding="utf-8"))
+                self._full[pid] = json.loads(nc.card_path(self.local, rel, "catalog").read_text(encoding="utf-8"))
             else:
-                with _open(self.url(rel)) as r:
+                with _open(self.url(nc.check_card_rel(rel, "catalog"))) as r:
                     self._full[pid] = json.load(r)
         return self._full[pid]
 
@@ -95,6 +110,9 @@ class Catalog:
         out: list[str] = []
         def add(pid):
             if pid in out:
+                return
+            if pid not in self.by_id:                     # one dropped above, or never listed
+                print(nc.c("33", f"  Skipping {pid!r}: the pack list doesn't have it."))
                 return
             for r in self.by_id[pid].get("requires", []):
                 add(r)
@@ -121,7 +139,10 @@ class Card:
 
     def has(self, f: dict) -> bool:
         """This exact file is on the card: checked before (the record) and the same size now."""
-        p = self.root / f["path"].lstrip("/")
+        try:
+            p = nc.card_path(self.root, f.get("path"), "file")
+        except nc.BadCardPath:
+            return False
         return self.rec["files"].get(f["path"]) == f["sha256"] and p.exists() and p.stat().st_size == f["size"]
 
     def manifest(self, pid: str) -> dict | None:
@@ -178,13 +199,24 @@ def _download(url: str, dest: Path, size: int, sha: str, on_bytes) -> None:
     os.replace(part, dest)
 
 
-def plan(cat: Catalog, card: Card, ids: list[str]) -> tuple[list[str], list[tuple[str, dict]], int]:
+def plan(cat: Catalog, card: Card, ids: list[str]) -> tuple[list[str], list[tuple[str, dict]], int, list[str]]:
     """(packs in order, [(pack, file)] still to fetch, bytes already on the card that
-    these packs share). Blocks come before each pack's own files, its manifest last."""
+    these packs share, packs skipped). Blocks come before each pack's own files, its
+    manifest last. A pack whose list breaks the path rules (nc.card_path) is skipped whole,
+    with a warning: half a pack is no use, and a list like that can't be trusted."""
     order = cat.closure(ids)
-    todo, seen, shared = [], set(), 0
+    todo, seen, shared, skipped = [], set(), 0, []
     for pid in order:
-        full = cat.full(pid)
+        try:
+            full = cat.full(pid)
+            for f in full["blocks"]:
+                nc.card_path(card.root, f.get("path"), "block")
+            for f in full["files"]:
+                nc.card_path(card.root, f.get("path"), "file")
+        except nc.BadCardPath as e:
+            print(nc.c("1;33", f"  Skipping {cat.by_id[pid].get('title', pid)}: {e}. Nothing of it is written."))
+            skipped.append(pid)
+            continue
         for f in full["blocks"] + full["files"]:
             if f["path"] in seen:
                 continue
@@ -193,7 +225,7 @@ def plan(cat: Catalog, card: Card, ids: list[str]) -> tuple[list[str], list[tupl
                 shared += f["size"]
             else:
                 todo.append((pid, f))
-    return order, todo, shared
+    return order, todo, shared, skipped
 
 
 def status(cat: Catalog, card: Card, pid: str, installed: dict) -> str | None:
@@ -204,10 +236,13 @@ def status(cat: Catalog, card: Card, pid: str, installed: dict) -> str | None:
 
 
 def get(cat: Catalog, card: Card, ids: list[str], assume_yes: bool) -> int:
-    order, todo, shared = plan(cat, card, ids)
+    order, todo, shared, skipped = plan(cat, card, ids)
+    order = [p for p in order if p not in skipped]
     extra = [cat.by_id[p]["title"] for p in order if p not in ids and status(cat, card, p, card.installed()) != "current"]
     need = sum(f["size"] for _, f in todo)
     if not todo:
+        if skipped:
+            return 1
         print("Those packs are already on the card.")
         return 0
     print()
@@ -240,7 +275,8 @@ def get(cat: Catalog, card: Card, ids: list[str], assume_yes: bool) -> int:
             try:
                 before = done[0]
                 space.need(f["size"], f"{cat.by_id[pid]['title']}: {f['path'].rsplit('/', 1)[-1]}")
-                _download(cat.url(f["path"]), card.root / f["path"].lstrip("/"), f["size"], f["sha256"], on_bytes)
+                dest = nc.card_path(card.root, f["path"], "file")       # checked in plan() too
+                _download(cat.url(f["path"]), dest, f["size"], f["sha256"], on_bytes)
                 done[0] = before + f["size"]
                 pack_bytes[pid] = pack_bytes.get(pid, 0) + f["size"]
                 card.rec["files"][f["path"]] = f["sha256"]
@@ -270,8 +306,29 @@ def get(cat: Catalog, card: Card, ids: list[str], assume_yes: bool) -> int:
     space.summary()
     if failed:
         print(nc.c("31", f"Not finished: {', '.join(cat.by_id[p]['title'] for p in failed)}. Run it again to retry."))
+    if skipped:
+        print(nc.c("31", f"Skipped, as its pack list breaks the path rules: "
+                         f"{', '.join(cat.by_id[p].get('title', p) for p in skipped)}."))
     nc.hidden_page_note(card.root, "maps", "Maps")
-    return 0 if not failed else 1
+    return 0 if not failed and not skipped else 1
+
+
+def _blocks_of(m: dict, warn: str | None = None) -> list[str]:
+    """The shared blocks a pack's manifest uses, as card paths (nc.block_rel: the folder must
+    be /Maps/blocks, and zoom, x and y numbers). A bad entry is left out, with a warning
+    naming the pack when `warn` is given."""
+    bl = m.get("blocks")
+    if not isinstance(bl, dict):
+        return []
+    out = []
+    for t in bl.get("tiles") or []:
+        try:
+            x, y = t
+            out.append(nc.block_rel(bl.get("dir"), bl.get("zoom"), x, y))
+        except (nc.BadCardPath, TypeError, ValueError) as e:
+            if warn:
+                print(nc.c("1;33", f"  {warn}: leaving a block alone: {e}."))
+    return out
 
 
 def remove(cat: Catalog | None, card: Card, ids: list[str], assume_yes: bool) -> int:
@@ -282,6 +339,18 @@ def remove(cat: Catalog | None, card: Card, ids: list[str], assume_yes: bool) ->
     if not ids:
         print("None of those are on the card.")
         return 0
+    # Every folder and block to delete is named by the card's own manifests, so each goes
+    # through nc.card_path first. A pack whose folder breaks the rules (a strange name, a
+    # link) stays on the card, and counts as staying, so its blocks stay too.
+    folders = {}
+    for pid in ids:
+        try:
+            folders[pid] = nc.card_path(card.root, "/Maps/" + pid, "pack")
+        except nc.BadCardPath as e:
+            print(nc.c("1;33", f"  Leaving {pid} alone: {e}."))
+    ids = [i for i in ids if i in folders]
+    if not ids:
+        return 1
     staying = {p: m for p, m in have.items() if p not in ids}
     held = [i for i in ids if any(i in m.get("requires", []) for m in staying.values())]
     if held:
@@ -294,29 +363,29 @@ def remove(cat: Catalog | None, card: Card, ids: list[str], assume_yes: bool) ->
             return 1
     used = set()
     for m in staying.values():
-        bl = m.get("blocks")
-        if bl:
-            used |= {f"{bl['dir']}/{bl['zoom']}/{x}/{y}.pmtiles" for x, y in bl["tiles"]}
-    drop_blocks = []
+        used |= set(_blocks_of(m))
+    drop_blocks = {}
     for pid in ids:
-        bl = have[pid].get("blocks")
-        if bl:
-            drop_blocks += [p for p in (f"{bl['dir']}/{bl['zoom']}/{x}/{y}.pmtiles" for x, y in bl["tiles"]) if p not in used]
-    drop_blocks = sorted(set(drop_blocks))
-    folders = [card.root / "Maps" / pid for pid in ids]
-    size = sum(f.stat().st_size for d in folders for f in d.rglob("*") if f.is_file())
-    size += sum((card.root / p.lstrip("/")).stat().st_size for p in drop_blocks if (card.root / p.lstrip("/")).exists())
+        for p in _blocks_of(have[pid], warn=have[pid].get("name", pid)):
+            if p in used or p in drop_blocks:
+                continue
+            try:
+                drop_blocks[p] = nc.card_path(card.root, p, "block")
+            except nc.BadCardPath as e:
+                print(nc.c("1;33", f"  Leaving a block alone: {e}."))
+    drop_blocks = sorted(drop_blocks.items())
+    size = sum(f.stat().st_size for pid in ids for f in folders[pid].rglob("*") if f.is_file())
+    size += sum(f.stat().st_size for _, f in drop_blocks if f.exists())
     print(f"Taking off {', '.join(have[i].get('name', i) for i in ids)}: frees {nc.human(size)}.")
     if not assume_yes and input("Remove? [y/N] ").strip().lower() not in ("y", "yes"):
         print("Cancelled.")
         return 1
-    for d in folders:
-        prefix = "/" + d.relative_to(card.root).as_posix() + "/"
-        shutil.rmtree(d, ignore_errors=True)
+    for pid in ids:
+        prefix = f"/Maps/{pid}/"
+        shutil.rmtree(folders[pid], ignore_errors=True)
         for k in [k for k in card.rec["files"] if k.startswith(prefix)]:
             del card.rec["files"][k]
-    for p in drop_blocks:
-        f = card.root / p.lstrip("/")
+    for p, f in drop_blocks:
         if f.exists():
             f.unlink()
         card.rec["files"].pop(p, None)

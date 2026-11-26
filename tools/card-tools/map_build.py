@@ -123,9 +123,16 @@ def _folder_bytes(d: Path) -> int:
     return sum(f.stat().st_size for f in d.rglob("*") if f.is_file()) if d.is_dir() else 0
 
 
+def block_file(card: Path, b) -> Path:
+    """Where shared block b = (x, y) lives on the card. It goes through nc.card_path, so a
+    block that would land anywhere but /Maps/blocks/<zoom>/<x>/<y>.pmtiles raises
+    nc.BadCardPath (plan 6.4 §4.3.3), and the area's build stops before writing anything."""
+    return nc.card_path(card, nc.block_rel(nc.BLOCK_DIR, mc.BLOCK_Z, b[0], b[1]), "block")
+
+
 def blocks_on_card(card: Path, blocks, maxzoom: int) -> set:
     """Of these blocks, the ones the card already has at maxzoom or deeper."""
-    return {b for b in blocks if mc.block_maxzoom(card / mc.block_path(*b).lstrip("/")) >= maxzoom}
+    return {b for b in blocks if mc.block_maxzoom(block_file(card, b)) >= maxzoom}
 
 
 # choosing
@@ -263,7 +270,7 @@ def build_area(a: dict, prefs: dict, tree: mc.Tree, card: Path, tiles: str, spac
     if zmax:
         est = map_sizes.blocks_bytes(set(a["blocks"]) - blocks_on_card(card, a["blocks"], zmax), zmax)
         space.need(int(est * 1.1), f"{a['name']} map")
-        paths = {b: card / mc.block_path(*b).lstrip("/") for b in a["blocks"]}
+        paths = {b: block_file(card, b) for b in a["blocks"]}
         before = {b: (p.stat().st_size if p.exists() else 0) for b, p in paths.items()}
         have = mc.cut_maps([dict(a)], tree, WORK, card, tiles, log=quiet, maxzoom=zmax, overviews=False)
         grew = sum(max(0, (p.stat().st_size if p.exists() else 0) - before[b]) for b, p in paths.items())
@@ -307,7 +314,7 @@ def build_area(a: dict, prefs: dict, tree: mc.Tree, card: Path, tiles: str, spac
         if k not in man and (out / k).exists():
             shutil.rmtree(out / k)
     man["sizeBytes"] = sum(f.stat().st_size for f in out.rglob("*") if f.is_file()) + \
-        sum((card / mc.block_path(x, y).lstrip("/")).stat().st_size for x, y in man.get("blocks", {}).get("tiles", []))
+        sum(block_file(card, t).stat().st_size for t in man.get("blocks", {}).get("tiles", []))
     (out / "manifest.json").write_text(json.dumps(man, indent=1), encoding="utf-8")
     shutil.rmtree(work, ignore_errors=True)
 
