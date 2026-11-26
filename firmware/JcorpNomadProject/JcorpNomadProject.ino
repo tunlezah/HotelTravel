@@ -905,6 +905,58 @@ static_assert(sizeof(NOMAD_DEFAULT_AP_SSID) - 1 >= 1 && sizeof(NOMAD_DEFAULT_AP_
 // the original project's default name: a card still holding it gets NOMAD_DEFAULT_AP_SSID
 static const char *const NOMAD_OLD_DEFAULT_SSID = "Jcorp_Nomad";
 
+// ---- the hotspot password a new card (or a replaced one) gets (plan 6.1 §4.1, decision 6)
+//
+// The owner's own build sets NOMAD_DEFAULT_AP_PASSWORD in NomadLocal.h, and that is used. A
+// build from the public source still has the placeholder, which is as public as "password"
+// was, so it must never reach the radio: such a board makes its own password instead, once,
+// with the radio on (esp_random() is only truly random then), keeps it in NVS (boot/appw) so
+// a card swap doesn't change it, and shows it on the screen until an admin has seen it.
+#include "NomadSetup.h"
+static const char *const NOMAD_AP_PW_PLACEHOLDER = "CHANGEBEFORECOMPILE";
+static bool nomadBuildHasApPassword() { return strcmp(NOMAD_DEFAULT_AP_PASSWORD, NOMAD_AP_PW_PLACEHOLDER) != 0; }
+static uint32_t nomadRnd32() { return esp_random(); }
+static bool g_apPwReplace = false;         // loadSettings: the card's hotspot password is replaced at start-up
+static bool g_settingsParsed = false;      // the card's settings.json was read whole
+static bool g_settingsCreateOnly = false;  // there was no settings.json: the first save may only create one
+static bool g_apFallback = false;          // the radio refused the saved name or password
+static char g_apRunningPw[64] = "";        // what softAP() really accepted: the screen shows this
+// a password nomadMakeHotspotPassword() could have made: 14 characters, xxxx-xxxx-xxxx
+static bool nomadLooksGenerated(const String &s) {
+  if (s.length() != NOMAD_GEN_PW_LEN) return false;
+  for (int i = 0; i < NOMAD_GEN_PW_LEN; i++) {
+    const char c = s.charAt(i);
+    if ((i == 4 || i == 9) ? c != '-' : !strchr(kNomadPwLetters, c)) return false;
+  }
+  return true;
+}
+// This board's own password: made the first time and kept (one NVS write per board, ever).
+// Call only with the radio on.
+static String nomadDeviceHotspotPassword() {
+  Preferences p;
+  String pw;
+  if (p.begin("boot", false)) {
+    if (p.isKey("appw")) pw = p.getString("appw", "");
+    if (!nomadLooksGenerated(pw)) {
+      char made[NOMAD_GEN_PW_LEN + 1];
+      nomadMakeHotspotPassword(made, nomadRnd32);
+      pw = made;
+      p.putString("appw", pw);
+    }
+    p.end();
+  }
+  if (!nomadLooksGenerated(pw)) {                  // NVS unusable: still never the placeholder
+    char made[NOMAD_GEN_PW_LEN + 1];
+    nomadMakeHotspotPassword(made, nomadRnd32);
+    pw = made;
+  }
+  return pw;
+}
+// the default for this build: the owner's compiled-in password, else the board's own
+static String nomadDefaultHotspotPassword() {
+  return nomadBuildHasApPassword() ? String(NOMAD_DEFAULT_AP_PASSWORD) : nomadDeviceHotspotPassword();
+}
+
 struct AdminSettings {
   String rgbMode = "off";
   String rgbColor = "#ff0000";
@@ -925,6 +977,7 @@ struct AdminSettings {
   // old wildcard captive DNS (answer every lookup with Nomad's address).
   // off = only answer for Nomad, so phones keep using mobile data for the internet
   bool dnsCatchAll = false;
+  bool wifiPwNotice = false;       // Nomad picked the hotspot password: the screen shows it until an admin has seen it
 };
 
 AdminSettings settings;
@@ -2079,9 +2132,12 @@ bool loadSettings() {
     // A new card, or a file that could not be read. Run on the defaults, and write them only
     // if nothing is at that name when the write happens: never over a file that is there.
     Serial.println("Settings file not found or unreadable. Using defaults.");
-    saveSettings(true);
+    // written once the hotspot has its password (startNetwork), and only as a new file
+    g_settingsCreateOnly = true;
+    g_apPwReplace = true;
     return false;
   }
+  g_apPwReplace = true;          // until the file is read: this boot uses the default password
 
   if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(3000)) != pdTRUE) {
     Serial.println("[Settings] Mutex timeout in loadSettings");
@@ -2110,7 +2166,10 @@ bool loadSettings() {
   settings.rgbColor = doc["rgbColor"] | "#ff0000";
   settings.adminPassword = doc["adminPassword"] | "";
   settings.wifiSSID = doc["wifiSSID"] | NOMAD_DEFAULT_AP_SSID;
+  const bool hasApPw = doc["wifiPassword"].is<const char *>();
   settings.wifiPassword = doc["wifiPassword"] | NOMAD_DEFAULT_AP_PASSWORD;
+  g_settingsParsed = true;
+  g_apPwReplace = false;
   // The page refuses these, a hand-edited or older file can still hold them, and the radio
   // will not start a hotspot with either: a name of 1-32 bytes, a password of 8-63 (or
   // none, for an open hotspot). Back to the default rather than no hotspot at all.
@@ -2125,16 +2184,16 @@ bool loadSettings() {
     settings.wifiSSID = NOMAD_DEFAULT_AP_SSID;
     g_settingsBootNote = "The hotspot had the old default name. It is now called " NOMAD_DEFAULT_AP_SSID ".";
   }
+  // The hotspot password is replaced at start-up (startNetwork, once the radio is on) when it
+  // is missing, the length WPA2 refuses, the old published default "password", or this
+  // build's placeholder. Anything else is the owner's choice and stays, an open hotspot ("")
+  // included.
   if (settings.wifiPassword.length() && (settings.wifiPassword.length() < 8 || settings.wifiPassword.length() > 63)) {
-    settings.wifiPassword = NOMAD_DEFAULT_AP_PASSWORD;
-    g_settingsBootNote = "The hotspot password in the settings file was not 8 to 63 characters. The default password is in use.";
-  }
-  // "password" was the published default of older builds (it is in the original README), so a
-  // card still holding it gets this build's default instead. Only in memory: the card keeps
-  // its file until the next settings save, which writes the new value.
-  if (settings.wifiPassword == "password") {
-    settings.wifiPassword = NOMAD_DEFAULT_AP_PASSWORD;
-    g_settingsBootNote = "The hotspot password was the old published default. This build's default password is in use.";
+    g_apPwReplace = true;
+    g_settingsBootNote = "The hotspot password in the settings file was not 8 to 63 characters. Nomad's own password is in use: it is on the screen.";
+  } else if (!hasApPw || settings.wifiPassword == "password" || settings.wifiPassword == NOMAD_AP_PW_PLACEHOLDER) {
+    g_apPwReplace = true;
+    if (hasApPw) g_settingsBootNote = "The hotspot password was a published default. Nomad now uses its own: it is on the screen.";
   }
   settings.brightness = doc["brightness"] | 100;
   // brightness is 0-100 (screenBacklight ignores >100). old builds defaulted to 230, clamp it
@@ -2147,6 +2206,7 @@ bool loadSettings() {
   settings.staPassword = doc["staPassword"] | "";
   settings.staPersist = doc["staPersist"] | false;
   settings.dnsCatchAll = doc["dnsCatchAll"] | false;
+  settings.wifiPwNotice = doc["wifiPwNotice"] | false;
 
   return true;
 }
@@ -2464,6 +2524,7 @@ bool saveSettings(bool createOnly) {
   sdoc["staPassword"] = settings.staPassword;
   sdoc["staPersist"] = settings.staPersist;
   sdoc["dnsCatchAll"] = settings.dnsCatchAll;
+  sdoc["wifiPwNotice"] = settings.wifiPwNotice;
   String json;
   serializeJson(sdoc, json);
 
@@ -2498,6 +2559,7 @@ bool saveSettings(bool createOnly) {
   doc["staPassword"] = settings.staPassword;
   doc["staPersist"] = settings.staPersist;
   doc["dnsCatchAll"] = settings.dnsCatchAll;
+  doc["wifiPwNotice"] = settings.wifiPwNotice;
 
   bool success = serializeJson(doc, file) > 0;
   file.close();
@@ -2746,9 +2808,9 @@ static void mainApplyQr() {
   if (g_staMode) {
     snprintf(qr, sizeof(qr), "http://%s/", WiFi.localIP().toString().c_str());
   } else {
+    // what the radio really runs (the defaults after a refused name or password)
     const String ssid = WiFi.softAPSSID();
-    const bool saved = ssid == settings.wifiSSID;
-    if (!mainWifiQr(qr, sizeof(qr), ssid.c_str(), saved ? settings.wifiPassword.c_str() : NOMAD_DEFAULT_AP_PASSWORD)) { mainSetQr(nullptr); return; }
+    if (!mainWifiQr(qr, sizeof(qr), ssid.c_str(), g_apRunningPw)) { mainSetQr(nullptr); return; }
   }
   mainSetQr(qr);
 }
@@ -5511,11 +5573,26 @@ void startNetwork() {
     g_staMode = false;
     webLogf("info", "Starting WiFi Access Point with SSID: '%s'", settings.wifiSSID.c_str());
     WiFi.mode(WIFI_AP);
-    if (!WiFi.softAP(settings.wifiSSID.c_str(), settings.wifiPassword.c_str(), 1, 0, MAX_CLIENTS)) {
-      // refused: a hotspot under the default name beats none
+    // the radio is on now, so esp_random() is truly random: the time to make a password
+    if (g_apPwReplace) {
+      settings.wifiPassword = nomadDefaultHotspotPassword();
+      settings.wifiPwNotice = true;                  // the screen shows it until an admin has seen it
+      g_apPwReplace = false;
+      // written only as a new file (a new card) or over a file that was read whole: never
+      // over one that couldn't be read
+      if (g_settingsCreateOnly || g_settingsParsed) saveSettings(g_settingsCreateOnly);
+    }
+    if (WiFi.softAP(settings.wifiSSID.c_str(), settings.wifiPassword.c_str(), 1, 0, MAX_CLIENTS)) {
+      strlcpy(g_apRunningPw, settings.wifiPassword.c_str(), sizeof(g_apRunningPw));
+    } else {
+      // refused: a hotspot under the default name beats none (never "password", never the
+      // placeholder), and nothing is saved
       Serial.println("[AP] softAP refused the saved name or password, starting with the defaults");
-      g_settingsBootNote = "The hotspot would not start with the saved name and password. The defaults are in use.";
-      WiFi.softAP(NOMAD_DEFAULT_AP_SSID, NOMAD_DEFAULT_AP_PASSWORD, 1, 0, MAX_CLIENTS);
+      g_settingsBootNote = "The hotspot would not start with the saved name and password. The defaults are in use: they are on the screen.";
+      const String pw = nomadDefaultHotspotPassword();
+      WiFi.softAP(NOMAD_DEFAULT_AP_SSID, pw.c_str(), 1, 0, MAX_CLIENTS);
+      strlcpy(g_apRunningPw, pw.c_str(), sizeof(g_apRunningPw));
+      g_apFallback = true;
     }
     {
       // Read back what the driver actually accepted rather than trusting the request.
@@ -7599,7 +7676,14 @@ server.on("/settings", HTTP_GET, [](AsyncWebServerRequest *request){
   doc["wifiSSID"] = settings.wifiSSID;
   // the AP password is only for the admin's eyes: any guest already ON the
   // network could otherwise read it and share it around
-  doc["wifiPassword"] = checkAdminAuth(request) ? settings.wifiPassword : "__set__";
+  const bool admin = checkAdminAuth(request);
+  doc["wifiPassword"] = admin ? settings.wifiPassword : "__set__";
+  // the admin has now seen the password Nomad picked: the screen can stop showing it
+  if (admin && settings.wifiPwNotice) {
+    settings.wifiPwNotice = false;
+    saveSettings();
+    g_mainPageDirty = true;
+  }
   doc["brightness"] = settings.brightness;
   doc["autoGenerateMedia"] = settings.autoGenerateMedia;
   doc["flipScreen"] = settings.flipScreen;
@@ -7629,6 +7713,17 @@ server.on("/settings", HTTP_POST, [](AsyncWebServerRequest *request){
     request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
     return;
   }
+  // a new hotspot password that is published or the network's own name is refused before
+  // anything is applied (plan 6.1 §4.1)
+  if (doc.containsKey("wifiPassword")) {
+    const String pw = doc["wifiPassword"].as<String>();
+    const String ssid = doc.containsKey("wifiSSID") ? doc["wifiSSID"].as<String>() : settings.wifiSSID;
+    if (pw.length() && pw != "__set__" &&
+        (nomadHotspotPasswordPublished(pw.c_str(), ssid.c_str()) || pw == NOMAD_AP_PW_PLACEHOLDER)) {
+      request->send(400, "application/json", "{\"error\":\"That WiFi password is published or easy to guess. Choose another.\"}");
+      return;
+    }
+  }
 
   if (doc.containsKey("rgbMode")) settings.rgbMode = doc["rgbMode"].as<String>();
   if (doc.containsKey("rgbColor")) settings.rgbColor = doc["rgbColor"].as<String>();
@@ -7647,8 +7742,8 @@ server.on("/settings", HTTP_POST, [](AsyncWebServerRequest *request){
   // saw the real password would open the hotspot, so open has to be asked for (wifiOpen).
   if (doc.containsKey("wifiPassword")) {
     const String pw = doc["wifiPassword"].as<String>();
-    if (pw.length() >= 8 && pw.length() <= 63 && pw != "__set__") settings.wifiPassword = pw;
-    else if (pw.length() == 0 && (doc["wifiOpen"] | false)) settings.wifiPassword = "";
+    if (pw.length() >= 8 && pw.length() <= 63 && pw != "__set__") { settings.wifiPassword = pw; settings.wifiPwNotice = false; }
+    else if (pw.length() == 0 && (doc["wifiOpen"] | false)) { settings.wifiPassword = ""; settings.wifiPwNotice = false; }
   }
   if (doc.containsKey("brightness")) settings.brightness = constrain(doc["brightness"].as<int>(), 0, 100);
   if (doc.containsKey("autoGenerateMedia")) settings.autoGenerateMedia = doc["autoGenerateMedia"].as<bool>();
