@@ -959,6 +959,11 @@
       <label class="adm-check auth-keep"><input type="checkbox" id="auth-keep" checked> Keep me signed in</label>
       <button id="auth-submit" class="btn btn-primary" style="width: 100%;">Sign in</button>
       <div id="auth-error" class="auth-error hidden">Wrong password.</div>
+      <p id="auth-reset-link" hidden><a href="/setup">Nomad is showing a reset code: set a new password</a></p>
+      <details class="auth-forgot">
+        <summary>Forgot the password?</summary>
+        <p>Unplug Nomad and plug it back in. Once the main screen shows, hold the BOOT button for 10 seconds (within 2 minutes of plugging in). Nomad shows a reset code: then choose "set a new password" here and type it within 10 minutes. Don't hold BOOT while plugging in, that starts the chip's flashing mode.</p>
+      </details>
       <a href="/menu" class="auth-back">Back to the menu</a>
     </div>
   </div>
@@ -1187,6 +1192,7 @@
         <div class="form-group">
           <label class="form-label" for="wifi-password">Password</label>
           <input type="text" id="wifi-password" class="form-control" maxlength="63" autocomplete="off" title="8 to 63 characters, or empty for an open network">
+          <button type="button" id="wifi-make-pw" class="btn btn-secondary" style="margin-top:.4rem">Make one</button>
         </div>
         <div class="adm-btn-row">
           <button onclick="updateWiFiSettings()" class="btn btn-primary">Save hotspot</button>
@@ -1211,6 +1217,7 @@
       <div class="card" data-sec="device">
         <h2>Admin password</h2>
         <div id="session-info" class="adm-hint"></div>
+        <div id="weak-pw-note" class="adm-hint" hidden>Your admin password is short or common. Set a longer one below: four or more words in a row is easy to remember and hard to guess.</div>
         <div class="adm-btn-row" id="signout-buttons" hidden>
           <button class="btn btn-secondary" onclick="signOut(false)">Sign out</button>
           <button class="btn btn-secondary" onclick="signOut(true)">Sign out everywhere</button>
@@ -1225,7 +1232,6 @@
         </div>
         <div class="adm-btn-row">
           <button onclick="updateAdminPassword()" class="btn btn-primary">Set password</button>
-          <button id="btn-disable-password" class="btn btn-secondary">Remove password</button>
         </div>
         <div id="password-msg" class="adm-msg"></div>
       </div>
@@ -1354,7 +1360,7 @@
   <!-- version query busts the firmware's max-age file caching (bump when admin.js changes) -->
   <script src="/nomad-utils.js?v=52"></script>
   <script src="/assets/nomad-files.js?v=4"></script>
-  <script src="admin.js?v=58"></script>
+  <script src="admin.js?v=59"></script>
 </body>
 </html>
 

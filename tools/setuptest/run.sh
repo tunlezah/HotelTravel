@@ -9,3 +9,4 @@ c++ -std=c++17 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sa
     -o "$out/setuptest" "$here/setuptest.cpp"
 "$out/setuptest"
 if [ -e "$here/pagetest.mjs" ]; then node "$here/pagetest.mjs"; fi
+if [ -e "$here/setup_flow_test.mjs" ]; then node "$here/setup_flow_test.mjs"; fi   # says SKIP without Playwright

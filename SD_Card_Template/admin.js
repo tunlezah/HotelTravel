@@ -428,6 +428,45 @@ const NomadCrypto = (() => {
   return { sha256, hmac, pbkdf2, hex, unhex, utf8 };
 })();
 
+/*RULES-BEGIN*/
+// The admin password rules (plan 6.1 §4.2): long rather than complicated, NIST SP 800-63B
+// style. Null when the password is fine, else what to change. The same text is in admin.js
+// and in Nomad's own /setup page; tools/setuptest checks they stay the same.
+const NOMAD_COMMON_PW = ['1234567890', '0123456789', '0987654321', '9876543210', '1234554321',
+  'qwertyuiop', 'asdfghjkl;', '1q2w3e4r5t', '1qaz2wsx3edc', 'qwerty1234', 'qwerty12345',
+  'password12', 'password123', 'password1234', 'passw0rd123', 'iloveyou12', 'abcdefghij',
+  'letmein123', 'welcome123', 'changeme123', 'administrator', 'adminadmin', 'admin12345',
+  'nomadnomad', 'jcorpnomad', 'nomadadmin', 'nomad12345', 'jcorp_nomad', 'changebeforecompile',
+  'superman123', 'football123', 'baseball123', 'princess123', 'sunshine123', 'trustno1234'];
+function nomadPwProblem(pw, ssid, wifiPw) {
+  if (pw.length < 10) return 'Use at least 10 characters. Four or more words in a row is easy to remember and hard to guess.';
+  if (pw.length > 64) return 'Use at most 64 characters.';
+  const low = pw.toLowerCase();
+  if (NOMAD_COMMON_PW.indexOf(low) >= 0) return 'That password is one of the most common. Choose another.';
+  if (/^(.)\1*$/.test(pw)) return 'One character over and over is easy to guess.';
+  if (ssid && low === String(ssid).toLowerCase()) return "Don't use the WiFi name.";
+  if (wifiPw && pw === wifiPw) return 'Guests know the WiFi password: choose a different admin password.';
+  return null;
+}
+/*RULES-END*/
+// the hotspot passwords Nomad refuses (NomadSetup.h's list): published, or guessed first
+const NOMAD_PUBLISHED_WIFI_PW = ['password', 'password1', '12345678', '123456789', '1234567890', '00000000',
+  '11111111', '88888888', '87654321', 'qwertyui', 'qwerty123', 'iloveyou', 'jcorp_nomad', 'jcorpnomad',
+  'nomad123', 'nomadnomad', 'changebeforecompile'];
+const wifiPwPublished = (pw, ssid) => NOMAD_PUBLISHED_WIFI_PW.indexOf(String(pw).toLowerCase()) >= 0 ||
+  (!!ssid && String(pw).toLowerCase() === String(ssid).toLowerCase());
+// a hotspot password like the one Nomad makes itself: 12 letters, xxxx-xxxx-xxxx, no i, l or o
+function makeWifiPassword() {
+  const letters = 'abcdefghjkmnpqrstuvwxyz', out = [];
+  const buf = new Uint8Array(64);
+  crypto.getRandomValues(buf);
+  for (let i = 0; i < buf.length && out.length < 12; i++) {
+    if (buf[i] >= 253) continue;          // 253 = 11 * 23: no letter likelier than another
+    out.push(letters[buf[i] % 23]);
+  }
+  return out.slice(0, 4).join('') + '-' + out.slice(4, 8).join('') + '-' + out.slice(8, 12).join('');
+}
+
 // session token from POST /auth/login, sent as X-Admin-Token on every state-changing
 // request so the device enforces the password, not just this UI.
 // localStorage when "Keep me signed in" is ticked (Nomad keeps it across restarts too),
@@ -661,8 +700,10 @@ async function updateAdminPassword() {
   const confirmPw = document.getElementById('confirm-password').value;
   const msg = document.getElementById('password-msg');
   const say = (t) => { if (msg) msg.textContent = t; else alert(t); };
-  if (newPw.length < 4) { say('Use at least 4 characters.'); return; }
   if (newPw !== confirmPw) { say("The two passwords don't match."); return; }
+  const ssidEl = document.getElementById('ssid'), wifiEl = document.getElementById('wifi-password');
+  const problem = nomadPwProblem(newPw, ssidEl ? ssidEl.value : '', wifiEl ? wifiEl.value : '');
+  if (problem) { say(problem); return; }
   try {
     const salt = crypto.getRandomValues(new Uint8Array(16)), iter = 10000;
     const key = NomadCrypto.pbkdf2(NomadCrypto.utf8(newPw), salt, iter);
@@ -699,7 +740,7 @@ async function refreshSessionInfo() {
     const j = await r.json();
     const chip = document.getElementById('account-btn');
     if (j.mode === 'none') {
-      el.textContent = 'No password set. Anyone on the WiFi can change these settings.';
+      el.textContent = 'No password set (older firmware): anyone on the WiFi can change these settings. Update the firmware.';
       if (outBtns) outBtns.hidden = true;
       if (chip) chip.hidden = true;
       return;
@@ -730,6 +771,7 @@ async function updateWiFiSettings() {
   const say = (t) => { if (msg) msg.textContent = t; else alert(t); };
   if (!ssid || ssid.length > 32) { say('The network name needs 1 to 32 characters.'); return; }
   if (wifiPassword && (wifiPassword.length < 8 || wifiPassword.length > 63)) { say('A WiFi password needs 8 to 63 characters.'); return; }
+  if (wifiPassword && wifiPwPublished(wifiPassword, ssid)) { say('That WiFi password is published or easy to guess. Choose another.'); return; }
   const open = !wifiPassword;
   if (open && !confirm('Leave the password empty? Anyone nearby can join Nomad\'s WiFi.')) return;
   const body = { wifiSSID: ssid };
@@ -1248,10 +1290,15 @@ function attachAuthHandlers() {
           setAdminToken(r.token, keep);
           overlay.classList.add('hidden');
           if (errorDiv) errorDiv.classList.add('hidden');
+          // an old password that wouldn't pass today's rules: say so, without blocking
+          const weak = document.getElementById('weak-pw-note');
+          if (weak) weak.hidden = !nomadPwProblem(inputPw.trim(), '', '');
           passwordInput.value = '';
           // signed in: what was held back before (the hotspot password) loads now
           loadSettings();
           if (typeof refreshSessionInfo === 'function') refreshSessionInfo();
+        } else if (r.status === 409) {
+          location.replace('/setup');       // no admin password yet: set one with the screen code
         } else if (r.status === 429) {
           passwordInput.value = '';
           lockFor(r.wait || 30);
@@ -1277,6 +1324,19 @@ function attachAuthHandlers() {
 }
 // Initialize everything when DOM is ready
 document.addEventListener('DOMContentLoaded', async () => {
+  // a Nomad nobody has set up yet: its own /setup page (the firmware redirects too), and a
+  // reset code on the screen: offer the way to use it
+  try {
+    const ch = await (await fetch('/auth/challenge', { cache: 'no-store' })).json();
+    if (ch.mode === 'setup') { location.replace('/setup'); return; }
+    const resetLink = document.getElementById('auth-reset-link');
+    if (resetLink) resetLink.hidden = !ch.reset;
+  } catch (e) {}
+  const makePw = document.getElementById('wifi-make-pw');
+  if (makePw) makePw.addEventListener('click', () => {
+    const el = document.getElementById('wifi-password');
+    if (el) { el.value = makeWifiPassword(); el.type = 'text'; }
+  });
   // Initialize console
   addConsoleLog('Admin opened', 'info');
   attachAuthHandlers();
@@ -1488,26 +1548,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         ? 'TVs list Nomad within a minute or two.'
         : 'TVs may still list Nomad until they refresh.';
       addConsoleLog(`TV support (DLNA) ${dlnaToggle.checked ? 'enabled' : 'disabled'}`, 'info');
-    });
-  }
-
-  // Disable password button
-  const disablePasswordBtn = document.getElementById('btn-disable-password');
-  if (disablePasswordBtn) {
-    disablePasswordBtn.addEventListener('click', async () => {
-      if (!confirm('Remove the admin password? Anyone on the WiFi will be able to change settings.')) return;
-      try {
-        let res = await postPassword({ disable: true });
-        if (res.status === 404) {
-          res = await adminFetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ body: JSON.stringify({ adminPassword: '' }) }) });
-        }
-        if (res.ok) { setAdminToken(''); location.reload(); }
-        else alert(`Nomad refused (HTTP ${res.status}).`);
-      } catch (e) {
-        console.error('Error disabling admin password:', e);
-        alert("Couldn't reach Nomad.");
-      }
     });
   }
 
@@ -2220,19 +2260,22 @@ async function backupRestore(f) {
   const when = b.saved ? new Date(b.saved).toLocaleString() : 'an unknown date';
   if (!confirm(`Restore the settings from ${when}? This replaces the hotspot, pages, theme, screen and lights settings.`)) return;
   const done = [], failed = [];
+  let skippedPw = false;            // a published hotspot password in the backup is left out
   const post = (url, body) => adminFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ body: JSON.stringify(body) }) });
   try {
     const s = {};
     for (const k of BACKUP_SETTINGS) if (k in b.settings) s[k] = b.settings[k];
     if (s.wifiPassword === '') s.wifiOpen = true;
+    if (s.wifiPassword && wifiPwPublished(s.wifiPassword, s.wifiSSID)) { delete s.wifiPassword; skippedPw = true; }
     ((await post('/settings', s)).ok ? done : failed).push('settings');
     if (b.pages && typeof b.pages === 'object') ((await post('/api/ui-config', b.pages)).ok ? done : failed).push('pages');
     const t = await ThemeManager.writeCard(b.theme && typeof b.theme === 'object' ? b.theme : null);
     (t.ok ? done : failed).push('theme');
   } catch (e) { failed.push('the rest (' + e.message + ')'); }
-  msg.textContent = failed.length ? `Restored ${done.join(', ') || 'nothing'}. Not restored: ${failed.join(', ')}.`
-    : 'Restored. Hotspot changes take effect after a restart.';
+  msg.textContent = (failed.length ? `Restored ${done.join(', ') || 'nothing'}. Not restored: ${failed.join(', ')}.`
+    : 'Restored. Hotspot changes take effect after a restart.') +
+    (skippedPw ? ' The hotspot password was not restored (it was a published one).' : '');
   try { loadSettings(); loadUiConfig(); ThemeManager.sync(); } catch (e) {}
 }
 document.addEventListener('DOMContentLoaded', () => {
