@@ -884,7 +884,8 @@ async function openZimDoc(hit, content){
     try {
       if (!window.pdfjsLib) await loadScriptOnce('/assets/pdf.min.js');
       pdfjsLib.GlobalWorkerOptions.workerSrc = '/assets/pdf.worker.min.js';
-      const pdf = await pdfjsLib.getDocument({ data: content.data.slice(0) }).promise;
+      // isEvalSupported: false: a crafted font can't become running script (CVE-2024-4367)
+      const pdf = await pdfjsLib.getDocument({ data: content.data.slice(0), isEvalSupported: false }).promise;
       body.innerHTML = '';
       const pages = Math.min(pdf.numPages, 120);
       const width = Math.min(mv.clientWidth - 24, 900);
