@@ -1,6 +1,6 @@
 # Licensing
 
-Jcorp Nomad is free software under the **GNU General Public License, version 3 or later**
+Travel is a fork of Jcorp Nomad under its own name. Jcorp Nomad, and so Travel, is free software under the **GNU General Public License, version 3 or later**
 (GPL-3.0-or-later). The full text is in [LICENSE](LICENSE).
 
 | What | License |
@@ -8,6 +8,7 @@ Jcorp Nomad is free software under the **GNU General Public License, version 3 o
 | Firmware, web interface, card tools, scripts, documentation | GPL-3.0-or-later |
 | Case models (`*.stl`) | CC BY-SA 4.0 |
 | The Jcorp and Jcorp Nomad names, logos and product photos | Not licensed, see [Name and logo](#name-and-logo) |
+| The Travel name and logo (`brand/` and the images made from it) | Not licensed, see [Travel's name and logo](#travels-name-and-logo) |
 | Other people's code and media that ship with Nomad | Their own licenses, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) |
 
 ---
@@ -58,9 +59,19 @@ trademarks of Jcorp Tech.
 - Saying or implying your product is made, sold or supported by Jcorp Tech.
 
 If you sell units or share a changed version, give it your own name and swap out the logo
-files: `SD_Card_Template/Logo.png`, `SD_Card_Template/favicon.ico` and the boot screen image
-(`firmware/JcorpNomadProject/ui_img_1859342711.c`). The product photos in this repo
-(`NomadCoverMK4v2.png`, `NomadMk4Explode.png`, `NomadNewScreen.png`) are for this README only.
+files. In this fork that is the name in `firmware/JcorpNomadProject/NomadBrand.h` and
+`SD_Card_Template/theme-boot.js`, and the logo: its sources in `brand/`, and the files made from
+them, `SD_Card_Template/Logo.png`, `SD_Card_Template/favicon.ico` and the screen's images in
+`firmware/JcorpNomadProject/nomad_status_icons.c` (`tools/screen/icongen.py` makes those). The
+product photos in this repo (`NomadCoverMK4v2.png`, `NomadMk4Explode.png`, `NomadNewScreen.png`)
+are for this README only.
+
+## Travel's name and logo
+
+This fork is called Travel, and its logo (a carry-on case with a play button) was made for it:
+the sources are in `brand/`. The same rules as for Jcorp's apply to them: the GPL doesn't cover
+them, so use your own name and logo for a changed version you share or sell. Saying your project
+is based on Travel, or talking about it, is fine.
 
 Not sure if something's OK? Just ask.
 
