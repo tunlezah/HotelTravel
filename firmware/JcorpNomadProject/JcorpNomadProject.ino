@@ -38,6 +38,7 @@
 #include "NomadScreen.h"
 #include "ui.h" 
 #include "NomadStatus.h"   // the full-screen status card (starting, indexing, USB mode, card trouble)
+#include "NomadSetupScreen.h"   // first run: the join strip and the admin code page (plan 6.1)
 #include "NomadMain.h"     // the main screen
 #include "NomadClock.h"    // the time of day, taken from the phones that visit
 #include "NomadLed.h"
@@ -380,6 +381,7 @@ static void statusNow(uint8_t icon, uint8_t tone, const char *title, const char 
 // otherwise sit on whatever it showed until the board comes back.
 static void statusBeforeRestart(uint8_t icon, const char *title) {
   LvglLock lock;
+  setupScreenHide();               // restart pages stay clean of the setup strip
   StatusMsg m;
   statusMake(&m, icon, ST_WORK, title, nullptr, -1, SF_SPIN, nullptr);
   statusShowNow(&m);
@@ -2800,10 +2802,51 @@ volatile bool sdScanCompleted = false;     // set to true after the initial SD s
 
 // background indexing control
 
+// ---- first run on the screen (plan 6.1 §4.5)
+volatile bool g_setupScreenDirty = false;   // the join strip / code page needs redrawing (UI loop)
+// The WiFi name and password stay on the screen while they can still be needed: nobody has set
+// an admin password yet, the owner hasn't seen the password Nomad picked, or the hotspot fell
+// back to its defaults. Hotspot mode only.
+static bool nomadJoinInfoWanted() {
+  return !g_staMode && (!isAdminAuthRequired() || settings.wifiPwNotice || g_apFallback);
+}
+// The backlight as set, but bright enough for setup: at least 30% while the join details are
+// wanted (a unit whose screen was turned off can still be set up), at least 50% while the
+// code page shows. Power dips still cap it at 30%.
+static int nomadScreenBrightness() {
+  int b = settings.brightness;
+  if (nomadJoinInfoWanted() && b < 30) b = 30;
+  if (setupScreenShown() == 2 && b < 50) b = 50;
+  if (g_lowPower && b > 30) b = 30;
+  return b;
+}
+// the admin code page, while a setup or reset code is live (NomadAuth.h gives the real one)
+static bool nomadSetupCodePage(SetupScreenMsg &) { return false; }
+static void nomadSetupExpireTick() {}
+// what the screen should show for setup now; under LvglLock
+static void nomadApplySetupScreen() {
+  SetupScreenMsg m;
+  memset(&m, 0, sizeof(m));
+  if (nomadSetupCodePage(m)) {
+    setupScreenShow(&m);
+  } else if (nomadJoinInfoWanted()) {
+    m.full = 0;
+    strlcpy(m.k1, "WiFi", sizeof(m.k1));
+    strlcpy(m.v1, WiFi.softAPSSID().c_str(), sizeof(m.v1));
+    strlcpy(m.k2, "Password", sizeof(m.k2));
+    strlcpy(m.v2, g_apRunningPw[0] ? g_apRunningPw : "None (open)", sizeof(m.v2));
+    setupScreenShow(&m);
+  } else if (setupScreenShown()) {
+    setupScreenHide();
+  }
+  screenBacklight(nomadScreenBrightness());
+}
+
 // The main screen's QR code, from the setting: joins the hotspot that is really running (the
-// defaults when the saved name wouldn't start), or opens Nomad's address in WiFi Mode.
+// defaults when the saved name wouldn't start), or opens Nomad's address in WiFi Mode. While
+// the join details are wanted it shows whatever the setting says.
 static void mainApplyQr() {
-  if (!settings.screenQr) { mainSetQr(nullptr); return; }
+  if (!settings.screenQr && !nomadJoinInfoWanted()) { mainSetQr(nullptr); return; }
   char qr[200];
   if (g_staMode) {
     snprintf(qr, sizeof(qr), "http://%s/", WiFi.localIP().toString().c_str());
@@ -6824,9 +6867,10 @@ Serial.println("SD Card initialized successfully!");
       String staAddr = WiFi.localIP().toString() + "/" + String(maskToCidr(WiFi.subnetMask()));
       lv_label_set_text(ui_ssidlabel, staAddr.c_str());
     } else {
-      lv_label_set_text(ui_ssidlabel, settings.wifiSSID.c_str());
+      lv_label_set_text(ui_ssidlabel, WiFi.softAPSSID().c_str());   // what really runs (after a fallback too)
     }
     mainApplyQr();
+    nomadApplySetupScreen();
     Serial.print("settings.brightness = ");
     Serial.println(settings.brightness);
     // legacy one-time flag + did USB mode write data last session. the indexer only sees
@@ -6895,7 +6939,7 @@ Serial.println("SD Card initialized successfully!");
     if (!g_safeDeep) loadSdBreakdownFromFile();
 
     // power dips: the backlight is the other big draw
-    screenBacklight(g_lowPower ? min(settings.brightness, 30) : settings.brightness);
+    screenBacklight(nomadScreenBrightness());
     updateSDBAR(); // will show cached values loaded above (if any)
 
     // Start the storage monitor
@@ -8029,7 +8073,7 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
         // Clamp to screenBacklight's valid 0-100 range, out-of-range values are
         // silently dropped by screenBacklight and would corrupt the slider display.
         settings.brightness = constrain(doc["value"].as<int>(), 0, 100);
-        screenBacklight(settings.brightness);  // apply now
+        screenBacklight(nomadScreenBrightness());  // apply now (setup keeps a floor, see there)
         saveSettings();  // Save to SD card
         request->send(200, "application/json", "{\"status\":\"updated\"}");
       } else {
@@ -8699,8 +8743,16 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
 
         if (g_mainPageDirty) {   // the QR code setting changed in admin
           g_mainPageDirty = false;
+          g_setupScreenDirty = true;   // and the join details may have gone with it
           LvglLock lock;
           mainApplyQr();
+        }
+        // first run and admin reset: the join strip or the code page (plan 6.1 §4.5)
+        nomadSetupExpireTick();
+        if (g_setupScreenDirty) {
+          g_setupScreenDirty = false;
+          LvglLock lock;
+          nomadApplySetupScreen();
         }
 
         // New firmware arriving (a file from admin, or the download in WiFi Mode): how far

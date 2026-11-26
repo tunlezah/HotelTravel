@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "NomadStatus.h"
+#include "NomadSetupScreen.h"
 
 static const int W = 172, H = 320;
 static lv_color_t fb[W * H];
@@ -95,5 +96,28 @@ int main(int argc, char **argv) {
   shot("15-shutting-down", SI_POWER, ST_WORK, "Shutting down", "", -1, SF_SPIN, "");
   shot("16-off", SI_CHECK, ST_GOOD, "Safe to unplug", "", -1, 0, "");
   shot("17-checking", SI_CARD, ST_WORK, "Checking storage", "", -1, SF_SPIN, "");
+  // first run (plan 6.1 §4.5): the join strip over the indexing page, and the code page in
+  // hotspot mode and in WiFi Mode
+  {
+    StatusMsg m;
+    statusMake(&m, SI_FOLDER, ST_WORK, "Indexing", "Shows", 40, SF_KEEP_PLUGGED, "");
+    statusShowNow(&m);
+    SetupScreenMsg s = {};
+    strcpy(s.k1, "WiFi"); strcpy(s.v1, "Nomad");
+    strcpy(s.k2, "Password"); strcpy(s.v2, "kmpx-rtqe-wnab");
+    setupScreenShow(&s);
+    run(400); lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL); save("18-setup-strip");
+    SetupScreenMsg c = {};
+    c.full = 1; strcpy(c.title, "Admin setup"); strcpy(c.code, "4829 1375");
+    strcpy(c.k1, "WiFi"); strcpy(c.v1, "Nomad"); strcpy(c.k2, "Password"); strcpy(c.v2, "kmpx-rtqe-wnab");
+    strcpy(c.foot, "Works for 10 minutes");
+    setupScreenShow(&c);
+    run(400); lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL); save("19-setup-code");
+    strcpy(c.title, "Admin reset"); strcpy(c.k1, "Open"); strcpy(c.v1, "on your phone");
+    strcpy(c.k2, ""); strcpy(c.v2, "http://192.168.1.57/setup");
+    setupScreenShow(&c);
+    run(400); lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL); save("20-setup-code-wifimode");
+    setupScreenHide();
+  }
   return 0;
 }
