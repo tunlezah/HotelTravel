@@ -7,9 +7,12 @@
 #   on tags and manual runs.
 # - reproduce (tags and manual runs): rebuilds in the container at other paths and requires
 #   identical bytes.
-# - draft-release (tags): puts the outputs in a DRAFT release. Nothing here signs: the owner
-#   rebuilds and signs on their own machine (decision log, custody A), so no job reads a
-#   secret, and the only write permission is the draft-release job's.
+# - interface (tags): the interface files as a zip and their unsigned list, ui-manifest-<v>.txt
+#   .unsigned (plan 6.6, decision D3), made by tools/release/ui-assets.sh.
+# - draft-release (tags): puts the outputs of build and interface in a DRAFT release. Nothing
+#   here signs: the owner rebuilds and signs on their own machine with tools/release/publish.sh
+#   (decision log, custody A), so no job reads a secret, and the only write permission is the
+#   draft-release job's, which runs no code from the repository.
 #
 # Every action is pinned to a full commit SHA (resolved 2026-11-26; the tag is in the comment).
 name: firmware
@@ -20,7 +23,7 @@ on:
     tags: ['v*']                     # path filters are not applied to tags
     paths-ignore: ['docs/**', '**/*.md', 'case/**', '*.png', '*.jpg', '*.gif']
   pull_request:
-    paths: ['firmware/**', 'tools/**', 'SD_Card_Template/**', '.github/workflows/firmware.yml']
+    paths: ['firmware/**', 'tools/**', 'SD_Card_Template/**', 'release/**', '.github/workflows/firmware.yml']
   workflow_dispatch:
 
 permissions:
@@ -54,7 +57,9 @@ jobs:
       - name: build.sh rules
         run: bash tools/build/test-plan.sh
       - name: shellcheck
-        run: shellcheck -x tools/*.sh tools/build/*.sh tools/*/run.sh tools/updatecfg/*.sh   # -x: follow the shared tools/fwtest/mbedtls.sh
+        run: shellcheck -x tools/*.sh tools/build/*.sh tools/*/run.sh tools/updatecfg/*.sh tools/release/*.sh   # -x: follow the shared tools/fwtest/mbedtls.sh
+      - name: Release site and channels (tools/release)
+        run: bash tools/release/run.sh
       - name: Suites other workstreams add (each runs once it exists)
         run: |
           for t in tools/zimtest/run.sh tools/pagetest/run.sh tools/authtest/run.sh tools/uitest/run.sh tools/updatecfg/check.sh tools/card-tools/run.sh; do
@@ -131,9 +136,38 @@ jobs:
       - name: Compare
         run: elsewhere/nomad/tools/build/compare-dists.sh first rebuilt
 
+  interface:
+    # The interface half of the release, made read-only like build: nomad-ui-<v>.zip and
+    # ui-manifest-<v>.txt.unsigned (plan 6.6, decisions D2, D3, D10). publish.sh remakes the
+    # list from the tag on the owner's machine and signs it only if the bytes are the same.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: host-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Interface zip and unsigned list
+        env:
+          GH_TOKEN: ${{ github.token }}   # read-only: finds the latest published release's list
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # files the previous list had and this one doesn't are removed from cards, and the
+          # build number must rise above it
+          prev="$(python3 -I tools/release/assemble_site.py previous-ui --into "$RUNNER_TEMP/previous")"
+          if [ -n "$prev" ]; then p=(--previous "$prev"); else p=(--no-previous); fi
+          bash tools/release/ui-assets.sh --version "${GITHUB_REF_NAME#v}" --out ui-dist "${p[@]}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+        with:
+          name: interface
+          path: ui-dist/
+          if-no-files-found: error
+          retention-days: 90
+
   draft-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, reproduce]
+    needs: [build, reproduce, interface]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -143,7 +177,17 @@ jobs:
         with:
           name: firmware
           path: dist
-      # 6.6 adds the unsigned interface manifest (ui-manifest-<version>.txt, decision D3) here.
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: interface
+          path: dist
+      - name: SHA256SUMS over the firmware and the interface
+        run: |
+          # the build's lines are unchanged; the interface's two files join them. Written outside
+          # dist first, so the new list can't list itself.
+          cd dist
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
       - name: Draft release (unsigned; the owner signs and publishes it)
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<!-- The update site's front page. tools/release/assemble_site.py fills the double-brace parts from
+     release/channels.json, the releases and NomadReleaseKeys.h; everything it puts in is
+     HTML-escaped. No scripts: this page only informs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>{{NAME}} updates</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #1f2933; background: #fff; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #d9e2ec; vertical-align: top; }
+  code { font-size: .9em; word-break: break-all; }
+  small { color: #52606d; }
+  @media (prefers-color-scheme: dark) { body { color: #e4e7eb; background: #1f2933; } th, td { border-color: #3e4c59; } small { color: #9aa5b1; } a { color: #8bb8ff; } }
+</style>
+</head>
+<body>
+<h1>{{NAME}} updates</h1>
+<p>This site is where Nomad units running <a href="{{REPO}}">tunlezah/nomad</a> firmware look for
+updates. It is built only from this project's published
+<a href="{{REPO}}/releases">releases</a>, and every firmware file and interface list on it is signed
+offline by the project owner. Nomad checks that signature itself before it installs anything, so
+the site being here, or anywhere else, is not what makes an update trusted.</p>
+
+<h2>Channels</h2>
+<p>Each Nomad follows one channel, chosen on its admin page (Firmware). New units follow Stable.</p>
+<table>
+<tr><th>Channel</th><th>Release</th><th>Firmware</th><th>Interface</th><th>Signed by</th></tr>
+{{CHANNELS}}
+</table>
+
+<h2>Keys</h2>
+<p>A Nomad on this firmware shows which keys it accepts on its admin page (Firmware). They should
+match these:</p>
+<ul>
+{{KEYS}}
+</ul>
+
+<h2>Install over USB</h2>
+<p>A Nomad still on the original Jcorp Nomad firmware only accepts that author's updates. Moving it to
+this project's updates takes one USB flash from a computer: <a href="flash/">the flash page</a>.
+Your settings and the card are kept.</p>
+
+<h2>Source</h2>
+<p>Each release is built from this commit, reproducibly (docs/building-and-verifying.md):</p>
+<ul>
+{{COMMITS}}
+</ul>
+
+<h2>Privacy</h2>
+<p>Nomad never contacts this site by itself. A unit asks for a firmware update only when an admin
+presses "Check for updates" in WiFi Mode, and an interface update is fetched by the admin's own phone
+or computer. GitHub, which hosts this site, logs the public IP address of whoever asks (the unit's
+or the phone's), and the phone's request names the Nomad page it came from (its local address or
+name, in the Origin header).</p>
+</body>
+</html>
