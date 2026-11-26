@@ -2,7 +2,7 @@
 
 This pack turns the security and reliability review of Jcorp Nomad (this fork, `tunlezah/nomad`, reviewed 2026-11-25) into work a coding agent can implement. It covers the seven "Before you use it" steps from section 6 of that review, plus moving all updates to this repo and the owner's UI redesign spec (R). Each step becomes a code fix, so the device is safe without the owner having to remember the advice. Everything else the review found is listed under [Future fixes](#future-fixes).
 
-**Status (2026-11-26): Phases 0 to 3 implemented; Phase 4 in progress.** Both boards compile with the pinned toolchain after every commit. Nothing has run on a device yet: each workstream's §7 on-device script is still the acceptance gate.
+**Status (2026-11-26): Phases 0 to 4 implemented (Phase 4's code; the owner's keys and first release are still to come); Phase 5 in progress.** Both boards compile with the pinned toolchain after every commit. Nothing has run on a device yet: each workstream's §7 on-device script is still the acceptance gate.
 - **Phase 0:**
   - 6.7 steps 1–7: the pinned toolchain, `tools/build.sh`, `tools/nomadfw.py`, `NomadFwTrailer.h` with `tools/fwtest`, the build stamp, CI and the docs
   - U step 1 / 6.6 step 1: `NomadUpdateConfig.h`, channel `stable`, placeholder keys
@@ -22,6 +22,8 @@ This pack turns the security and reliability review of Jcorp Nomad (this fork, `
 - **Phase 4 (code; the owner's keys and first release are still to come):**
   - U steps 2–5: whose key signed a firmware, the runtime channel (D2), this fork's update site in every message, version binding, the admin page's source and channel controls
   - 6.6 steps 2 and 4–8: `NomadSign.h` (D5), `NomadUiManifest.h` and `tools/uitest`, `tools/ui-manifest.py`, the device-side signed check and stage/commit flow, the admin page's update card, docs. Step 3 (a separate UI key) is replaced by D1.
+  - U steps 6–9: `tools/updatecfg/check.sh`, `release/channels.json` (both channels null), `tools/release/assemble_site.py` and its site pages, the interface list in CI's draft release (a separate read-only `interface` job), `.github/workflows/publish-channels.yml`, `check-site.sh` and the owner's `tools/release/publish.sh`. U step 10 landed with 6.4 step 15 (D9). U step 11's README text is in; the key ids follow the owner's keys.
+- **Owner steps before the first release (not code):** generate the keys (`tools/nomadfw.py keygen`, a primary and an offline backup) and commit `NomadReleaseKeys.h` (`nomadfw.py header --format fw-release`); enable Actions on the fork; Pages → Source: GitHub Actions, Enforce HTTPS; turn on immutable releases and a `v*` tag ruleset; then tag `v5.0.1`, run `tools/release/publish.sh`, and USB-flash each device once. Until the keys exist, CI's tag build fails on purpose and every over-the-air update is refused.
 
 Implementation notes, where the docs left a choice:
 - **`toolchain.lock`** also pins the five tools arduino-cli installs by itself (ctags among them).
@@ -43,6 +45,7 @@ Implementation notes, where the docs left a choice:
   - Map packs also allow `.tsv` (every live area pack ships `places.tsv`, `near.tsv`, `streets.tsv`), `card_path` refuses paths through links, and packs with a bad id are dropped from the list.
   - `translate_pins.json` is complete (35 models, 3 runtime files), with each file's size as well as its sha256; the menu takes sizes from the pins.
 - **6.6 with D1–D3:** the parser and generator use D2's `channels` line and D3's `base`; the interface list is checked against `NomadReleaseKeys.h`, and `tools/ui-manifest.py` reuses `nomadfw.py`'s signer and trust check. Stage no longer needs the password again (what it can write is fixed by the signed list); commit still does.
+- **U's release plumbing:** `check.sh` in release mode (tags) requires at least two real keys; the Pages actions are `upload-pages-artifact` v5.0.0 and `deploy-pages` v5.0.1 (Node 24; the plan named v4); `publish.sh` rebuilds in Docker by default before signing, and runs fetch, sign (offline) and upload as separate phases. The admin page fetches the interface list with `?t=` so a phone never holds a list naming files a deploy removed.
 - **The authtest `String` stand-in** wasn't needed: `NomadAuthCore.h` works on `const char *` only, so `tools/guardtest`'s stand-in stays where it is.
 
 **Original status: design only.** When this pack was written, nothing had been implemented. No firmware was compiled or run on a device while writing it: there was no ESP32 toolchain. Pure logic was prototyped and host-tested where the docs say so. Every workstream ends with an on-device test script, and those tests are the real acceptance gate.
@@ -390,6 +393,10 @@ Everything the review found that is not one of the section-6 steps, plus everyth
 - **`Card.installed()`** follows a linked folder to read a manifest (read-only; deleting through a link is refused). [6.4]
 - **`START-Windows.bat`** has Unix line ends, as shipped; harmless while it has no labels. [6.4]
 - **Plan 6.7 §4.9** names `tools/cardtools/` and a file-list-only check; bring it in line with `tools/card-tools/check-zip.sh`. [6.4]
+- **An "experimental only" release switch:** D2 allows signing a build for `experimental` alone; `ui-assets.sh` and `publish.sh` always sign `experimental stable`. [U]
+- **The flash page needs a real browser test,** its CSP with the vendored esp-web-tools components included (10.5.2 is out; 10.4.0 is pinned). [U]
+- **The previous interface list is looked up twice** (CI's interface job, then `publish.sh` limited to releases before the draft); a release published in between makes `publish.sh` refuse, with an explanation. [U]
+- **`check-site.sh`** has only run against a local server, not the real Pages site. [U]
 - **A pdf.js "fake worker" on Safari:** if a device's Safari ignores the worker's own `default-src 'none'` reply header and falls back, drop that one header line. [6.3]
 
 ### Archives and card tools
