@@ -2128,11 +2128,13 @@ static bool nomadRestoreConfigFile(const String &path, int tries = 1) {
     // there, and not readable: keep it for a look, and keep later saves from landing on it
     SD_MMC.remove(bad);
     if (SD_MMC.rename(path, bad)) Serial.printf("[CFG] %s is unreadable, kept as %s\n", path.c_str(), bad.c_str());
-    if (path == SETTINGS_PATH) g_settingsBootNote = "The settings file could not be read. Defaults are in use and the old file is kept as settings.json.bad.";
+    if (path == SETTINGS_PATH) g_settingsBootNote = "The settings file could not be read. Defaults are in use.";
   }
   if (locked && sdMutex) xSemaphoreGive(sdMutex);
   return good;
 }
+
+#include "NomadSecrets.h"   // WiFi Mode's network, in the chip's NVS, not on the card (plan 6.5)
 
 bool loadSettings() {
   if (!nomadRestoreConfigFile(SETTINGS_PATH, 3)) {
@@ -2209,9 +2211,12 @@ bool loadSettings() {
   settings.flipScreen = doc["flipScreen"] | false;
   settings.screenQr = doc["screenQr"] | true;
   settings.dlnaEnabled = doc["dlnaEnabled"] | true;
-  settings.staSSID = doc["staSSID"] | "";
-  settings.staPassword = doc["staPassword"] | "";
-  settings.staPersist = doc["staPersist"] | false;
+  // WiFi Mode's network lives in Nomad's NVS (NomadSecrets.h). What an older version left on
+  // the card is handed to nomadStaBoot() once, and the file is rewritten without it.
+  g_cardStaSsid = doc["staSSID"] | "";
+  g_cardStaPass = doc["staPassword"] | "";
+  g_cardStaAuto = doc["staPersist"] | false;
+  g_cardHadSta = doc.containsKey("staSSID") || doc.containsKey("staPassword") || doc.containsKey("staPersist");
   settings.dnsCatchAll = doc["dnsCatchAll"] | false;
   settings.wifiPwNotice = doc["wifiPwNotice"] | false;
 
@@ -2586,9 +2591,6 @@ bool saveSettings(bool createOnly) {
   sdoc["flipScreen"] = settings.flipScreen;
   sdoc["screenQr"] = settings.screenQr;
   sdoc["dlnaEnabled"] = settings.dlnaEnabled;
-  sdoc["staSSID"] = settings.staSSID;
-  sdoc["staPassword"] = settings.staPassword;
-  sdoc["staPersist"] = settings.staPersist;
   sdoc["dnsCatchAll"] = settings.dnsCatchAll;
   sdoc["wifiPwNotice"] = settings.wifiPwNotice;
   String json;
@@ -2621,9 +2623,6 @@ bool saveSettings(bool createOnly) {
   doc["flipScreen"] = settings.flipScreen;
   doc["screenQr"] = settings.screenQr;
   doc["dlnaEnabled"] = settings.dlnaEnabled;
-  doc["staSSID"] = settings.staSSID;
-  doc["staPassword"] = settings.staPassword;
-  doc["staPersist"] = settings.staPersist;
   doc["dnsCatchAll"] = settings.dnsCatchAll;
   doc["wifiPwNotice"] = settings.wifiPwNotice;
 
@@ -5550,7 +5549,7 @@ bool startStationMode() {
   webLogf("info", "WiFi Mode: joining network '%s'%s", settings.staSSID.c_str(),
           settings.staPersist ? " (auto-reconnect)" : " (until power cycle)");
 
-  WiFi.persistent(false);      // our copy lives in settings.json, keep the core out of NVS
+  WiFi.persistent(false);      // our copy lives in Nomad's own NVS (nomadsec): keep the core's copy out of it
   WiFi.setHostname("nomad");   // the name routers list it under (mDNS answers nomad.local)
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);        // modem sleep adds latency to every request
@@ -5576,7 +5575,7 @@ bool startStationMode() {
     g_staFailReason = "cancelled by button";
     settings.staPersist = false;
     clear_sta_once_flag();
-    saveSettings();
+    nomadStaSave();
     webLog("[WiFiMode] Join cancelled by button - auto-reconnect disabled, starting hotspot", "warning");
   } else if (WiFi.status() == WL_CONNECTED) {
     g_staFailReason = "";
@@ -6897,6 +6896,7 @@ Serial.println("SD Card initialized successfully!");
 
     Serial.println("Loading Settings...");
     loadSettings();
+    nomadStaBoot();       // WiFi Mode's network: from NVS (moved off the card once)
     statusNow(SI_LOGO, ST_WORK, "Starting", nullptr, 40);
 #ifdef NOMAD_RESET_ADMIN_PASSWORD
     // a forgotten admin password, the old way: build with -DNOMAD_RESET_ADMIN_PASSWORD=1, flash,
@@ -6911,6 +6911,8 @@ Serial.println("SD Card initialized successfully!");
     }
 #endif
     nomadAuthLoad();      // devices kept signed in, from before the restart
+    // the WiFi Mode network an older version kept on the card: rewrite the file without it
+    if (g_staScrubCard && saveSettings()) { g_staScrubCard = false; webLogf("info", "WiFi Mode network removed from the card"); }
     settingsReady = true; // signal background tasks the settings are loaded
     Serial.printf("[SETTINGS] autoGenerateMedia = %s\n", settings.autoGenerateMedia ? "true" : "false");
     startNetwork();  // hotspot or WiFi Mode (station), decided by settings + the one-shot flag
@@ -7846,6 +7848,8 @@ server.on("/settings", HTTP_POST, [](AsyncWebServerRequest *request){
     if (problem) { request->send(400, "application/json", String("{\"error\":\"") + problem + "\"}"); return; }
     authSetPlain(pw);
   }
+  // WiFi Mode's network (staSSID, staPassword, staPersist) is never taken here, from a page or
+  // a backup: it lives in Nomad's NVS and only /api/wifi-mode changes it (plan 6.5 §4.4)
   if (doc.containsKey("wifiSSID")) {
     const String ssid = doc["wifiSSID"].as<String>();
     if (ssid.length() && ssid.length() <= 32) settings.wifiSSID = ssid;
@@ -7954,8 +7958,8 @@ server.on("/api/wifi-mode", HTTP_POST, [](AsyncWebServerRequest *request){
     // persist rides settings.json every boot, one-shot arms the NVS flag that a
     // power cycle clears. never leave both active or "disable by unplugging" lies.
     if (settings.staPersist) clear_sta_once_flag(); else set_sta_once_flag();
-    if (!saveSettings()) {
-      request->send(500, "application/json", "{\"error\":\"Failed to save settings\"}");
+    if (!nomadStaSave()) {   // in Nomad's NVS, never on the card (NomadSecrets.h)
+      request->send(500, "application/json", "{\"error\":\"Couldn't save the network on Nomad\"}");
       return;
     }
     g_wifiModeRestartAt = millis() + 2500;
@@ -7966,10 +7970,9 @@ server.on("/api/wifi-mode", HTTP_POST, [](AsyncWebServerRequest *request){
   } else if (action == "disable" || action == "forget") {
     bool wasSta = g_staMode;
     settings.staPersist = false;
-    if (action == "forget") { settings.staSSID = ""; settings.staPassword = ""; }
     clear_sta_once_flag();
-    if (!saveSettings()) {
-      request->send(500, "application/json", "{\"error\":\"Failed to save settings\"}");
+    if (!(action == "forget" ? nomadStaForget() : nomadStaSave())) {
+      request->send(500, "application/json", "{\"error\":\"Couldn't save the network on Nomad\"}");
       return;
     }
     if (wasSta) g_wifiModeRestartAt = millis() + 2500;
