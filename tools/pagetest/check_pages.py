@@ -84,6 +84,7 @@ check(b"spine" in guard and b"hooks" in guard, "the guard registers on epub.js's
 # page -> (its reader script, what that script must contain)
 CSP_PAGES = {
     "pdf.html": ("assets/nomad-pdf-reader.js", [r"isEvalSupported\s*:\s*false"]),
+    "epub.html": ("assets/nomad-epub-reader.js", [r"NomadEpubGuard\.protect\("]),
 }
 for page, (reader, musts) in CSP_PAGES.items():
     src = open(os.path.join(root, page), encoding="utf-8").read()
