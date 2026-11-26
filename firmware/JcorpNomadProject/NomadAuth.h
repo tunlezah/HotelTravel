@@ -12,12 +12,21 @@
 // so the password itself never leaves the phone and a proof can't be replayed (each nonce
 // is good once, for a minute). A password stored the old way (as typed, or the SHA-256 hex
 // an older page sent) is taken once as {"password"} and turned into a v2 record on the spot.
-// Up to AUTH_SESSIONS devices stay signed in at once. A session not kept ("Keep me signed
-// in" off) ends after AUTH_IDLE_MS without use. A kept one lasts until it is signed out or
-// the password changes, and is remembered across restarts in /config/sessions.json (only
-// SHA-256 hashes of the tokens, so the file can't be used to sign in).
+// Up to AUTH_SESSIONS devices stay signed in at once (plan 6.3 §4.5):
+//   - The token is an HttpOnly, SameSite=Strict cookie (nomad_admin) when the page asks for
+//     one ("cookie":true), so no script on Nomad can read it, and it only counts on a request
+//     that also carries the header X-Nomad-Admin: 1, which a link, a form or a picture can't
+//     send. Pages from before this release get the token in the reply and send it back as
+//     X-Admin-Token, as they always have.
+//   - Not kept: ends after AUTH_IDLE_MS unused, or AUTH_SESSION_MAX_MS at most.
+//   - Kept ("Keep me signed in"): AUTH_KEPT_MAX_MS at most and AUTH_KEPT_IDLE_MS unused, on
+//     Nomad's clock, across restarts, in /config/sessions.json (SHA-256 hashes of the tokens
+//     only, so the file can't be used to sign in).
+//   - A session is used from one address. Another phone holding a copy is turned away, and
+//     the owner stays signed in. A kept one takes the address it is first used from after a
+//     restart (the hotspot's addresses don't survive one).
 //   POST /auth/logout     body={"all":true} signs every device out
-//   GET  /auth/sessions   {"signedIn":n,"kept":n}               (admin)
+//   GET  /auth/sessions   {"signedIn":n,"kept":n,"cookie":true,"me":{"kept","confirmed"}}  (admin)
 //   POST /auth/password   body={"salt","iter","key"} | {"password"}  (admin; it can't be removed)
 #pragma once
 #include <Arduino.h>
@@ -29,15 +38,41 @@
 #include <mbedtls/sha256.h>
 #include "NomadSetup.h"       // the setup code
 #include "NomadSetupPage.h"   // the /setup page
+#include "NomadAuthCore.h"    // the cookie parser and kept-session expiry (host-tested)
 
 #define AUTH_ITER 10000
 #define AUTH_SESSIONS 8
-#define AUTH_IDLE_MS (60UL * 60UL * 1000UL)
 #define AUTH_NONCES 8
 #define AUTH_NONCE_MS 60000UL
+// Lifetimes. Each can be set from the build (-D) to try them out in minutes.
+#ifndef AUTH_IDLE_MS
+#define AUTH_IDLE_MS (60UL * 60 * 1000)               // not kept: unused this long
+#endif
+#ifndef AUTH_SESSION_MAX_MS
+#define AUTH_SESSION_MAX_MS (12UL * 60 * 60 * 1000)   // not kept: at most this long at all
+#endif
+#ifndef AUTH_KEPT_MAX_MS
+#define AUTH_KEPT_MAX_MS (30LL * 24 * 3600 * 1000)    // kept: at most 30 days (Nomad's clock)
+#endif
+#ifndef AUTH_KEPT_IDLE_MS
+#define AUTH_KEPT_IDLE_MS (14LL * 24 * 3600 * 1000)   // kept: unused 14 days
+#endif
+#ifndef AUTH_CONFIRM_MS
+#define AUTH_CONFIRM_MS (5UL * 60 * 1000)             // a typed password covers the next 5 minutes
+#endif
+#ifndef AUTH_CONFIRM_CAP_MS
+#define AUTH_CONFIRM_CAP_MS (30UL * 60 * 1000)        // ...extended by use, never past 30 minutes
+#endif
 static const char *const AUTH_SESSIONS_PATH = "/config/sessions.json";
 
-struct AuthSession { uint8_t hash[32]; uint32_t lastMs; bool remember; bool used; };
+struct AuthSession {
+  uint8_t hash[32];
+  uint32_t lastMs, bornMs;            // millis(): the idle and 12-hour limits (not kept)
+  uint32_t confirmUntil, confirmAt;   // millis(): the password re-check window, 0 = none
+  int64_t issuedWall, usedWall;       // nomadNowMs(): the 30-day and 14-day limits (kept)
+  uint32_t ip;                        // the address it is used from; 0 = not yet (restored)
+  bool remember, used, cookie;        // cookie: made for a page that holds the token as a cookie
+};
 static AuthSession g_authSessions[AUTH_SESSIONS];
 struct AuthNonce { uint8_t n[16]; uint32_t at; bool used; };
 static AuthNonce g_authNonces[AUTH_NONCES];
@@ -169,22 +204,34 @@ static const char *authMode() {
   return authParse(settings.adminPassword, r) ? "v2" : "legacy";
 }
 
-// remembered sessions on the card
+// Kept sessions on the card: {"v":2,"s":[{"h":"<sha256 hex>","i":<issued>,"u":<last use>}]},
+// times on Nomad's clock. "c":false marks one made for an older page (no cookie, no re-check).
 static void authSaveKept() {
-  JsonDocument d;
-  d["v"] = 1;
-  JsonArray a = d["s"].to<JsonArray>();
-  // copied under the lock, turned into text after it (no allocating inside a critical section)
-  uint8_t hashes[AUTH_SESSIONS][32];
+  struct Kept { uint8_t h[32]; int64_t i, u; bool c; };
+  Kept k[AUTH_SESSIONS];
   int n = 0;
+  // copied under the lock, turned into text after it (no allocating inside a critical section)
   portENTER_CRITICAL(&g_authMux);
-  for (auto &s : g_authSessions) if (s.used && s.remember) memcpy(hashes[n++], s.hash, 32);
+  for (auto &x : g_authSessions)
+    if (x.used && x.remember) { memcpy(k[n].h, x.hash, 32); k[n].i = x.issuedWall; k[n].u = x.usedWall; k[n].c = x.cookie; ++n; }
   portEXIT_CRITICAL(&g_authMux);
-  for (int i = 0; i < n; ++i) a.add(authHex(hashes[i], 32));
+  JsonDocument d;
+  d["v"] = 2;
+  JsonArray a = d["s"].to<JsonArray>();
+  for (int i = 0; i < n; ++i) {
+    JsonObject o = a.add<JsonObject>();
+    o["h"] = authHex(k[i].h, 32);
+    o["i"] = k[i].i;
+    o["u"] = k[i].u;
+    if (!k[i].c) o["c"] = false;
+  }
   String json;
   serializeJson(d, json);
   queueConfigWrite(AUTH_SESSIONS_PATH, json);
 }
+// At start-up, after the clock (nomadClockBoot). Sign-ins kept by an older version (v1: bare
+// hashes, their tokens kept in the browser's localStorage, where any page on Nomad could read
+// them) are ended, once, and the file rewritten empty.
 void nomadAuthLoad() {
   File f = SD_MMC.open(AUTH_SESSIONS_PATH, FILE_READ);
   if (!f) return;
@@ -192,20 +239,39 @@ void nomadAuthLoad() {
   const bool ok = !deserializeJson(d, f);
   f.close();
   if (!ok || !isAdminAuthRequired()) return;
-  int i = 0;
-  for (JsonVariant v : d["s"].as<JsonArray>()) {
-    if (i >= AUTH_SESSIONS) break;
+  if ((d["v"] | 1) < 2) {
+    if (d["s"].as<JsonArray>().size()) Serial.println("[Auth] sign-ins kept by an older version ended: sign in again");
+    authSaveKept();   // nothing is restored yet: an empty v2
+    return;
+  }
+  const int64_t now = nomadNowMs();
+  int i = 0, dropped = 0;
+  for (JsonObject o : d["s"].as<JsonArray>()) {
+    if (i >= AUTH_SESSIONS) { ++dropped; continue; }
     AuthSession &s = g_authSessions[i];
-    if (authUnhex(String((const char *)(v | "")), s.hash, 32)) { s.used = true; s.remember = true; s.lastMs = millis(); ++i; }
+    const int64_t issued = o["i"] | (int64_t)0, used = o["u"] | (int64_t)0;
+    if (!authUnhex(String((const char *)(o["h"] | "")), s.hash, 32) ||
+        authKeptExpired(now, issued, used, AUTH_KEPT_MAX_MS, AUTH_KEPT_IDLE_MS)) { ++dropped; continue; }
+    s.issuedWall = issued;
+    s.usedWall = used;
+    s.lastMs = s.bornMs = millis();
+    s.confirmUntil = s.confirmAt = 0;
+    s.ip = 0;
+    s.cookie = o["c"] | true;
+    s.remember = s.used = true;
+    ++i;
   }
   if (i) Serial.printf("[Auth] %d kept sign-in(s) restored\n", i);
+  if (dropped) authSaveKept();   // the ones past their time, gone from the card too
 }
 
-// a new signed-in device, returns its token
-static String authNewSession(bool remember) {
+// A new signed-in device, returns its token (64 hex). Typing the password counts as the
+// re-check, so a session starts confirmed for AUTH_CONFIRM_MS.
+static String authNewSession(bool remember, bool cookieMode, uint32_t who) {
   uint8_t tok[32], h[32];
   authRandom(tok, sizeof(tok));
   authSha(tok, sizeof(tok), h);
+  const int64_t wall = nomadNowMs();   // takes its own lock: before ours
   portENTER_CRITICAL(&g_authMux);
   int slot = -1;
   // a free slot, else the longest-idle session that isn't kept, else the longest-idle one
@@ -220,28 +286,56 @@ static String authNewSession(bool remember) {
   }
   AuthSession &s = g_authSessions[slot];
   memcpy(s.hash, h, 32);
-  s.lastMs = millis();
+  s.lastMs = s.bornMs = s.confirmAt = millis();
+  s.confirmUntil = (s.confirmAt + AUTH_CONFIRM_MS) | 1;
+  s.issuedWall = s.usedWall = wall;
+  s.ip = who;
   s.remember = remember;
+  s.cookie = cookieMode;
   s.used = true;
   portEXIT_CRITICAL(&g_authMux);
   return authHex(tok, sizeof(tok));
 }
+
+// The session this request carries, or -1. A legacy X-Admin-Token header counts; the cookie
+// counts only with X-Nomad-Admin beside it. Nothing is allocated: the headers are read in place.
 static int authFindSession(AsyncWebServerRequest *request) {
-  if (!request->hasHeader("X-Admin-Token")) return -1;
-  uint8_t tok[32], h[32];
-  if (!authUnhex(request->getHeader("X-Admin-Token")->value(), tok, 32)) return -1;
-  authSha(tok, 32, h);
+  uint8_t h[2][32];
+  int nt = 0;
+  {
+    uint8_t tok[32];
+    const AsyncWebHeader *x = request->getHeader("X-Admin-Token");
+    if (x && authUnhex(x->value(), tok, 32)) authSha(tok, 32, h[nt++]);
+    const AsyncWebHeader *c = request->hasHeader("X-Nomad-Admin") ? request->getHeader("Cookie") : nullptr;
+    if (c && authCookieToken(c->value().c_str(), tok)) authSha(tok, 32, h[nt++]);
+  }
+  if (!nt) return -1;
+  // read before our lock: nomadNowMs takes its own
+  const uint32_t who = request->client() ? (uint32_t)request->client()->remoteIP() : 0;
+  const int64_t now = nomadNowMs();
   int found = -1;
+  bool dirty = false;
   portENTER_CRITICAL(&g_authMux);
-  for (int i = 0; i < AUTH_SESSIONS; ++i) {
-    AuthSession &s = g_authSessions[i];
-    if (!s.used || !authSame(s.hash, h, 32)) continue;
-    if (!s.remember && millis() - s.lastMs > AUTH_IDLE_MS) { s.used = false; break; }   // idle too long
-    s.lastMs = millis();
-    found = i;
-    break;
+  for (int k = 0; k < nt && found < 0; ++k) {
+    for (int i = 0; i < AUTH_SESSIONS; ++i) {
+      AuthSession &s = g_authSessions[i];
+      if (!s.used || !authSame(s.hash, h[k], 32)) continue;
+      const uint32_t ms = millis();
+      if (!s.remember ? (ms - s.lastMs > AUTH_IDLE_MS || ms - s.bornMs > AUTH_SESSION_MAX_MS)
+                      : authKeptExpired(now, s.issuedWall, s.usedWall, AUTH_KEPT_MAX_MS, AUTH_KEPT_IDLE_MS)) {
+        s.used = false;   // a kept one leaves the card at its next save or start-up
+        break;
+      }
+      if (!s.ip) s.ip = who;          // a kept one, first use since the restart
+      else if (s.ip != who) break;    // another phone with a copy: not a match, the owner keeps it
+      s.lastMs = ms;
+      if (s.remember && now - s.usedWall > 86400000LL) { s.usedWall = now; dirty = true; }   // a card write a day at most
+      found = i;
+      break;
+    }
   }
   portEXIT_CRITICAL(&g_authMux);
+  if (dirty) authSaveKept();
   return found;
 }
 static void authEndAll() {
@@ -304,6 +398,38 @@ static void authSend(AsyncWebServerRequest *request, int code, const String &bod
 }
 static bool authBody(AsyncWebServerRequest *request, JsonDocument &d) {
   return request->hasParam("body", true) && !deserializeJson(d, request->getParam("body", true)->value());
+}
+static uint32_t authWho(AsyncWebServerRequest *request) {
+  return request->client() ? (uint32_t)request->client()->remoteIP() : 0;
+}
+// Every session is issued here: login, the first password from the screen code, a password
+// change. cookieMode (the page sent "cookie":true): the token goes only into an HttpOnly
+// cookie and the reply says {"ok":true,"kept","days"}. Otherwise (pages from before this
+// release) the reply carries {"token"} as it always has. extra: more JSON members, or "".
+static void authIssue(AsyncWebServerRequest *request, int code, bool remember, bool cookieMode, const char *extra) {
+  const String tok = authNewSession(remember, cookieMode, authWho(request));
+  String body = "{";
+  if (extra && *extra) { body += extra; body += ","; }
+  if (cookieMode) body += String("\"ok\":true,\"kept\":") + (remember ? "true" : "false") + ",\"days\":" + String((int)(AUTH_KEPT_MAX_MS / 86400000LL)) + "}";
+  else body += "\"token\":\"" + tok + "\"}";
+  AsyncWebServerResponse *r = request->beginResponse(code, "application/json", body);
+  if (!r) { request->send(503); return; }
+  r->addHeader("Cache-Control", "no-store");
+  if (cookieMode) {
+    String c = "nomad_admin=" + tok + "; Path=/; HttpOnly; SameSite=Strict";
+    if (remember) c += "; Max-Age=" + String((long)(AUTH_KEPT_MAX_MS / 1000));
+    r->addHeader("Set-Cookie", c);
+  }
+  request->send(r);
+  if (remember) authSaveKept();
+}
+// A reply that also clears the sign-in cookie (sign-out)
+static void authSendClear(AsyncWebServerRequest *request, int code, const String &body) {
+  AsyncWebServerResponse *r = request->beginResponse(code, "application/json", body);
+  if (!r) { request->send(code); return; }
+  r->addHeader("Cache-Control", "no-store");
+  r->addHeader("Set-Cookie", "nomad_admin=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+  request->send(r);
 }
 
 void nomadAuthRegister(AsyncWebServer &server) {
@@ -384,9 +510,7 @@ void nomadAuthRegister(AsyncWebServer &server) {
     g_mainPageDirty = true;
     webLogf(reset ? "warning" : "success", reset ? "Admin password reset with the code from the screen: every device signs in again"
                                                  : "Admin password set with the code from the screen");
-    const bool remember = d["remember"] | false;
-    authSend(request, 200, "{\"status\":\"set\",\"token\":\"" + authNewSession(remember) + "\"}");
-    if (remember) authSaveKept();
+    authIssue(request, 200, d["remember"] | false, d["cookie"] | false, "\"status\":\"set\"");
   });
 
   // the page for the two calls above, from flash (plan 6.1 §4.4)
@@ -451,13 +575,15 @@ void nomadAuthRegister(AsyncWebServer &server) {
       authSetPlain(plain);          // stored the new way from now on (ends other sessions)
       webLogf("info", "Admin password upgraded to the salted form");
     }
-    authSend(request, 200, "{\"token\":\"" + authNewSession(remember) + "\"}");
-    if (remember) authSaveKept();
+    // the phone's time, so the 30 days are close to real days (one phone only moves it forward)
+    const double t = d["t"] | 0.0;
+    if (t > 0 && nomadClockFromPhone(who, (int64_t)t)) nomadClockSave();
+    authIssue(request, 200, remember, d["cookie"] | false, "");
   });
 
   server.on("/auth/logout", HTTP_POST, [](AsyncWebServerRequest *request) {
     const int me = authFindSession(request);
-    if (me < 0) { authSend(request, 401, "{\"error\":\"Unauthorized\"}"); return; }
+    if (me < 0) { authSendClear(request, 401, "{\"error\":\"Unauthorized\"}"); return; }
     JsonDocument d;
     const bool all = authBody(request, d) && (d["all"] | false);
     bool keptChanged = false;
@@ -469,20 +595,29 @@ void nomadAuthRegister(AsyncWebServer &server) {
     }
     portEXIT_CRITICAL(&g_authMux);
     if (keptChanged) authSaveKept();
-    authSend(request, 200, "{\"status\":\"ok\"}");
+    authSendClear(request, 200, "{\"status\":\"ok\"}");
   });
 
   server.on("/auth/sessions", HTTP_GET, [](AsyncWebServerRequest *request) {
-    if (!checkAdminAuth(request)) { authSend(request, 401, "{\"error\":\"Unauthorized\"}"); return; }
+    const int me = authFindSession(request);
+    if (me < 0) { authSend(request, 401, "{\"error\":\"Unauthorized\"}"); return; }
     int n = 0, kept = 0;
+    bool meKept;
+    uint32_t confirmLeft = 0;
     portENTER_CRITICAL(&g_authMux);
+    const uint32_t ms = millis();
     for (auto &s : g_authSessions) {
-      if (!s.used || (!s.remember && millis() - s.lastMs > AUTH_IDLE_MS)) continue;
+      if (!s.used || (!s.remember && (ms - s.lastMs > AUTH_IDLE_MS || ms - s.bornMs > AUTH_SESSION_MAX_MS))) continue;
       ++n;
       kept += s.remember;
     }
+    const AuthSession &m = g_authSessions[me];
+    meKept = m.remember;
+    if (m.confirmUntil && (int32_t)(m.confirmUntil - ms) > 0) confirmLeft = (m.confirmUntil - ms) / 1000;
     portEXIT_CRITICAL(&g_authMux);
-    authSend(request, 200, "{\"mode\":\"" + String(authMode()) + "\",\"signedIn\":" + String(n) + ",\"kept\":" + String(kept) + "}");
+    // cookie: this firmware takes the sign-in as a cookie (pages check before asking for one)
+    authSend(request, 200, "{\"mode\":\"" + String(authMode()) + "\",\"signedIn\":" + String(n) + ",\"kept\":" + String(kept) +
+                               ",\"cookie\":true,\"me\":{\"kept\":" + (meKept ? "true" : "false") + ",\"confirmed\":" + String(confirmLeft) + "}}");
   });
 
   server.on("/auth/password", HTTP_POST, [](AsyncWebServerRequest *request) {
@@ -507,8 +642,6 @@ void nomadAuthRegister(AsyncWebServer &server) {
     }
     webLogf("info", "Admin password changed: every device signs in again");
     // this device stays signed in
-    const bool remember = d["remember"] | false;
-    authSend(request, 200, "{\"status\":\"set\",\"token\":\"" + authNewSession(remember) + "\"}");
-    if (remember) authSaveKept();
+    authIssue(request, 200, d["remember"] | false, d["cookie"] | false, "\"status\":\"set\"");
   });
 }
