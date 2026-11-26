@@ -444,7 +444,11 @@ static void lvglDrainQueue() {
   }
 }
 
-static volatile bool bootButtonPressed = false;
+// the admin reset hold works only in the first 2 minutes after Nomad is plugged in (a power-on
+// reset): a passer-by would have to unplug it, stopping everyone's streams (plan 6.1 §4.6)
+static bool g_bootPowerOn = false;
+static const uint32_t NOMAD_RESET_WINDOW_MS = 2UL * 60 * 1000;
+void nomadSetupStartReset();   // NomadAuth.h
 // set once StreamingTask (the LVGL pump) is running, loop() only pumps as a fallback
 static volatile bool g_lvglPumpTaskUp = false;
 // /flash-mode sets this, loop() does the actual switch (LVGL + restart must
@@ -6660,6 +6664,7 @@ static String nomadUploadTarget(AsyncWebServerRequest *request, const String &fi
 }
 
 void setup() {
+  g_bootPowerOn = esp_reset_reason() == ESP_RST_POWERON;
     Serial.begin(115200);
     delay(100);
     nomadFirmwareBoot();   // new firmware proving itself, or the result of going back
@@ -8919,23 +8924,33 @@ void loop() {
       // BOOT is polled, not an interrupt: attaching one installs the GPIO ISR service through
       // the ipc task, whose 1 KB stack has 88 bytes to spare ("Stack canary watchpoint
       // triggered (ipc1)" at start-up).
-      // held low for 40 ms is a press (a knock or a static click on the pin is shorter), and
-      // one press asks once
-      static uint32_t lowSince = 0;
+      // What a press means is NomadSetup.h's nomadBtnStep (host-tested): every tap acts on
+      // release (40 ms - 3 s: USB mode), a 3 s hold in WiFi Mode is "hotspot until unplugged",
+      // and a 10 s hold in the first 2 minutes after plugging in shows the admin reset code,
+      // with a countdown from 3 s. GPIO0 held while the chip comes out of reset is the ROM's
+      // flash mode, so the hold has to start once Nomad is up.
+      static NomadBtn btn{};
       // with no card, USB mode has nothing to offer: the button waits for the card
-      if (!g_cardLost && digitalRead(BOOT_BUTTON_PIN) == LOW) {
-        if (!lowSince) lowSince = millis() | 1;
-        const uint32_t held = millis() - lowSince;
-        if (!bootButtonPressed && !g_staMode && held >= 40) { bootButtonPressed = true; nomadRequestPower(NOMAD_PWR_USB, 0); }
-        // WiFi Mode: a 3 s hold is "hotspot now" (a tap still means USB mode, on release)
-        if (!bootButtonPressed && g_staMode && held >= 3000) {
-          bootButtonPressed = true;
-          nomadHotspotThisPowerCycle("the button was held", "Starting hotspot", nullptr);
-        }
-      } else {
-        if (lowSince && !bootButtonPressed && g_staMode && millis() - lowSince >= 40) nomadRequestPower(NOMAD_PWR_USB, 0);
-        lowSince = 0;
-        bootButtonPressed = false;
+      const bool low = !g_cardLost && digitalRead(BOOT_BUTTON_PIN) == LOW;
+      const bool window = g_bootPowerOn && millis() < NOMAD_RESET_WINDOW_MS;
+      uint8_t left = 0;
+      switch (nomadBtnStep(btn, low, millis(), g_staMode, window, &left)) {
+        case NB_USB: nomadRequestPower(NOMAD_PWR_USB, 0); break;
+        case NB_HOTSPOT: nomadHotspotThisPowerCycle("the button was held", "Starting hotspot", nullptr); break;
+        case NB_HINT:
+          if (left) {
+            char big[4];
+            snprintf(big, sizeof(big), "%u", (unsigned)left);
+            lvglSendStatus(SI_WARNING, ST_WARN, "Keep holding",
+                           g_staMode ? "Let go for the hotspot, keep holding to reset admin" : "to reset the admin password",
+                           -1, 0, nullptr, big);
+          } else {
+            lvglSendStatus(SI_WIFI, ST_WORK, "Let go", "to start the hotspot");
+          }
+          break;
+        case NB_CANCEL: lvglSendHide(); break;
+        case NB_RESET: lvglSendHide(); nomadSetupStartReset(); break;
+        default: break;
       }
     }
     // WiFi Mode with the home network gone 3 minutes (router off, password changed): the hotspot,
