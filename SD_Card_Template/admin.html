@@ -3,41 +3,21 @@
 <html lang="en">
 <head>
     <link rel="stylesheet" href="/master.css">
-    <script src="/theme-boot.js?v=5"></script>
+    <script src="/theme-boot.js?v=6"></script>
 <script src="/nomad-icons.js?v=1"></script>
   <meta charset="UTF-8">
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Nomad • Admin</title>
   <style>
+    /* the colours are the design system's (master.css, theme-boot.js); only the
+       admin page's lighter shadows are its own */
     :root {
-      --primary: #007bff;
-      --primary-dark: #0056b3;
-      --success: #28a745;
-      --warning: #ffc107;
-      --danger: #dc3545;
-      --info: #17a2b8;
-      --secondary: #6c757d;
-      
-      /* Light theme */
-      --bg: #f8f9fa;
-      --text: #212529;
-      --muted: #6c757d;
-      --card-bg: #ffffff;
-      --card-border: #dee2e6;
-      --header-text: #ffffff;
       --shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075);
       --shadow-large: 0 0.5rem 1rem rgba(0, 0, 0, 0.15);
     }
 
-    /* Dark theme */
     body.dark {
-      --bg: #121212;
-      --text: #e9ecef;
-      --muted: #adb5bd;
-      --card-bg: #1e1e1e;
-      --card-border: #343a40;
-      --header-text: #ffffff;
       --shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.3);
       --shadow-large: 0 0.5rem 1rem rgba(0, 0, 0, 0.4);
     }
@@ -721,7 +701,7 @@
       transform: translateX(26px);
     }
   </style>
-  <script src="theme-manager.js?v=6"></script>
+  <script src="theme-manager.js?v=7"></script>
 
   <style>
   /* Admin page layout: one sticky top, one section at a time, one card and control

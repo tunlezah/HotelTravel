@@ -10,8 +10,8 @@
 <script src="/nomad-icons.js?v=1"></script>
 <link rel="icon" href="/favicon.ico" />
 <link rel="stylesheet" href="/master.css">
-<script src="/theme-boot.js?v=5"></script>
-<script src="/theme-manager.js?v=6"></script>
+<script src="/theme-boot.js?v=6"></script>
+<script src="/theme-manager.js?v=7"></script>
 <script src="/nomad-utils.js?v=54"></script>
 <style>
   /* Menu-specific functional CSS layout and search functionality */
@@ -870,18 +870,15 @@ function renderArchiveSection(zrows, status) {
 }
 
 /* ---------------- THEME ---------------- */
-// only a tap is this browser's own choice: a page load must not save one, or the card's
-// dark mode default (set on the admin page) could never reach this browser
-function applyTheme(dark, chosen){
-  if(dark) document.body.classList.add('dark'); else document.body.classList.remove('dark');
+// NomadTheme (theme-boot.js) keeps the choice and paints the page. Only a tap is this
+// browser's own choice: a page load saves nothing, so the card's default still reaches it
+function applyTheme(dark){
   themeBtn.setAttribute('aria-pressed', dark ? 'true' : 'false');
   themeBtn.innerHTML = NomadIcons.svg(dark ? 'moon' : 'sun');
-  if(chosen){ try{ localStorage.setItem(THEME_KEY, dark ? 'true' : 'false'); }catch(e){} }
-  if(pageBg) pageBg.style.background = getComputedStyle(document.body).getPropertyValue('--bg') || '';
 }
 applyTheme(window.nomadIsDark ? nomadIsDark() : false);
 window.addEventListener('nomad-dark', (ev) => applyTheme(ev.detail));
-themeBtn.addEventListener('click', ()=> applyTheme(!document.body.classList.contains('dark'), true));
+themeBtn.addEventListener('click', ()=> { if (window.NomadTheme) NomadTheme.toggle(); });
 
     /* ---------------- UTIL ---------------- */
     /* Request deduplication cache to prevent spam */

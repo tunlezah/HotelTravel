@@ -1,6 +1,6 @@
 /* ============================================
-   JCORP NOMAD - MASTER STYLESHEET
-   Version: 2.0
+   NOMAD - MASTER STYLESHEET
+   Version: 3.0
    ============================================
    
    TABLE OF CONTENTS:
@@ -28,32 +28,60 @@
 
 /* ============================================
    1. CSS VARIABLES (LIGHT THEME)
-   customizable themeable variables
+   The design system, then the older names every page uses
    ============================================ */
 
 :root {
-  /* === BRAND COLORS  === */
-  --primary: #007bff;
-  --primary-rgb: 0, 123, 255;   /* --primary as channels, for the alpha tints below */
-  --primary-dark: #0056b3;
-  --primary-600: #0066d6;
-  /* white for text/icons on a colored bg, a bunch of pages use var(--color-white) */
+  /* === THE DESIGN SYSTEM ===
+     The redesign's small set of variables. theme-boot.js sets them on <html> for the
+     palette and mode in use (a visitor's own choice, else the card's theme), so these
+     values are only what shows before or without script: the built-in blue, light.
+     Shades and the text colour for on top of the primary colour are worked out in
+     theme-boot.js, once per change, not with color-mix() (older iPhones lack it). */
+  --color-primary: #0878f9;
+  --color-accent: #49a5ff;
+  --color-background: #f4f5fa;
+  --color-surface: #ffffff;
+  --color-text: #1c2738;
+  --color-text-muted: #697386;
+  --color-border: #e2e6ef;
+  --color-success: #12a875;
+  --color-on-primary: #ffffff;        /* text and icons on the primary colour */
+  --color-primary-strong: #0663cc;    /* the primary toward black: hover, pressed */
+  --color-primary-soft: #e6f1fe;      /* a primary tint on the surface: icon tiles, chips */
+  --color-primary-text: #0663cc;      /* the primary, darkened if needed to read on the surface */
+  --color-primary-rgb: 8, 120, 249;   /* for rgba() tints */
+  --color-surface-alt: #f8f9fb;       /* a step off the surface: inputs, hovered rows */
+  --radius-card: 16px;
+  --radius-control: 12px;
+  --font-system: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 2px 8px rgba(16, 24, 40, 0.05);
+  --focus-ring: 0 0 0 3px rgba(var(--color-primary-rgb), 0.35);
+  --app-name: "Nomad";                /* theme-boot.js sets it from NOMAD_BRAND */
+
+  /* === BRAND COLORS (older names, now following the design system) === */
+  --primary: var(--color-primary);
+  --primary-rgb: var(--color-primary-rgb);   /* --primary as channels, for the alpha tints below */
+  --primary-dark: var(--color-primary-strong);
+  --primary-600: var(--color-primary-text);
+  /* white for text/icons on a coloured bg (video overlays, danger buttons). On the primary
+     colour use --color-on-primary: a light custom primary needs dark text */
   --color-white: #ffffff;
-  --success: #28a745;
+  --success: var(--color-success);
   --warning: #ffc107;
   --danger: #dc3545;
   --info: #17a2b8;
   --secondary: #6c757d;
 
-  /* === LIGHT THEME COLORS === */
-  --bg: #f4f4f9;
-  --card: #ffffff;
-  --card-bg: #ffffff;
-  --card-border: #dee2e6;
-  --text: #333333;
-  --text-light: #212529;
-  --muted: #6b7280;
-  --line: rgba(11, 18, 32, 0.06);
+  /* === LIGHT THEME COLORS (older names) === */
+  --bg: var(--color-background);
+  --card: var(--color-surface);
+  --card-bg: var(--color-surface);
+  --card-border: var(--color-border);
+  --text: var(--color-text);
+  --text-light: var(--color-text);
+  --muted: var(--color-text-muted);
+  --line: var(--color-border);
 
   /* Tints and overlays the media pages use. An undefined var() drops the whole
      declaration, so keep these defined. The names say the value. */
@@ -85,15 +113,15 @@
   --audio-height: 0px;                    /* books.html sets the live value */
   --progress-dark: var(--white-alpha-12);
   --time-dark: var(--muted);
-  --header-text: #ffffff;
+  --header-text: var(--color-on-primary);
 
   /* === STATE COLORS === */
-  --playing-bg: var(--primary);   /* follows the card's theme */
-  --playing-text: #ffffff;
+  --playing-bg: var(--primary);   /* follows the theme */
+  --playing-text: var(--color-on-primary);
 
-  /* === TYPOGRAPHY === */
-  --font-primary: Arial, Helvetica, sans-serif;
-  --font-secondary: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  /* === TYPOGRAPHY === the system's own font: nothing to download */
+  --font-primary: var(--font-system);
+  --font-secondary: var(--font-system);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, 'Courier New', monospace;
   --font-size-base: 1rem;
   --font-size-small: 0.875rem;
@@ -108,14 +136,14 @@
   --radius: 10px;
   --radius-small: 6px;
   --radius-medium: 8px;
-  --radius-large: 12px;
-  --radius-xl: 14px;
+  --radius-large: var(--radius-control);
+  --radius-xl: var(--radius-card);
   
-  --shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
-  --shadow-small: 0 2px 8px rgba(0, 0, 0, 0.04);
-  --shadow-medium: 0 4px 12px rgba(0, 0, 0, 0.08);
-  --shadow-large: 0 12px 36px rgba(0, 0, 0, 0.12);
-  --shadow-xl: 0 20px 60px rgba(0, 0, 0, 0.18);
+  --shadow: 0 2px 10px rgba(16, 24, 40, 0.07);
+  --shadow-small: 0 1px 4px rgba(16, 24, 40, 0.05);
+  --shadow-medium: 0 4px 12px rgba(16, 24, 40, 0.08);
+  --shadow-large: 0 12px 32px rgba(16, 24, 40, 0.12);
+  --shadow-xl: 0 20px 60px rgba(16, 24, 40, 0.18);
   
   --spacing-xs: 4px;
   --spacing-sm: 8px;
@@ -165,46 +193,55 @@
 
 /* ============================================
    2. CSS VARIABLES (DARK THEME)
-   Dark mode color overrides
+   With script, theme-boot.js sets the palette's dark variant on <html> and these colours
+   never show. They are the built-in blue's dark variant, for the moment before it runs.
    ============================================ */
 
-body.dark {
-  /* === DARK THEME COLORS === */
-  --bg: #071226;
-  --card: #071722;
-  --card-bg: #1e1e1e;
-  --card-border: #343a40;
-  --text: #eaf6ff;
-  --text-light: #e9ecef;
-  --muted: #93a9c6;
-  --line: rgba(255, 255, 255, 0.04);
-  --header-text: #ffffff;
+html.dark {
+  --color-primary: #0878f9;
+  --color-accent: #49a5ff;
+  --color-background: #0f1218;
+  --color-surface: #1a1e27;
+  --color-text: #e7eaf0;
+  --color-text-muted: #9aa3b2;
+  --color-border: #2b313d;
+  --color-success: #2bc48a;
+  --color-primary-strong: #0663cc;
+  --color-primary-soft: #1b3150;
+  --color-primary-text: #4a9cfa;
+  --color-surface-alt: #232731;
+}
 
-  /* === DARK BRAND COLORS === */
-  --primary: #4aa3ff;
-  --primary-rgb: 74, 163, 255;
-  --primary-dark: #2f84ff;
-  --primary-600: #0a74e0;
-  /* redeclared so the tints follow the dark primary (and a theme's), not :root's light one */
-  --primary-alpha-5: rgba(var(--primary-rgb), 0.05);
-  --primary-alpha-8: rgba(var(--primary-rgb), 0.08);
-  --primary-alpha-10: rgba(var(--primary-rgb), 0.1);
-  --primary-alpha-20: rgba(var(--primary-rgb), 0.2);
-  --primary-alpha-30: rgba(var(--primary-rgb), 0.3);
+body.dark {
+  --header-text: var(--color-on-primary);
 
   /* === DARK STATE COLORS === */
   --playing-bg: var(--primary);
-  --playing-text: #ffffff;
+  --playing-text: var(--color-on-primary);
 
   /* === DARK SHADOWS === */
-  --shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  --shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   --shadow-small: 0 2px 8px rgba(0, 0, 0, 0.3);
-  --shadow-medium: 0 6px 18px rgba(0, 0, 0, 0.45);
+  --shadow-medium: 0 6px 18px rgba(0, 0, 0, 0.4);
   --shadow-large: 0 12px 36px rgba(0, 0, 0, 0.5);
-  --shadow-xl: 0 20px 64px rgba(0, 0, 0, 0.75);
+  --shadow-xl: 0 20px 64px rgba(0, 0, 0, 0.7);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 14px rgba(0, 0, 0, 0.25);
 
-  /* aliases redeclared: a var() in a custom property resolves where it is defined, so
-     :root's --surface: var(--card) would keep the LIGHT card colour under body.dark */
+  /* aliases redeclared: a var() in a custom property resolves where it is defined, so a
+     page that sets the colours on <body> still has these follow (the colours themselves
+     come from <html>, where theme-boot.js puts them) */
+  --primary: var(--color-primary);
+  --primary-rgb: var(--color-primary-rgb);
+  --primary-dark: var(--color-primary-strong);
+  --primary-600: var(--color-primary-text);
+  --bg: var(--color-background);
+  --card: var(--color-surface);
+  --card-bg: var(--color-surface);
+  --card-border: var(--color-border);
+  --text: var(--color-text);
+  --text-light: var(--color-text);
+  --muted: var(--color-text-muted);
+  --line: var(--color-border);
   --surface: var(--card);
   --text-gray: var(--muted);
   --red: var(--danger);
@@ -214,6 +251,12 @@ body.dark {
   --primary-alpha-10: rgba(var(--primary-rgb), 0.1);
   --primary-alpha-20: rgba(var(--primary-rgb), 0.2);
   --primary-alpha-30: rgba(var(--primary-rgb), 0.3);
+}
+
+/* The name, before theme-boot.js has filled an empty [data-brand] in: no flash, no copy
+   of the name here */
+[data-brand]:empty::before {
+  content: var(--app-name);
 }
 
 /* ============================================
@@ -263,6 +306,25 @@ button {
 input, select, textarea {
   font-family: inherit;
   font-size: inherit;
+}
+
+/* A visible focus ring for keyboard users (spec §9), in the theme's colour. Mouse and touch
+   don't show it (:focus-visible). Controls on the primary-coloured header use a ring in
+   the header's text colour instead, see section 6. */
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* People who asked their device for less motion get none: no slides, fades or spinners
+   moving (a spinner still shows, standing still) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* ============================================
@@ -599,7 +661,7 @@ body.dark .toolbar {
   height: 8px;
   border-radius: var(--radius-small);
   overflow: hidden;
-  background: linear-gradient(90deg, rgba(15, 111, 255, 0.06), rgba(11, 87, 208, 0.03));
+  background: var(--primary-alpha-10);
   display: none;
 }
 
@@ -608,7 +670,7 @@ body.dark .toolbar {
   left: -40%;
   width: 36%;
   height: 100%;
-  background: linear-gradient(90deg, var(--primary), var(--primary-dark));
+  background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
   animation: slide 1100ms linear infinite;
 }
 
@@ -632,29 +694,33 @@ body.dark .toolbar {
    All button variants
    ============================================ */
 
+/* One button, three looks: .btn-primary (the main action, the theme's colour), plain .btn
+   or .btn-secondary (the surface with a border), and .btn-icon (a 44px square for one
+   icon). Every one is at least 44px high, the size a finger needs. */
 .btn {
-  padding: 0.5rem 1rem;
-  border-radius: var(--radius-medium);
-  border: none;
-  font-weight: var(--font-weight-medium);
-  font-size: 0.875rem;
+  padding: 0.55rem 1.05rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-border);
+  font-weight: var(--font-weight-semibold);
+  font-size: 0.9rem;
+  line-height: 1.2;
   cursor: pointer;
-  transition: all var(--transition-base);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
   text-decoration: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
   white-space: nowrap;
-  min-height: 2.5rem;
-  background: var(--card);
-  color: var(--text);
-  box-shadow: var(--shadow-small);
+  min-height: 44px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: none;
 }
 
 .btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow);
+  background: var(--color-surface-alt);
+  border-color: var(--color-primary);
 }
 
 .btn:active:not(:disabled) {
@@ -668,44 +734,62 @@ body.dark .toolbar {
 }
 
 .btn-primary {
-  background: var(--primary);
-  color: var(--header-text);
-  border-color: var(--primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  border-color: var(--color-primary);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--primary-dark);
+  background: var(--color-primary-strong);
+  border-color: var(--color-primary-strong);
 }
 
 .btn-secondary {
-  background: var(--secondary);
-  color: var(--header-text);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-color: var(--color-border);
 }
 
 .btn-success {
   background: var(--success);
-  color: var(--header-text);
+  border-color: var(--success);
+  color: var(--color-white);
 }
 
 .btn-warning {
   background: var(--warning);
+  border-color: var(--warning);
   color: #212529;
 }
 
 .btn-danger {
   background: var(--danger);
-  color: var(--header-text);
+  border-color: var(--danger);
+  color: var(--color-white);
 }
 
 .btn-info {
   background: var(--info);
-  color: var(--header-text);
+  border-color: var(--info);
+  color: var(--color-white);
+}
+
+.btn-success:hover:not(:disabled),
+.btn-warning:hover:not(:disabled),
+.btn-danger:hover:not(:disabled),
+.btn-info:hover:not(:disabled) {
+  filter: brightness(0.92);
 }
 
 .btn-ghost {
   background: transparent;
   box-shadow: none;
   border: 1px solid var(--line);
+}
+
+.btn-icon {
+  width: 44px;
+  padding: 0;
 }
 
 .btn .icon {
@@ -736,19 +820,19 @@ body.dark .toolbar {
 
 .form-control {
   width: 100%;
-  padding: 0.75rem;
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-medium);
-  background: var(--card);
-  color: var(--text);
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
   font-size: 1rem;
   transition: border-color var(--transition-base);
 }
 
 .form-control:focus {
   outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.1);
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
 }
 
 textarea.form-control {
@@ -772,17 +856,16 @@ input[type="checkbox"] {
    ============================================ */
 
 .card {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-large);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
   padding: 1.5rem;
-  box-shadow: var(--shadow);
-  transition: transform var(--transition-base), box-shadow var(--transition-base);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow var(--transition-base);
 }
 
 .card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-large);
+  box-shadow: var(--shadow-medium);
 }
 
 .card h2 {
@@ -825,8 +908,8 @@ body.dark .media-card {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #efeff5;
-  color: #555;
+  background: var(--color-surface-alt);
+  color: var(--color-text-muted);
   font-size: 0.9rem;
   text-align: center;
   width: 100%;
@@ -835,7 +918,7 @@ body.dark .media-card {
 }
 
 body.dark .thumb-wrapper {
-  background: #08121a;
+  background: var(--color-surface-alt);
 }
 
 .fallback-text {
@@ -847,7 +930,7 @@ body.dark .thumb-wrapper {
   z-index: 2;
   text-align: center;
   font-weight: var(--font-weight-bold);
-  color: #06306f;
+  color: var(--color-primary-text);
   pointer-events: none;
   padding: 6px;
 }
@@ -1028,9 +1111,9 @@ body.dark .modal-content {
 }
 
 .modal button.secondary {
-  background: rgba(0, 123, 255, 0.1);
-  color: var(--primary);
-  border: 1px solid rgba(0, 123, 255, 0.12);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-text);
+  border: 1px solid var(--primary-alpha-20);
 }
 
 .modal button.cancel {
@@ -1613,7 +1696,7 @@ body.dark .file-list li {
 .spinner {
   width: 50px;
   height: 50px;
-  border: 4px solid rgba(0, 123, 255, 0.2);
+  border: 4px solid var(--primary-alpha-20);
   border-top-color: var(--primary);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -2065,25 +2148,25 @@ body.dark .reader-header {
 }
 
 .modal button:not(.cancel):not(.secondary) {
-  background: var(--primary);
-  color: #fff;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
 }
 
 .modal button.secondary {
-  background: #f6f9ff;
-  color: var(--primary);
-  border: 1px solid rgba(0, 123, 255, 0.12);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-text);
+  border: 1px solid var(--primary-alpha-20);
 }
 
 .modal button.cancel {
-  background: #fff;
-  color: #444;
+  background: var(--color-surface);
+  color: var(--color-text);
   border: 1px solid var(--card-border);
 }
 
 body.dark .modal button.secondary {
-  background: rgba(74, 163, 255, 0.1);
-  color: var(--primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-text);
 }
 
 body.dark .modal button.cancel {

@@ -8,13 +8,13 @@
 <title>Nomad • Shows</title>
 <link rel="stylesheet" href="/assets/plyr.css" />
 <link rel="stylesheet" href="/master.css">
-<script src="/theme-boot.js?v=5"></script>
+<script src="/theme-boot.js?v=6"></script>
 <script src="/nomad-icons.js?v=1"></script>
 <script src="/assets/nomad-marks.js?v=1"></script>
 <script src="/nomad-utils.js?v=54"></script>
 <script>document.addEventListener('DOMContentLoaded', () => NomadPlyr.ready());</script>
 <script src="/assets/plyr.min.js"></script>
-<script src="/theme-manager.js?v=6"></script>
+<script src="/theme-manager.js?v=7"></script>
 <style>
   /* Functional CSS: Shows-specific layout and Plyr.js customization */
   :root{
@@ -241,17 +241,7 @@ function applyThemeFlag(dark){
     // class hook 
     document.body.classList.toggle('dark', dark);
 
-    // update root CSS variables for broad styles
-    const root = document.documentElement.style;
-    if(dark){
-      root.setProperty('--bg', '#0b1116');
-      root.setProperty('--text', '#e6eef8');
-      root.setProperty('--muted', '#9aa6b3');
-    } else {
-      root.setProperty('--bg', '#f4f4f9');
-      root.setProperty('--text', '#333');
-      root.setProperty('--muted', '#6b7280');
-    }
+    // the page's colours come from the theme (theme-boot.js sets them on <html>)
 
     // Keep search readable 
     const searchEl = document.querySelector('.toolbar input[type="search"], #searchInput');
@@ -372,12 +362,7 @@ function applyThemeFlag(dark){
 applyThemeFlag(window.nomadIsDark ? nomadIsDark() : false);
 window.addEventListener('nomad-dark', (ev) => applyThemeFlag(ev.detail));
 
-// sync across tabs when menu toggles theme
-window.addEventListener('storage', (ev) => {
-  if(ev.key === THEME_KEY){
-    applyThemeFlag(ev.newValue === 'true');
-  }
-});
+// another tab changing the theme reaches this page as nomad-dark too (theme-boot.js)
 
 // Re-apply theme when grid children are replaced/added (so newly created cards get inline styles)
 (function attachGridObserver(){

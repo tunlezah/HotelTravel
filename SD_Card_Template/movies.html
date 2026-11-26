@@ -9,13 +9,13 @@
 <title>Nomad • Movies</title>
 <link rel="stylesheet" href="/assets/plyr.css" />
 <link rel="stylesheet" href="/master.css">
-<script src="/theme-boot.js?v=5"></script>
+<script src="/theme-boot.js?v=6"></script>
 <script src="/nomad-icons.js?v=1"></script>
 <script src="/assets/nomad-marks.js?v=1"></script>
 <script src="/nomad-utils.js?v=54"></script>
 <script>document.addEventListener('DOMContentLoaded', () => NomadPlyr.ready());</script>
 <script src="/assets/plyr.min.js"></script>
-<script src="/theme-manager.js?v=6"></script>
+<script src="/theme-manager.js?v=7"></script>
 
 <style>
   /* Functional CSS: Movies-specific layout and Plyr.js customization */
@@ -271,18 +271,7 @@ function applyThemeFlag(dark){
 })();
 window.addEventListener('nomad-dark', (ev) => applyThemeFlag(ev.detail));
 
-// Keep pages/tabs in sync when menu toggles the key
-window.addEventListener('storage', (ev) => {
-  if(ev.key === THEME_KEY){
-    const dark = ev.newValue === 'true';
-    applyThemeFlag(dark);
-  }
-});
-// optional helper for local toggles
-function toggleThemeLocal(){
-  const isDark = document.body.classList.toggle('dark');
-  try { NomadPrefs.setRaw(THEME_KEY, isDark ? 'true' : 'false'); }catch(e){}
-}
+// another tab changing the theme reaches this page as nomad-dark too (theme-boot.js)
 
 /* State */
 let movies = [];      // list of {name, rawName, cover, path, dir, sz, mt, subtitles}

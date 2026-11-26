@@ -9,22 +9,16 @@
   <title>Nomad • Theme</title>
   <link rel="icon" href="/favicon.ico" />
   <link rel="stylesheet" href="/master.css">
-  <script src="/theme-boot.js?v=5"></script>
-  <script src="/theme-manager.js?v=6"></script>
+  <script src="/theme-boot.js?v=6"></script>
+  <script src="/theme-manager.js?v=7"></script>
   <script>
   // ?embed=1: framed in the admin page (no background or padding, admin-style cards,
   // reports its height)
   if (/[?&]embed=1\b/.test(location.search)) document.documentElement.classList.add('embed');
 </script>
 <style>
+    /* the colours are the design system's (master.css, theme-boot.js) */
     :root {
-      --primary: #007bff;
-      --primary-dark: #0056b3;
-      --bg: #f4f4f9;
-      --card: #ffffff;
-      --text: #333333;
-      --muted: #6b7280;
-      --primary-dark-theme: #4aa3ff;
       --success-bg: rgba(16, 185, 129, 0.1);
       --success-text: #10b981;
       --success-border: rgba(16, 185, 129, 0.3);
@@ -33,13 +27,6 @@
       --danger-border: rgba(239, 68, 68, 0.3);
     }
 
-    body.dark-mode, body.dark {
-      --bg: #071226;
-      --card: #071722;
-      --text: #eaf6ff;
-      --muted: #93a9c6;
-      --primary: #4aa3ff;
-    }
 
     * {
       margin: 0;

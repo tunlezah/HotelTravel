@@ -301,27 +301,11 @@ async function triggerIndexScan() {
 // Theme management
 const THEME_KEY = 'nomad_dark_mode';
 
+// the colours themselves come from the theme (theme-boot.js sets them on <html>)
 function applyThemeFlag(dark) {
   try {
     dark = !!dark;
     document.body.classList.toggle('dark', dark);
-    
-    const root = document.documentElement.style;
-    if (dark) {
-      root.setProperty('--bg', '#121212');
-      root.setProperty('--text', '#e9ecef');
-      root.setProperty('--muted', '#adb5bd');
-      root.setProperty('--card-bg', '#1e1e1e');
-      root.setProperty('--card-border', '#343a40');
-      root.setProperty('--header-text', '#ffffff');
-    } else {
-      root.setProperty('--bg', '#f8f9fa');
-      root.setProperty('--text', '#212529');
-      root.setProperty('--muted', '#6c757d');
-      root.setProperty('--card-bg', '#ffffff');
-      root.setProperty('--card-border', '#dee2e6');
-      root.setProperty('--header-text', '#ffffff');
-    }
   } catch (e) {
     console.warn('applyThemeFlag failed', e);
   }
@@ -338,14 +322,8 @@ if (document.readyState === 'loading') {
   initTheme();
 }
 
+// another tab changing the theme reaches this page as nomad-dark too (theme-boot.js)
 window.addEventListener('nomad-dark', (ev) => applyThemeFlag(ev.detail));
-// Sync theme across tabs
-window.addEventListener('storage', (ev) => {
-  if (ev.key === THEME_KEY) {
-    const dark = ev.newValue === 'true';
-    applyThemeFlag(dark);
-  }
-});
 
 /* NomadCrypto (SHA-256, HMAC, PBKDF2) is in /assets/nomad-crypto.js, loaded before this file. */
 
@@ -1588,8 +1566,9 @@ window.addEventListener('message', (ev) => {
   if (ev.data.type === 'nomad-theme-height') f.style.height = Math.max(300, Math.ceil(+ev.data.height || 0)) + 'px';
   // saved in the editor: apply it here at once (the editor already updated the shared copy)
   if (ev.data.type === 'nomad-theme-saved' && window.ThemeManager) {
-    if ('colors' in ev.data) ThemeManager.applyThemeColors(ev.data.colors);
-    if ('mode' in ev.data) ThemeManager.applyDarkMode(ThemeManager.getDarkMode());
+    // the frame saved the card's theme and updated this browser's copy: paint from it
+    // (this browser's own choice, if it has one, still wins)
+    if ('colors' in ev.data || 'mode' in ev.data) ThemeManager.paint();
   }
 });
 document.addEventListener('DOMContentLoaded', () => {
