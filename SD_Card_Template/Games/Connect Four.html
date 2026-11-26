@@ -7,7 +7,7 @@
 <title>Nomad • Connect Four</title>
 <link rel="icon" href="/favicon.ico" type="image/x-icon">
 <link rel="stylesheet" href="/master.css">
-<script src="/theme-boot.js?v=6"></script>
+<script src="/theme-boot.js?v=7"></script>
 <script src="/theme-manager.js?v=7"></script>
 <script src="/assets/mp-client.js"></script>
 <style>
@@ -33,9 +33,14 @@
 </style>
 </head>
 <body>
-  <header>
-    <h1>Connect Four</h1>
-    <a class="back-btn" href="/games">← Back to Games</a>
+  <header class="nx-header">
+    <a class="nx-back" href="/games" aria-label="Back to Games" title="Back to Games"><span class="nx-ic nx-ic-back" aria-hidden="true"></span><span class="nx-back-text">Games</span></a>
+    <span class="nx-logo" aria-hidden="true"><img src="/Logo.png" alt="" width="18" height="24"></span>
+    <div class="nx-titles"><span class="nx-name" data-brand></span><h1 class="nx-title">Connect Four</h1></div>
+    <div class="nx-actions">
+      <button type="button" class="nx-btn" data-nomad="theme" aria-label="Dark mode" aria-pressed="false" title="Light or dark"><span class="nx-ic nx-ic-sun" aria-hidden="true"></span><span class="nx-ic nx-ic-moon" aria-hidden="true"></span></button>
+      <button type="button" class="nx-btn" data-nomad="settings" aria-label="Appearance and settings" aria-haspopup="dialog" title="Appearance and settings"><span class="nx-ic nx-ic-gear" aria-hidden="true"></span></button>
+    </div>
   </header>
 
   <main>

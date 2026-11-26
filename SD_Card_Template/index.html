@@ -9,7 +9,7 @@
     <title>Jcorp Nomad - Instructions</title>
     <link rel="icon" href="favicon.ico" type="image/x-icon">
     <link rel="stylesheet" href="/master.css">
-    <script src="/theme-boot.js?v=6"></script>
+    <script src="/theme-boot.js?v=7"></script>
     <script src="/theme-manager.js?v=7"></script>
     <style>
         /* layout only, colors come from master.css tokens so it follows dark/custom themes */
@@ -110,14 +110,13 @@
     </style>
 </head>
 <body>
-    <header>
-        <div class="brand">
-            <div class="logo" aria-hidden="false">
-                <img src="/Logo.png" alt="Jcorp Nomad logo" onerror="this.style.display='none'">
-            </div>
-            <div style="min-width:0">
-                <div class="title">Jcorp Nomad</div>
-            </div>
+    <!-- the header component (master.css), the name only: these pages are the hotspot's
+         sign-in sheet, with nothing to go back to -->
+    <header class="nx-header nx-home">
+        <span class="nx-logo" aria-hidden="true"><img src="/Logo.png" alt="" width="18" height="24"></span>
+        <div class="nx-titles"><span class="nx-name" data-brand></span></div>
+        <div class="nx-actions">
+            <button type="button" class="nx-btn" data-nomad="theme" aria-label="Dark mode" aria-pressed="false" title="Light or dark"><span class="nx-ic nx-ic-sun" aria-hidden="true"></span><span class="nx-ic nx-ic-moon" aria-hidden="true"></span></button>
         </div>
     </header>
 

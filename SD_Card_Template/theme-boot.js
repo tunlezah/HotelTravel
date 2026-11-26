@@ -175,7 +175,7 @@
   // the design system's variables for one variant
   function tokens(v, dark) {
     v = complete(v, dark);
-    var c = rgb(v.primary);
+    var c = rgb(v.primary), on = onColor(v.primary), white = on === '#ffffff';
     return {
       '--color-primary': v.primary,
       '--color-accent': v.accent,
@@ -185,7 +185,10 @@
       '--color-text-muted': v.muted,
       '--color-border': v.border,
       '--color-success': dark ? '#2bc48a' : '#12a875',
-      '--color-on-primary': onColor(v.primary),
+      '--color-on-primary': on,
+      // a button's fill on the header: the header's text colour, faint
+      '--color-on-primary-soft': white ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.08)',
+      '--color-on-primary-soft-2': white ? 'rgba(255, 255, 255, 0.26)' : 'rgba(0, 0, 0, 0.14)',
       '--color-primary-strong': mix(v.primary, '#000000', 0.18),
       '--color-primary-soft': mix(v.surface, v.primary, dark ? 0.22 : 0.1),
       '--color-primary-text': readable(v.primary, v.surface, v.text),
@@ -308,6 +311,41 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', brand);
   else brand();
+
+  // ---- the header's two buttons, on every page (master.css "The header component"):
+  // data-nomad="theme" flips light and dark as this browser's own choice, data-nomad=
+  // "settings" opens the Appearance panel. One listener for the page, nothing per button.
+  // The panel's script is fetched the first time someone opens it, not before.
+  var SETTINGS_JS = '/nomad-settings.js?v=1';
+  var loading = null;
+  function openSettings(from) {
+    if (!loading) {
+      loading = new Promise(function (ok, fail) {
+        var s = document.createElement('script');
+        s.src = SETTINGS_JS;
+        s.onload = ok;
+        s.onerror = function () { loading = null; fail(); };
+        document.head.appendChild(s);
+      });
+    }
+    loading.then(function () { if (window.NomadSettings) window.NomadSettings.open(from); }, function () {});
+  }
+  window.NomadTheme.openSettings = openSettings;
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('[data-nomad]') : null;
+    if (!b) return;
+    var what = b.getAttribute('data-nomad');
+    if (what === 'theme') { e.preventDefault(); window.NomadTheme.toggle(); }
+    else if (what === 'settings') { e.preventDefault(); openSettings(b); }
+  });
+  // the toggle says whether the page is dark (its icon follows html.dark in master.css)
+  function pressed() {
+    var dark = isDark(), els = document.querySelectorAll('[data-nomad="theme"]');
+    for (var i = 0; i < els.length; i++) els[i].setAttribute('aria-pressed', dark ? 'true' : 'false');
+  }
+  window.addEventListener('nomad-theme', pressed);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', pressed);
+  else pressed();
 
   // older phones (iOS before 15, Chrome before 88) ignore aspect-ratio and covers collapse
   // to nothing: set the height from the width there

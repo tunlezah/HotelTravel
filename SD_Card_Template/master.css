@@ -47,6 +47,8 @@
   --color-border: #e2e6ef;
   --color-success: #12a875;
   --color-on-primary: #ffffff;        /* text and icons on the primary colour */
+  --color-on-primary-soft: rgba(255, 255, 255, 0.16);    /* a button's fill on the primary */
+  --color-on-primary-soft-2: rgba(255, 255, 255, 0.26);  /* the same, hovered */
   --color-primary-strong: #0663cc;    /* the primary toward black: hover, pressed */
   --color-primary-soft: #e6f1fe;      /* a primary tint on the surface: icon tiles, chips */
   --color-primary-text: #0663cc;      /* the primary, darkened if needed to read on the surface */
@@ -563,6 +565,246 @@ header h1 {
   display: inline-grid;
   place-items: center;
   cursor: pointer;
+}
+
+/* --- The header component (the redesign's global header) ---
+   One bar on every page: the back control inside a section, the logo and the name, the
+   page title, contextual controls, the light/dark toggle and the Appearance settings.
+   In the theme's primary colour, with its text in --color-on-primary. Phones keep only
+   the back arrow, the title and the icons.
+
+     <header class="nx-header">
+       <a class="nx-back" href="/menu" aria-label="Back to the menu"><span class="nx-ic nx-ic-back"></span><span class="nx-back-text">Menu</span></a>
+       <span class="nx-logo"><img src="/Logo.png" alt=""></span>
+       <div class="nx-titles"><span class="nx-name" data-brand></span><h1 class="nx-title">Movies</h1></div>
+       <div class="nx-actions">
+         ...this page's own controls...
+         <button type="button" class="nx-btn" data-nomad="theme" aria-label="Dark mode" aria-pressed="false"><span class="nx-ic nx-ic-sun"></span><span class="nx-ic nx-ic-moon"></span></button>
+         <button type="button" class="nx-btn" data-nomad="settings" aria-label="Appearance and settings" aria-haspopup="dialog"><span class="nx-ic nx-ic-gear"></span></button>
+       </div>
+     </header>
+
+   theme-boot.js wires data-nomad="theme" and "settings" on every page, and keeps
+   aria-pressed true while the page is dark. The icons are masks over currentColor, held
+   once here: nothing to fetch, and they follow the header's text colour. */
+.nx-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  height: var(--header-height);
+  min-height: 0;
+  padding: 0 16px;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
+  box-shadow: 0 2px 12px rgba(var(--color-primary-rgb), 0.22);
+  box-sizing: border-box;
+}
+
+.nx-header :focus-visible {
+  outline-color: var(--color-on-primary);
+}
+
+.nx-ic {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  background-color: currentColor;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-image: var(--nx-ic);
+  mask-image: var(--nx-ic);
+}
+
+/* each icon is a 24-grid line drawing, held once as --nx-ic */
+.nx-ic-back { --nx-ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='15 5 8 12 15 19'/%3E%3C/svg%3E"); }
+.nx-ic-sun { --nx-ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='4'/%3E%3Cpath d='M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4'/%3E%3C/svg%3E"); }
+.nx-ic-moon { --nx-ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z'/%3E%3C/svg%3E"); }
+.nx-ic-gear { --nx-ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Cpath d='M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'/%3E%3C/svg%3E"); }
+.nx-ic-chat { --nx-ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l1.9-5.2A8.4 8.4 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5z'/%3E%3C/svg%3E"); }
+
+/* the light/dark toggle shows the mode the page is in */
+html.dark .nx-ic-sun,
+html:not(.dark) .nx-ic-moon {
+  display: none;
+}
+
+/* back: a pill with the arrow and where it goes */
+.nx-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 44px;
+  min-height: 40px;
+  padding: 0 12px 0 8px;
+  border-radius: 999px;
+  background: var(--color-on-primary-soft);
+  color: var(--color-on-primary);
+  font-size: 0.9rem;
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast);
+}
+
+.nx-back:hover {
+  background: var(--color-on-primary-soft-2);
+}
+
+/* the logo in a round badge, so any logo reads on any primary colour */
+.nx-logo {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.nx-logo img {
+  display: block;
+  width: auto;
+  height: 24px;
+  max-width: 28px;
+  object-fit: contain;
+}
+
+/* the name over the page title; on the home screen the name alone, larger */
+.nx-titles {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.15;
+}
+
+.nx-name {
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.02em;
+  opacity: 0.88;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nx-header .nx-title {
+  display: block;
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+
+.nx-home .nx-name {
+  font-size: 1.2rem;
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0;
+  opacity: 1;
+}
+
+.nx-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* a round 44px icon button on the header */
+.nx-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  background: var(--color-on-primary-soft);
+  color: var(--color-on-primary);
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color var(--transition-fast);
+}
+
+.nx-btn:hover {
+  background: var(--color-on-primary-soft-2);
+}
+
+.nx-btn:active {
+  transform: translateY(1px);
+}
+
+/* a page's own text button on the header (chat's Name, for one) */
+.nx-chip {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--color-on-primary-soft);
+  color: var(--color-on-primary);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nx-chip:hover {
+  background: var(--color-on-primary-soft-2);
+}
+
+/* phones: the essentials only. The name and "Menu" go, the logo goes on the narrowest */
+@media (max-width: 600px) {
+  .nx-header {
+    height: 56px;
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .nx-header:not(.nx-home) .nx-name,
+  .nx-back-text {
+    display: none;
+  }
+
+  .nx-back {
+    padding: 0;
+    justify-content: center;
+    width: 44px;
+  }
+
+  .nx-header .nx-title {
+    display: block;
+    font-size: 1.05rem;
+  }
+
+  .nx-actions {
+    gap: 4px;
+  }
+}
+
+@media (max-width: 380px) {
+  .nx-header:not(.nx-home) .nx-logo {
+    display: none;
+  }
 }
 
 /* ============================================
@@ -1848,6 +2090,7 @@ body.dark .file-list li {
 
 @media (max-width: 600px) {
   :root {
+    --header-height: 56px;
     --control-size: 40px;
     --edge-control-size: 36px;
     --control-gap: 6px;
