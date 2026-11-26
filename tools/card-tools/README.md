@@ -236,6 +236,10 @@ happens on the phone, so Nomad doesn't have to do any heavy lifting.
   `world` is everything, about 3.8 GB.
 - It checks the card has room first and skips packs already on it, so you can run it again to
   add more.
+- Every file it downloads must match a SHA-256 these tools carry (`translate_pins.json`), at
+  a fixed version of each model. These files run in the Translate page on every phone, so a
+  file that doesn't match isn't installed, and a language the tools have no hashes for is
+  refused.
 
 ![Installing a language](docs/screens/86-translation-download.png)
 

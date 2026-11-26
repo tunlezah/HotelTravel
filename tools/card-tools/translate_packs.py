@@ -19,12 +19,22 @@ further: one ~115 MB model covers all the Romance languages.
     ./translate_packs.py --add spanish french
     ./translate_packs.py --add world -o /media/you/NOMAD -y
     ./translate_packs.py --remove spanish
+
+Everything it downloads is pinned (plan 6.4 §4.3.4). These files end up in /Translate, and
+the Translate page runs them as scripts in Nomad's own origin on every phone, so a changed
+file would be a changed Nomad. translate_pins.json, beside this file, lists the runtime's
+exact URLs and each model's Hugging Face commit ("rev"), with the size and sha256 of every
+file. Downloads use resolve/<rev>/, never resolve/main/. A file is checked before it is put
+in place; on a mismatch its .part is deleted and that pack fails. A model with no pin is
+refused, not fetched unchecked. dev/pin_translate.py (maintainer only) writes the pins.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import textwrap
@@ -53,6 +63,9 @@ MODEL_FILES = ["config.json", "tokenizer.json", "tokenizer_config.json",
                "generation_config.json"]
 ONNX_FILES = ["onnx/encoder_model_quantized.onnx",
               "onnx/decoder_model_merged_quantized.onnx"]
+OPTIONAL_MODEL_FILES = {"generation_config.json"}      # absent on some repos
+
+PINS_FILE = Path(__file__).resolve().parent / "translate_pins.json"
 
 LANG_NAMES = {
     "en": "English", "es": "Spanish", "fr": "French", "de": "German",
@@ -188,31 +201,61 @@ def expand(names: list[str]) -> list[str]:
     return uniq
 
 
-_size_cache: dict[str, int | None] = {}
+# pins
+
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_REV = re.compile(r"^[0-9a-f]{40}$")
+_pins: dict | None = None
+
+
+def _pin_ok(p) -> bool:
+    return (isinstance(p, dict) and isinstance(p.get("sha256"), str) and bool(_SHA256.match(p["sha256"]))
+            and isinstance(p.get("size"), int) and not isinstance(p["size"], bool) and p["size"] >= 0)
+
+
+def load_pins(path: Path | None = None) -> dict:
+    """translate_pins.json as {"runtime": {name: pin}, "models": {repo: {rev, files}},
+    "unusable": {repo: why}}, keeping only well-formed entries. A missing or broken file
+    gives empty lists, so everything is refused: no pin, no download (fail closed)."""
+    global _pins
+    if path is None and _pins is not None:
+        return _pins
+    out = {"runtime": {}, "models": {}, "unusable": {}}
+    try:
+        raw = json.loads((path or PINS_FILE).read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or raw.get("format") != 1:
+            raise ValueError("not format 1")
+    except (OSError, ValueError) as e:
+        print(nc.c("1;31", f"  translate_pins.json is missing or damaged ({e}), so nothing can be "
+                           f"downloaded. Download the tools again."))
+        raw = {}
+    for name, p in (raw.get("runtime") or {}).items():
+        if name in RUNTIME_FILES and _pin_ok(p) and isinstance(p.get("url"), str) \
+                and p["url"].startswith("https://"):
+            out["runtime"][name] = p
+    for repo, m in (raw.get("models") or {}).items():
+        if not isinstance(m, dict) or not isinstance(m.get("rev"), str) or not _REV.match(m["rev"]):
+            continue
+        files = m.get("files")
+        if not isinstance(files, dict):
+            continue
+        files = {k: v for k, v in files.items() if k in MODEL_FILES + ONNX_FILES and _pin_ok(v)}
+        # every file the page needs must be pinned, or the model is no use
+        if all(f in files for f in MODEL_FILES + ONNX_FILES if f not in OPTIONAL_MODEL_FILES):
+            out["models"][repo] = {"rev": m["rev"], "files": files}
+    for repo, why in (raw.get("unusable") or {}).items():
+        if repo not in out["models"]:
+            out["unusable"][repo] = str(why)
+    if path is None:
+        _pins = out
+    return out
 
 
 def repo_size(repo: str) -> int | None:
-    """Bytes of just the files we ship. None if there's no usable build."""
-    if repo in _size_cache:
-        return _size_cache[repo]
-    try:
-        url = f"{HF}/api/models/{repo}/tree/main?recursive=true"
-        with urllib.request.urlopen(url, timeout=45) as r:
-            tree = json.load(r)
-    except Exception:
-        _size_cache[repo] = None
-        return None
-    if isinstance(tree, dict):
-        _size_cache[repo] = None
-        return None
-    by = {f["path"]: (f.get("size") or 0) for f in tree if f.get("type") == "file"}
-    if not all(p in by for p in ONNX_FILES):
-        _size_cache[repo] = None
-        return None
-    total = sum(by[p] for p in ONNX_FILES)
-    total += sum(by[p] for p in MODEL_FILES if p in by)
-    _size_cache[repo] = total
-    return total
+    """Bytes of just the files we ship, from the pins. None if the model isn't pinned or
+    has no usable build; either way it won't be downloaded."""
+    m = load_pins()["models"].get(repo)
+    return sum(f["size"] for f in m["files"].values()) if m else None
 
 
 def pack_total(name: str) -> tuple[int, set[str], bool]:
@@ -280,10 +323,15 @@ def dir_size(path: Path) -> int:
 # downloading
 
 def fetch(url: str, dest: Path, log: nc.Progress,
-          label: str, done_before: int, grand_total: int) -> int:
-    """Download one file, reporting progress against the whole job."""
+          label: str, done_before: int, grand_total: int, pin: dict) -> int:
+    """Download one file, reporting progress against the whole job.
+
+    It lands in dest + ".part" first and is hashed on the way. Only bytes with the pinned
+    size and sha256 are renamed into place. Anything else (wrong bytes, too many, too few, a
+    failed connection) deletes the .part and raises, so nothing unchecked is left behind."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
+    h = hashlib.sha256()
     got = 0
     try:
         with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as f:
@@ -291,50 +339,77 @@ def fetch(url: str, dest: Path, log: nc.Progress,
                 chunk = r.read(262144)
                 if not chunk:
                     break
-                f.write(chunk)
                 got += len(chunk)
+                if got > pin["size"]:
+                    raise RuntimeError(f"{dest.name} is bigger than its pinned {pin['size']} bytes, "
+                                       f"so it wasn't installed")
+                h.update(chunk)
+                f.write(chunk)
                 if grand_total:
                     pct = (done_before + got) * 100.0 / grand_total
                     log.pct(pct, f"{label}  {nc.human(done_before + got)} of "
                                  f"{nc.human(grand_total)}")
+        if got != pin["size"] or h.hexdigest() != pin["sha256"]:
+            raise RuntimeError(f"{dest.name} doesn't match its pinned sha256, so it wasn't installed. "
+                               f"The download was damaged or the file changed")
     except urllib.error.HTTPError as e:
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"couldn't download {url} ({e})") from e
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     os.replace(tmp, dest)
     return got
 
 
+def matches_pin(path: Path, pin: dict) -> bool:
+    """True if the file at path has the pinned size and sha256."""
+    try:
+        if not path.is_file() or path.stat().st_size != pin["size"]:
+            return False
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest() == pin["sha256"]
+    except OSError:
+        return False
+
+
 def ensure_runtime(root: Path, log: nc.Progress) -> None:
-    """Put the browser runtime on the card. Once per card, shared by all packs."""
+    """Put the browser runtime on the card. Once per card, shared by all packs. A copy
+    already there is kept only if it matches the pins (about 20 MB to hash)."""
     rt = root / "runtime"
-    missing = [f for f in RUNTIME_FILES if not (rt / f).exists()]
+    pins = load_pins()["runtime"]
+    unpinned = [f for f in RUNTIME_FILES if f not in pins]
+    if unpinned:
+        raise RuntimeError(f"translate_pins.json has no pin for {', '.join(unpinned)}, so the "
+                           f"Translate page files can't be checked. Download the tools again")
+    missing = [f for f in RUNTIME_FILES if not matches_pin(rt / f, pins[f])]
     if not missing:
         return
     log.step("Translate page files")
     log(nc.c("2", "  the small bit that runs translation in the phone's browser (only needed once)"))
     for f in missing:
-        fetch(f"{RUNTIME_BASE}/{f}", rt / f, log, f, 0, 0)
+        fetch(pins[f]["url"], rt / f, log, f, 0, 0, pins[f])
         log(f"  {f}  {nc.human((rt / f).stat().st_size)}")
     log.done()
 
 
 def fetch_model(repo: str, models: Path, log: nc.Progress,
                 done_before: int, grand_total: int) -> tuple[int, int]:
-    """Download one model folder. Returns (bytes on disk, bytes transferred)."""
+    """Download one model folder at its pinned commit. Returns (bytes on disk, bytes
+    transferred). A model with no pin raises: it is refused, not fetched unchecked."""
+    pin = load_pins()["models"].get(repo)
+    if not pin:
+        raise RuntimeError(f"{repo} has no pin in translate_pins.json, so it was refused")
     dest = models.joinpath(*repo.split("/"))
     moved = 0
-    for rel in MODEL_FILES:
-        try:
-            moved += fetch(f"{HF}/{repo}/resolve/main/{rel}", dest / rel, log,
-                           repo.split("/")[-1], done_before + moved, grand_total)
-        except RuntimeError:
-            # generation_config.json is absent on some repos
-            if rel == "generation_config.json":
-                continue
-            raise
-    for rel in ONNX_FILES:
-        moved += fetch(f"{HF}/{repo}/resolve/main/{rel}", dest / rel, log,
-                       repo.split("/")[-1], done_before + moved, grand_total)
+    for rel in MODEL_FILES + ONNX_FILES:
+        if rel not in pin["files"]:                # generation_config.json is absent on some repos
+            continue
+        moved += fetch(f"{HF}/{repo}/resolve/{pin['rev']}/{rel}", dest / rel, log,
+                       repo.split("/")[-1], done_before + moved, grand_total, pin["files"][rel])
     return dir_size(dest), moved
 
 
@@ -414,7 +489,6 @@ def run(dest: str | None = None, add: list[str] | None = None,
     nc.banner("Translation languages")
 
     if list_only:
-        print(nc.c("2", "\nChecking sizes, this needs the internet and takes a moment."))
         show_menu(set())
         print(nc.c("2", "\nSizes are how much card space they take. Each phone only copies the"))
         print(nc.c("2", "language it uses, about 115 MB each way, and keeps it after that."))
@@ -464,7 +538,6 @@ def run(dest: str | None = None, add: list[str] | None = None,
             print(nc.c("1;31", f"There's no pack called {e}. Use --list to see them."))
             return 1
     else:
-        print(nc.c("2", "\nChecking sizes, this needs the internet and takes a moment."))
         show_menu(installed)
         picked = ask_selection()
         if not picked:
@@ -474,23 +547,33 @@ def run(dest: str | None = None, add: list[str] | None = None,
 
     # plan: what's new, how big, does it fit
     todo: list[tuple[str, list, list, dict | None]] = []
-    skipped, unavailable = [], []
+    skipped, unavailable, unpinned = [], [], []
+    pins = load_pins()
     for name in wanted:
         for repo, src, dst, pmap in entries(name):
             pid = repo.split("/")[-1]
             if pid in installed:
                 skipped.append(pid)
                 continue
-            if repo_size(repo) is None:
+            if repo in pins["unusable"]:
                 unavailable.append(repo)
+                continue
+            if repo not in pins["models"]:            # fail closed (plan 6.4, decision O6)
+                unpinned.append(repo)
                 continue
             todo.append((repo, src, dst, pmap))
 
     if skipped:
         print(nc.c("2", f"\n  already on the card, skipping: {len(skipped)} model(s)"))
     if unavailable:
-        print(nc.c("2", f"  can't get these right now, skipping: {', '.join(unavailable)}"))
+        print(nc.c("2", f"  no usable build of these, skipping: {', '.join(unavailable)}"))
+    if unpinned:
+        print(nc.c("1;31", f"  refused, as these tools have no pinned hash for them: {', '.join(unpinned)}"))
+        print(nc.c("1;31", "  The tools only install files whose sha256 they know. Download the newest"))
+        print(nc.c("1;31", "  tools; if it's still refused, that language isn't pinned yet."))
     if not todo:
+        if unpinned:
+            return 1
         print(nc.c("1", "\nNothing left to do, everything you picked is already there."))
         summarize(man)
         return 0
@@ -559,7 +642,7 @@ def run(dest: str | None = None, add: list[str] | None = None,
     summarize(man)
     print(nc.c("2", "\nEject the card safely, then open Translate on Nomad."))
     nc.hidden_page_note(dest, "translate", "Translate")
-    return 0
+    return 1 if unpinned else 0
 
 
 def summarize(man: dict) -> None:
