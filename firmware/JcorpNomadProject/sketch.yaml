@@ -1,0 +1,17 @@
+# The exact platform and libraries Nomad is built with. tools/build.sh builds with --profile nomad;
+# tools/build/toolchain.lock has the SHA-256 of every archive these resolve to (tools/build/lock.py
+# writes it). There is deliberately no default_profile, so a plain Arduino IDE build, and
+# arduino-cli without --profile, keep using whatever is installed (it still works, but it isn't
+# pinned or byte-identical).
+profiles:
+  nomad:
+    notes: Waveshare ESP32-S3-LCD-1.47 / 1.47B. BOARD_USB_C comes from tools/build.sh.
+    fqbn: esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB
+    platforms:
+      - platform: esp32:esp32 (3.3.3)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    libraries:
+      - ArduinoJson (7.3.0)
+      - Async TCP (3.6.0)
+      - lvgl (8.3.10)
+      - SdFat (2.3.0)
