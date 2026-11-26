@@ -5357,32 +5357,6 @@ void handleConnector(AsyncWebServerRequest *request) {
 
   request->send(200, "text/html", html);
 }
-void handleMkdir(AsyncWebServerRequest *request) {
-    if (!request->hasParam("dir", true)) {
-        request->send(400, "application/json", "{\"error\":\"Missing 'dir' parameter\"}");
-        return;
-    }
-
-    String dirPath = request->getParam("dir", true)->value();
-
-    if (dirPath == "/" || dirPath == "") {
-        request->send(400, "application/json", "{\"error\":\"Invalid directory path\"}");
-        return;
-    }
-
-    if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) != pdTRUE) {
-        nomadSendBusy(request, "application/json", "{\"error\":\"SD busy\"}");
-        return;
-    }
-    bool ok = SD_MMC.mkdir(dirPath);
-    if (sdMutex) xSemaphoreGive(sdMutex);
-
-    if (ok) {
-        request->send(200, "application/json", "{\"success\":\"Directory created\"}");
-    } else {
-        request->send(nomadSDFull() ? 507 : 500, "application/json", nomadSDFull() ? "{\"error\":\"Card full\"}" : "{\"error\":\"Failed to create directory\"}");
-    }
-}
 void applyRGBSettings() {
   if (settings.rgbMode == "off") {
     RGB_SetMode(0);  // Off
@@ -6639,6 +6613,25 @@ static bool nomadMakesRootFolder(const String &fullPath) {
   return !isCommunityPath(root) && !SD_MMC.exists(root);
 }
 
+// How many entries the live whiteboard's folder holds, counting no further than stop. Every
+// entry counts, junk included: what's capped is how much of the card a board can take. Each
+// File is closed before the next is opened. The caller holds sdMutex.
+static int nomadWhiteboardLayers(int stop) {
+  File d = SD_MMC.open("/.whiteboard");
+  if (!d) return 0;
+  int n = 0;
+  if (d.isDirectory()) {
+    while (n < stop) {
+      File f = d.openNextFile();
+      if (!f) break;
+      n++;
+      f.close();
+    }
+  }
+  d.close();
+  return n;
+}
+
 // the upload's full path from dir= (form field or query) and the file's name, or "" with
 // the refusal already sent
 static String nomadUploadTarget(AsyncWebServerRequest *request, const String &filename) {
@@ -7649,15 +7642,28 @@ server.on("/save", HTTP_POST, [](AsyncWebServerRequest *request){
   if (!nomadPathFits(path, true)) {
     return request->send(400, "text/plain", "Folder path is too deep or too long");
   }
-  if (isConfigPath(path) && !checkAdminAuth(request)) {
+  const bool signedIn = checkAdminAuth(request);
+  if (isConfigPath(path) && !signedIn) {
     return request->send(401, "text/plain", "Unauthorized");
   }
-  if (!checkAdminAuth(request)) {
-    if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) != pdTRUE)
+  if (!signedIn) {
+    // All the guard lets a visitor /save is a whiteboard layer or a recipe (plan 6.2 §4.3),
+    // each with its own size cap.
+    const String c = canonicalPath(path);
+    if ((int)content.length() > nomadVisitorSaveMax(c)) return request->send(413, "text/plain", "Too large");
+    // The config writer's queue also carries settings saves: a visitor never takes its last slots.
+    if (cfgWriteQueue && uxQueueSpacesAvailable(cfgWriteQueue) < 3)
+      return nomadBusyReply(request, "text/plain", "Busy, try again");
+    // One card look: a new root folder is the admin's, and a layer not on the card yet has
+    // to fit on a board that holds at most NOMAD_WB_MAX_LAYERS files.
+    if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(NOMAD_NET_CARD_WAIT_MS)) != pdTRUE)
       return nomadSendBusy(request, "text/plain", "SD busy");
     const bool newRoot = nomadMakesRootFolder(path);
+    const bool boardFull = !newRoot && nomadIsWhiteboardLayer(c) && !SD_MMC.exists(path) &&
+                           nomadWhiteboardLayers(NOMAD_WB_MAX_LAYERS) >= NOMAD_WB_MAX_LAYERS;
     if (sdMutex) xSemaphoreGive(sdMutex);
     if (newRoot) return request->send(401, "text/plain", "Admin login required to make a new folder there");
+    if (boardFull) return request->send(507, "application/json", "{\"error\":\"Board full\"}");
   }
   // The write happens later, on the writer task, after this request was answered: a full
   // card has to be said here. Settings files are let through to the space kept for them.
