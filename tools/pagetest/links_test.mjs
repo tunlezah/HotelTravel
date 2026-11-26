@@ -29,5 +29,14 @@ for (const u of ['\x01javascript:alert(1)', ' javascript:alert(1)', 'JaVaScRiPt:
                  'file:///etc/passwd', 'javascript\x00:x', 'a b', '\x7fjavascript:x'])
   check(safeLink(u) === null, `safeLink refuses ${JSON.stringify(u)}`);
 
+// assets/nomad-epub-guard.js: URLs a book chapter may not keep
+const scriptUrl = extract('assets/nomad-epub-guard.js', 'scriptUrl');
+for (const u of ['javascript:x', 'java\tscript:x', '\x00javascript:x', ' JAVASCRIPT:x', 'vbscript:x',
+                 'data:image/svg+xml,<svg/>', 'data:text/html,x', 'DATA:TEXT/HTML,x', 'data:application/xhtml+xml,x',
+                 'data:text/xml,x', 'data:application/xml,x', 'j\na\nv\na\ns\nc\nr\ni\np\nt:x'])
+  check(scriptUrl(u) === true, `scriptUrl flags ${JSON.stringify(u)}`);
+for (const u of ['data:image/png;base64,AAAA', 'chapter2.xhtml#n1', 'https://x', '../images/a.jpg', '#fn1', ''])
+  check(scriptUrl(u) === false, `scriptUrl lets ${JSON.stringify(u)} through`);
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

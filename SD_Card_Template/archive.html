@@ -943,8 +943,10 @@ async function openZimDoc(hit, content){
       if (!window.ePub)  await loadScriptViaMedia('/assets/epub.min.js');
       body.innerHTML = '<div class="epub-wrap"><div class="epub-area" id="epub-area" style="height:70vh"></div>'+
         '<div class="epub-bar"><button id="epub-prev">‹ Prev</button><button id="epub-next">Next ›</button></div></div>';
+      if (!window.NomadEpubGuard) await loadScriptOnce('/assets/nomad-epub-guard.js?v=1');
       if (_epubRendition){ try{_epubRendition.destroy();}catch(e){} }
       _epubBook = ePub(content.data.buffer.slice(content.data.byteOffset, content.data.byteOffset + content.data.byteLength));
+      NomadEpubGuard.protect(_epubBook);   // no script from the book's chapters runs
       _epubRendition = _epubBook.renderTo('epub-area', { width:'100%', height:'100%', flow:'paginated', spread:'none' });
       await _epubRendition.display();
       document.getElementById('epub-prev').onclick = ()=> _epubRendition.prev();
@@ -1060,8 +1062,10 @@ async function openEpub(hit, href){
     mv.innerHTML = '<div class="epub-wrap"><div class="epub-area" id="epub-area"></div>'+
       '<div class="epub-bar"><button id="epub-prev">‹ Prev</button><button id="epub-next">Next ›</button>'+
       '<span class="muted" style="font-size:12px;flex:1;text-align:right">'+escapeHtml(hit.title||'')+'</span></div></div>';
+    if (!window.NomadEpubGuard) await loadScriptOnce('/assets/nomad-epub-guard.js?v=1');
     if (_epubRendition){ try{_epubRendition.destroy();}catch(e){} }
     _epubBook = ePub(res.data.buffer.slice(res.data.byteOffset, res.data.byteOffset+res.data.byteLength));
+    NomadEpubGuard.protect(_epubBook);   // no script from the book's chapters runs
     _epubRendition = _epubBook.renderTo('epub-area', { width:'100%', height:'100%', flow:'paginated', spread:'none' });
     await _epubRendition.display();
     document.getElementById('epub-prev').onclick = ()=> _epubRendition.prev();
