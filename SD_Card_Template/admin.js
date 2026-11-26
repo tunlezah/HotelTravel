@@ -2484,8 +2484,8 @@ const Firmware = {
         : `Updates from ${d.source || 'the update site'}, once this build has a signing key. Until then, update over USB:`;
       if (!d.keys.length) this.flashLink(src, 'Flash page', d.flash);
     } else {
-      // firmware from the original project: it takes nomadflash's updates only
-      src.textContent = 'This firmware only takes updates from nomadflash (the original Jcorp Nomad). To get tunlezah/nomad updates, flash it once over USB:';
+      // firmware from the original project: it takes the original author's updates only
+      src.textContent = "This firmware only takes updates from the original Jcorp Nomad's site. To get tunlezah/nomad updates, flash it once over USB:";
       this.flashLink(src, 'Flash page', d.flash);
     }
     const wrap = this.el('fw-chan-wrap'), sel = this.el('fw-chan');

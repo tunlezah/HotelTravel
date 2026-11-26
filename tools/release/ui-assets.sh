@@ -70,8 +70,8 @@ list_name="$(name ui_manifest_unsigned)"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-# ui-removed.txt without its comments: ui-manifest.py reads the file as ASCII, and a comment
-# may hold other characters (its header has a section sign). The paths themselves must be ASCII.
+# ui-removed.txt without its comments. ui-manifest.py now reads comments as UTF-8 itself; the
+# copy stays so a tag made before that fix builds the same bytes. The paths must be ASCII.
 LC_ALL=C sed 's/#.*//' "$tools/ui-removed.txt" > "$work/removed.txt"
 args=(build --template "$template" --channels "experimental stable" --build "$build"
       --version "$version" --min-firmware "$version" --removed "$work/removed.txt"

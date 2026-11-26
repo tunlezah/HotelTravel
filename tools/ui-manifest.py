@@ -272,7 +272,8 @@ def cmd_build(a):
     have = {p.lower() for _, _, p in files}
     gone = set()
     if a.removed and os.path.exists(a.removed):
-        for ln in open(a.removed, encoding="ascii"):
+        # comments may say anything (UTF-8); the paths themselves are checked as Nomad would
+        for ln in open(a.removed, encoding="utf-8"):
             ln = ln.split("#", 1)[0].strip()
             if ln:
                 gone.add(ln)
