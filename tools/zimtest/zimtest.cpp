@@ -1,0 +1,274 @@
+// zimtest: run Nomad's ZIM reader (firmware/JcorpNomadProject/NomadZimCore.h) on a PC, against
+// small archives written here, under AddressSanitizer and UndefinedBehaviorSanitizer.
+//
+//   tools/zimtest/run.sh                 every case
+//   tools/zimtest/run.sh --only NAME     one case (as its own process: a crash stops only it)
+//   tools/zimtest/run.sh --list          the case names
+//
+// The core is compiled unchanged. Its card reads and big allocations go through nzim::hooks,
+// which point here at an in-memory card and plain malloc. Clusters are zstd frames made of raw
+// blocks, so no compressor is needed: the decoder still parses every frame and block header.
+// ZIMTEST_CORE=path compiles against another copy of the header (run.sh's NOMAD_ZIM_CORE), so
+// the same cases can be run on an older version to show what it did.
+
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <algorithm>
+#include <functional>
+#include <string>
+#include <vector>
+
+#ifndef ZIMTEST_CORE
+#define ZIMTEST_CORE "../../firmware/JcorpNomadProject/NomadZimCore.h"
+#endif
+#include ZIMTEST_CORE
+
+using Bytes = std::vector<uint8_t>;
+
+// ---------------------------------------------------------------- the card
+
+struct Card { Bytes bytes; };
+static size_t g_largestFree = (size_t)1 << 40;
+static size_t g_bigAllocs = 0;
+static bool cardRead(void *file, uint64_t off, uint8_t *buf, size_t n) {
+  const Card *c = (const Card *)file;
+  if (off > c->bytes.size() || n > c->bytes.size() - off) return false;
+  if (n) memcpy(buf, c->bytes.data() + off, n);
+  return true;
+}
+static void *bigAlloc(size_t n) { g_bigAllocs++; return n > g_largestFree ? nullptr : malloc(n); }
+static void bigFree(void *p) { free(p); }
+static size_t largestFree() { return g_largestFree; }
+
+static void put16(Bytes &b, size_t at, uint16_t v) { b[at] = v; b[at + 1] = v >> 8; }
+static void put32(Bytes &b, size_t at, uint32_t v) { for (int i = 0; i < 4; i++) b[at + i] = v >> (8 * i); }
+static void put64(Bytes &b, size_t at, uint64_t v) { for (int i = 0; i < 8; i++) b[at + i] = v >> (8 * i); }
+static void add32(Bytes &b, uint32_t v) { b.resize(b.size() + 4); put32(b, b.size() - 4, v); }
+static void add64(Bytes &b, uint64_t v) { b.resize(b.size() + 8); put64(b, b.size() - 8, v); }
+static Bytes str(const std::string &s) { return Bytes(s.begin(), s.end()); }
+
+// ---------------------------------------------------------------- zstd frames, no compressor
+
+// one zstd frame of raw blocks. withSize: single segment with a 4-byte content size (what
+// zim_prepare.py's clusters look like); without: a window descriptor and no size (libzim's own
+// clusters), which takes the streaming path in the core
+static Bytes zstdRaw(const Bytes &d, bool withSize = true) {
+  Bytes f = {0x28, 0xB5, 0x2F, 0xFD};
+  if (withSize) { f.push_back(0xA0); f.resize(f.size() + 4); put32(f, 5, (uint32_t)d.size()); }
+  else { f.push_back(0x00); f.push_back(0x58); }          // window 4 MB, no content size
+  size_t at = 0;
+  do {
+    size_t n = std::min<size_t>(d.size() - at, 131072);
+    bool last = at + n >= d.size();
+    uint32_t h = (last ? 1 : 0) | ((uint32_t)n << 3);    // block type 0: raw
+    f.push_back(h); f.push_back(h >> 8); f.push_back(h >> 16);
+    f.insert(f.end(), d.begin() + at, d.begin() + at + n);
+    at += n;
+  } while (at < d.size());
+  return f;
+}
+
+// a cluster's unpacked bytes: the offset table, then the blobs
+static Bytes blobTable(const std::vector<Bytes> &blobs, int os = 4) {
+  Bytes t;
+  uint64_t at = (blobs.size() + 1) * os;
+  auto put = [&](uint64_t v) { if (os == 8) add64(t, v); else add32(t, (uint32_t)v); };
+  put(at);
+  for (auto &b : blobs) { at += b.size(); put(at); }
+  for (auto &b : blobs) t.insert(t.end(), b.begin(), b.end());
+  return t;
+}
+
+// ---------------------------------------------------------------- a tiny ZIM writer
+
+struct Entry {
+  char ns; std::string url;
+  uint16_t mime = 0;                 // index into the mime list
+  int redirectTo = -1;               // index into the entry list (before sorting)
+  uint32_t cluster = 0, blob = 0;
+};
+struct Cluster { uint8_t info; Bytes payload; };   // info: 1 raw, 5 zstd, +0x10 extended offsets
+
+// header, mime list, dirents, URL pointer list, title pointer list, cluster pointers, clusters,
+// checksum. Entries are written in URL order, as libzim does.
+static Bytes writeZim(std::vector<Entry> es, const std::vector<Cluster> &cs,
+                      const std::vector<std::string> &mimes, int mainEntry = -1) {
+  std::vector<size_t> order(es.size());
+  for (size_t i = 0; i < order.size(); i++) order[i] = i;
+  std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+    if (es[a].ns != es[b].ns) return es[a].ns < es[b].ns;
+    return es[a].url < es[b].url;
+  });
+  std::vector<uint32_t> rank(es.size());
+  for (size_t i = 0; i < order.size(); i++) rank[order[i]] = (uint32_t)i;
+  Bytes z(80, 0);
+  put32(z, 0, 0x044D495A); put16(z, 4, 6); put16(z, 6, 1);
+  const uint64_t mimeAt = z.size();
+  for (auto &m : mimes) { z.insert(z.end(), m.begin(), m.end()); z.push_back(0); }
+  z.push_back(0);
+  std::vector<uint64_t> direntAt(es.size());
+  for (size_t k = 0; k < order.size(); k++) {
+    const Entry &e = es[order[k]];
+    direntAt[k] = z.size();
+    Bytes d(e.redirectTo >= 0 ? 12 : 16, 0);
+    put16(d, 0, e.redirectTo >= 0 ? 0xFFFF : e.mime);
+    d[3] = (uint8_t)e.ns;
+    if (e.redirectTo >= 0) put32(d, 8, rank[e.redirectTo]);
+    else { put32(d, 8, e.cluster); put32(d, 12, e.blob); }
+    z.insert(z.end(), d.begin(), d.end());
+    z.insert(z.end(), e.url.begin(), e.url.end()); z.push_back(0);
+    z.push_back(0);                                         // empty title
+  }
+  const uint64_t urlPtr = z.size();
+  for (auto a : direntAt) add64(z, a);
+  const uint64_t titlePtr = z.size();
+  for (size_t k = 0; k < order.size(); k++) add32(z, (uint32_t)k);
+  const uint64_t clusterPtr = z.size();
+  z.resize(z.size() + 8 * cs.size());
+  for (size_t c = 0; c < cs.size(); c++) {
+    put64(z, clusterPtr + 8 * c, z.size());
+    z.push_back(cs[c].info);
+    z.insert(z.end(), cs[c].payload.begin(), cs[c].payload.end());
+  }
+  const uint64_t checksum = z.size();
+  z.resize(z.size() + 16, 0);
+  put32(z, 24, (uint32_t)es.size()); put32(z, 28, (uint32_t)cs.size());
+  put64(z, 32, urlPtr); put64(z, 40, titlePtr); put64(z, 48, clusterPtr); put64(z, 56, mimeAt);
+  put32(z, 64, mainEntry >= 0 ? rank[mainEntry] : 0xFFFFFFFF); put32(z, 68, 0xFFFFFFFF);
+  put64(z, 72, checksum);
+  return z;
+}
+
+// an archive over one in-memory part (or several, split at `splits`)
+struct Open {
+  std::vector<Card> cards;
+  nzim::Archive a;
+  int r = 0;
+  explicit Open(const Bytes &z, std::vector<size_t> splits = {}) {
+    size_t at = 0;
+    splits.push_back(z.size());
+    cards.reserve(splits.size());
+    for (size_t s : splits) { cards.push_back({Bytes(z.begin() + at, z.begin() + s)}); at = s; }
+    for (auto &c : cards) a.parts.push_back({&c, c.bytes.size()});
+    r = a.open();
+  }
+};
+
+// ---------------------------------------------------------------- cases
+
+static int g_pass = 0, g_fail = 0;
+static void check(bool ok, const char *what, int line) {
+  if (ok) { g_pass++; return; }
+  g_fail++;
+  printf("FAIL  line %d: %s\n", line, what);
+}
+#define T(expr) check((expr), #expr, __LINE__)
+
+static std::string asString(const uint8_t *d, size_t n) { return std::string((const char *)d, n); }
+
+// read blob b of cluster c through Clusters, unpin, and give back the bytes (or the error)
+static int readBlob(nzim::Clusters &k, nzim::Archive &a, uint32_t c, uint32_t b, std::string *out = nullptr) {
+  const uint8_t *data = nullptr; size_t len = 0; nzim::Clusters::Slot *slot = nullptr;
+  int r = k.blob(a, c, b, data, len, slot);
+  if (r == nzim::OK) {
+    if (out) *out = asString(data, len);
+    k.unpin(slot);
+  }
+  return r;
+}
+
+static const std::vector<std::string> MIMES = {"text/html", "text/css", "image/png", "application/pdf"};
+
+static void goodPaths() {
+  // a prepared cluster (known size: unpacked whole) with two blobs, a raw cluster with one, a
+  // libzim-style streaming cluster, redirects and a main page
+  Bytes css = str("body{color:red}"), page = str("<html><head><title>A</title></head><body>hi</body></html>");
+  Bytes png = str("\x89PNG fake image bytes");
+  Bytes big(3u << 20);
+  for (size_t i = 0; i < big.size(); i++) big[i] = (uint8_t)(i * 7 + (i >> 9));
+  std::vector<Cluster> cs = {
+    {5, zstdRaw(blobTable({page, css}))},
+    {1, blobTable({png})},
+    {5, zstdRaw(blobTable({str("streamed one"), str("streamed two")}), false)},
+    {5, zstdRaw(blobTable({str("small"), big}), false)},
+    {0x15, zstdRaw(blobTable({str("ext a"), str("ext bb")}, 8))},
+  };
+  std::vector<Entry> es = {
+    {'C', "A/Page.html", 0, -1, 0, 0}, {'C', "s/style.css", 1, -1, 0, 1}, {'C', "i/pic.png", 2, -1, 1, 0},
+    {'C', "Old_Name", 0, 0}, {'C', "s/one", 0, -1, 2, 0}, {'C', "s/two", 0, -1, 2, 1},
+    {'C', "big/blob", 0, -1, 3, 1}, {'C', "ext/b", 0, -1, 4, 1}, {'W', "mainPage", 0, 0},
+  };
+  es[3].redirectTo = 0; es[8].redirectTo = 0;
+  Open o(writeZim(es, cs, MIMES, 0));
+  T(o.r == nzim::OK);
+  T(o.a.entryCount == es.size() && o.a.clusterCount == cs.size());
+  nzim::Clusters k(4);
+  std::string got;
+  T(readBlob(k, o.a, 0, 0, &got) == nzim::OK && got == asString(page.data(), page.size()));
+  T(readBlob(k, o.a, 0, 1, &got) == nzim::OK && got == "body{color:red}");
+  T(readBlob(k, o.a, 2, 1, &got) == nzim::OK && got == "streamed two");   // streaming path
+  T(readBlob(k, o.a, 2, 0, &got) == nzim::OK && got == "streamed one");   // same slot, already unpacked
+  T(readBlob(k, o.a, 3, 1, &got) == nzim::OK && got.size() == big.size() && memcmp(got.data(), big.data(), big.size()) == 0);
+  T(readBlob(k, o.a, 4, 1, &got) == nzim::OK && got == "ext bb");          // 8-byte offsets
+  uint64_t off = 0, size = 0;
+  T(o.a.rawBlob(1, 0, off, size) == nzim::OK && size == png.size());
+  T(o.a.rawBlob(0, 0, off, size) == nzim::NOT_FOUND);                    // compressed: Clusters' job
+
+  nzim::Answer ans = nzim::resolve(o.a, 3, "C/A/Page.html", "", "");
+  T(ans.kind == nzim::Answer::PACKED && ans.mime == "text/html" && ans.entry.cluster == 0);
+  ans = nzim::resolve(o.a, 3, "C/i/pic.png", "", "");
+  T(ans.kind == nzim::Answer::RAW && ans.rawSize == png.size());
+  ans = nzim::resolve(o.a, 3, "C/Old_Name", "", "?x=1");
+  T(ans.kind == nzim::Answer::REDIRECT && ans.location == "/zimview/3/C/A/Page.html?x=1");
+  ans = nzim::resolve(o.a, 3, "", "", "");
+  T(ans.kind == nzim::Answer::REDIRECT && ans.location == "/zimview/3/C/A/Page.html");
+  ans = nzim::resolve(o.a, 3, "C/nope", "", "");
+  T(ans.kind == nzim::Answer::NOT_FOUND);
+  ans = nzim::resolve(o.a, 3, "A/Page.html", "", "");                    // no namespace: found under C
+  T(ans.kind == nzim::Answer::REDIRECT && ans.location == "/zimview/3/C/A/Page.html");
+
+  // the same archive split in three parts (.zimaa ...), with reads that cross the joins
+  Bytes z = writeZim(es, cs, MIMES, 0);
+  Open split(z, {z.size() / 3, 2 * z.size() / 3});
+  T(split.r == nzim::OK);
+  nzim::Clusters k2(4);
+  T(readBlob(k2, split.a, 3, 1, &got) == nzim::OK && got.size() == big.size());
+  T(readBlob(k2, split.a, 0, 1, &got) == nzim::OK && got == "body{color:red}");
+
+  // where zim-frame.js goes into a page
+  const char *p1 = "<!doctype html><html><head><title>x</title>";
+  T(nzim::frameScriptAt((const uint8_t *)p1, strlen(p1)) == strlen("<!doctype html><html><head>"));
+  const char *p2 = "<html lang=en><body>";
+  T(nzim::frameScriptAt((const uint8_t *)p2, strlen(p2)) == strlen("<html lang=en>"));
+  const char *p3 = "<p>no tags</p>";
+  T(nzim::frameScriptAt((const uint8_t *)p3, strlen(p3)) == 0);
+}
+
+struct Case { const char *name; std::function<void()> run; };
+static std::vector<Case> cases() {
+  return {
+    {"good", goodPaths},
+  };
+}
+
+int main(int argc, char **argv) {
+  nzim::hooks.read = cardRead;
+  nzim::hooks.bigAlloc = bigAlloc;
+  nzim::hooks.bigFree = bigFree;
+  nzim::hooks.largestFree = largestFree;
+  const char *only = nullptr;
+  for (int i = 1; i < argc; i++) {
+    if (!strcmp(argv[i], "--only") && i + 1 < argc) only = argv[++i];
+    else if (!strcmp(argv[i], "--list")) { for (auto &c : cases()) printf("%s\n", c.name); return 0; }
+  }
+  for (auto &c : cases()) {
+    if (only && strcmp(only, c.name)) continue;
+    g_largestFree = (size_t)1 << 40;
+    c.run();
+  }
+  printf("%d passed, %d failed\n", g_pass, g_fail);
+  return g_fail ? 1 : 0;
+}

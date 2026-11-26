@@ -18,8 +18,10 @@
 #ifndef NOMAD_ZIM_CORE_H
 #define NOMAD_ZIM_CORE_H
 
+#include <ctype.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #include <string>
 #include <vector>
