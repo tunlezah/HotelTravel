@@ -584,6 +584,63 @@ static void fuzz(long n, uint64_t seed) {
   printf("mutate: %ld archives, %ld blob reads (%ld OK), seed %llu\n", n, blobs, oks, (unsigned long long)seed);
 }
 
+// --write-vectors DIR: the crafted archives as files, for the on-device test (6.4 §7.2 step 5).
+// Copy DIR/Archive/* to the card's /Archive and DIR/manifest.json to
+// /Archive/.nomad-zim/manifest.json; each archive's entry C/a is the crafted blob.
+// manifest-truncated.json is the same list cut off after an "idx" (the old parser's crash).
+static int writeVectors(const char *dir) {
+  struct V { const char *name; Bytes zim; };
+  Bytes v8 = zstdRaw(words({8, 9}, 4, 1));
+  put32(v8, 5, 64u << 20);
+  std::vector<V> vs = {
+    {"v1-huge-blob-index", oneCluster(words({0xFFFFFFF8u}, 4, 12))},
+    {"v2-stale-bytes", oneCluster(words({8, 4000}, 4, 10))},
+    {"v4-table-past-data", oneCluster(words({0x100}, 4))},
+    {"v5-raw-wrap", oneCluster(words({16, UINT64_MAX}, 8, 8), 0x11)},
+    {"v6-blob-in-table", oneCluster(words({12, 4, 8}, 4, 4))},
+    {"v7-ext-huge-index", oneCluster(words({0xFFFFFFF0u}, 8, 16), 0x15)},
+    {"v8-64mb-frame", writeZim({{'C', "a", 0, -1, 0, 0}}, {{5, v8}}, MIMES)},
+  };
+  // V1/V3/V7 need a blob index no dirent of the archive itself would name: point C/a at it
+  auto setBlob = [](Bytes &z, uint32_t blob) {
+    const uint64_t urlPtr = nzim::u64(z.data() + 32);
+    const uint64_t first = nzim::u64(z.data() + urlPtr);   // C/a sorts first
+    put32(z, first + 12, blob);
+  };
+  setBlob(vs[0].zim, 0x20000000u);
+  setBlob(vs[5].zim, 0x10000000u);
+  setBlob(vs[4].zim, 1);
+  std::string manifest = "{\n  \"version\": 2,\n  \"archives\": [\n";
+  for (size_t i = 0; i < vs.size(); i++) {
+    std::string path = std::string(dir) + "/Archive/" + vs[i].name + ".zim";
+    FILE *f = fopen(path.c_str(), "wb");
+    if (!f) { printf("can't write %s (make %s/Archive first)\n", path.c_str(), dir); return 1; }
+    fwrite(vs[i].zim.data(), 1, vs[i].zim.size(), f);
+    fclose(f);
+    // what the reader makes of its C/a, so the device can be compared with it
+    Open o(vs[i].zim);
+    nzim::Answer a = nzim::resolve(o.a, (int)i, "C/a", "", "");
+    int r = a.kind == nzim::Answer::RAW ? o.a.rawBlob(a.entry.cluster, a.entry.blob, a.rawOff, a.rawSize) : 0;
+    if (a.kind == nzim::Answer::PACKED) { nzim::Clusters k(4); r = readBlob(k, o.a, a.entry.cluster, a.entry.blob); }
+    printf("  %-22s /zimview/%zu/C/a -> %s (%d)\n", vs[i].name, i,
+           r == nzim::OK ? "SERVED (unexpected)" : "refused", r);
+    if (r == nzim::OK) return 1;
+    manifest += std::string(i ? ",\n" : "") + "    {\n      \"idx\": " + std::to_string(i) + ",\n      \"id\": \"" + vs[i].name +
+                "\",\n      \"parts\": [ { \"path\": \"/Archive/" + vs[i].name + ".zim\", \"size\": " +
+                std::to_string(vs[i].zim.size()) + " } ]\n    }";
+  }
+  manifest += "\n  ]\n}\n";
+  const std::string cut = manifest.substr(0, manifest.find("\"idx\"") + 5);
+  for (auto out : {std::make_pair(std::string("/manifest.json"), manifest), std::make_pair(std::string("/manifest-truncated.json"), cut)}) {
+    FILE *f = fopen((std::string(dir) + out.first).c_str(), "wb");
+    if (!f) return 1;
+    fwrite(out.second.data(), 1, out.second.size(), f);
+    fclose(f);
+  }
+  printf("wrote %zu archives, manifest.json and manifest-truncated.json in %s\n", vs.size(), dir);
+  return 0;
+}
+
 struct Case { const char *name; std::function<void()> run; };
 static std::vector<Case> cases() {
   return {
@@ -602,6 +659,7 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--only") && i + 1 < argc) only = argv[++i];
     else if (!strcmp(argv[i], "--list")) { for (auto &c : cases()) printf("%s\n", c.name); return 0; }
+    else if (!strcmp(argv[i], "--write-vectors") && i + 1 < argc) return writeVectors(argv[++i]);
     else if (!strcmp(argv[i], "--mutate") && i + 1 < argc) {
       const long n = atol(argv[++i]);
       const uint64_t seed = i + 1 < argc ? strtoull(argv[++i], nullptr, 10) : 1;

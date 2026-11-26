@@ -4,6 +4,7 @@
 #
 #   tools/zimtest/run.sh                  every case, then --mutate 20000
 #   tools/zimtest/run.sh [--only NAME | --list | --mutate N [SEED]]
+#   tools/zimtest/run.sh --write-vectors DIR     the crafted archives as files, for the device
 #   NOMAD_ZIM_CORE=/path/to/NomadZimCore.h tools/zimtest/run.sh ...   test another copy
 #
 # Needs a C and C++ compiler. The zstd decoder is the firmware's own (src/zstd), built at -O1
