@@ -910,8 +910,13 @@ static_assert(sizeof(NOMAD_DEFAULT_AP_PASSWORD) - 1 >= 8 && sizeof(NOMAD_DEFAULT
 #endif
 static_assert(sizeof(NOMAD_DEFAULT_AP_SSID) - 1 >= 1 && sizeof(NOMAD_DEFAULT_AP_SSID) - 1 <= 32,
               "NOMAD_DEFAULT_AP_SSID must be 1 to 32 bytes (the radio refuses anything else)");
-// the original project's default name: a card still holding it gets NOMAD_DEFAULT_AP_SSID
-static const char *const NOMAD_OLD_DEFAULT_SSID = "Jcorp_Nomad";
+// earlier default names: the original project's, and this fork's before it was called Travel.
+// A card still holding one gets NOMAD_DEFAULT_AP_SSID
+static const char *const NOMAD_OLD_DEFAULT_SSIDS[] = { "Jcorp_Nomad", "Nomad" };
+static bool nomadIsOldDefaultSsid(const String &ssid) {
+  for (const char *old : NOMAD_OLD_DEFAULT_SSIDS) if (ssid == old) return true;
+  return false;
+}
 
 // ---- the hotspot password a new card (or a replaced one) gets (plan 6.1 §4.1, decision 6)
 //
@@ -2191,10 +2196,10 @@ bool loadSettings() {
     settings.wifiSSID = NOMAD_DEFAULT_AP_SSID;
     g_settingsBootNote = "The hotspot name in the settings file was not usable. The default name is in use.";
   }
-  // The original project's default name, so a card still holding it gets this build's default
-  // instead. Only in memory, like the password below: the card keeps its file until the next
-  // settings save, which writes the new name.
-  if (settings.wifiSSID == NOMAD_OLD_DEFAULT_SSID && settings.wifiSSID != NOMAD_DEFAULT_AP_SSID) {
+  // An earlier default name, so a card still holding one gets this build's default instead.
+  // Only in memory, like the password below: the card keeps its file until the next settings
+  // save, which writes the new name.
+  if (nomadIsOldDefaultSsid(settings.wifiSSID) && settings.wifiSSID != NOMAD_DEFAULT_AP_SSID) {
     settings.wifiSSID = NOMAD_DEFAULT_AP_SSID;
     g_settingsBootNote = "The hotspot had the old default name. It is now called " NOMAD_DEFAULT_AP_SSID ".";
   }
@@ -5433,13 +5438,13 @@ void applyRGBSettings() {
     RGB_SetMode(1);  // Rainbow mode
   }
 }
-// mDNS responder: makes http://nomad.local/ work alongside 192.168.4.1. .local only
-// resolves via multicast, so our captive DNS doesn't cover it. Must be restarted
-// whenever the AP interface is torn down.
-const char* MDNS_HOSTNAME = "nomad";
-// nomad.local only works where multicast does (Android has no system mDNS resolver).
-// nomad.lan is a normal name that our DNS responder on :53 answers. Advertise both.
-const char* UNICAST_HOSTNAME = "nomad.lan";
+// mDNS responder: makes http://traveller.local/ (NOMAD_HOST_NAME, NomadBrand.h) work
+// alongside 192.168.4.1. .local only resolves via multicast, so our captive DNS doesn't
+// cover it. Must be restarted whenever the AP interface is torn down.
+const char* MDNS_HOSTNAME = NOMAD_HOST_NAME;
+// <name>.local only works where multicast does (Android has no system mDNS resolver).
+// <name>.lan is a normal name that our DNS responder on :53 answers. Advertise both.
+const char* UNICAST_HOSTNAME = NOMAD_HOST_NAME ".lan";
 
 // MDNS.end() has no "is it running" check, so calling it when the responder never
 // started, or after its netif is gone, panics. Track state ourselves and always stop
@@ -5461,7 +5466,7 @@ void startNomadMDNS() {
     g_mdnsRunning = true;
     Serial.printf("[mDNS] Responder started: http://%s.local/\n", MDNS_HOSTNAME);
   } else {
-    Serial.println("[mDNS] Failed to start responder (nomad.local unavailable; IP access unaffected)");
+    Serial.printf("[mDNS] Failed to start responder (%s.local unavailable; IP access unaffected)\n", MDNS_HOSTNAME);
   }
 }
 
@@ -5506,7 +5511,7 @@ void ensureApDhcpServer(const char *phase) {
 
 // By default the softAP's DHCP hands out an address, netmask and router but no DNS
 // server. dhcps only sends option 6 when OFFER_DNS is set, and the Arduino core only
-// sets it inside WiFi.softAPConfig(). Without it nomad.lan never resolves, our :53
+// sets it inside WiFi.softAPConfig(). Without it traveller.lan never resolves, our :53
 // responder never gets a query and the sign-in popup never appears.
 // Call after the AP is up. dhcps has to be stopped to take an option, which is fine at
 // boot since no client has connected yet.
@@ -5567,7 +5572,7 @@ bool startStationMode() {
           settings.staPersist ? " (auto-reconnect)" : " (until power cycle)");
 
   WiFi.persistent(false);      // our copy lives in Nomad's own NVS (nomadsec): keep the core's copy out of it
-  WiFi.setHostname("nomad");   // the name routers list it under (mDNS answers nomad.local)
+  WiFi.setHostname(NOMAD_HOST_NAME);   // the name routers list it under (mDNS answers <name>.local)
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);        // modem sleep adds latency to every request
   WiFi.setAutoReconnect(true); // ride out router reboots without user action
@@ -7127,7 +7132,7 @@ Serial.println("SD Card initialized successfully!");
 
     server.on("/sdinfo", HTTP_GET, handleSDInfo);
   // Name resolution diagnostics.
-    // "nomad.local doesn't work" has three causes that look the same from a browser:
+    // "traveller.local doesn't work" has three causes that look the same from a browser:
     // the client was never told to ask us (dnsOffered false), it asked and we said no
     // (queries and nxdomain climbing), or it never asks over unicast because .local is
     // mDNS only. dnsQueries tells them apart.

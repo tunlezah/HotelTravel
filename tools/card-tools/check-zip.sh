@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fail if SD_Card_Template/Nomad-Card-Tools.zip is not what build-zip.sh makes from this folder
+# Fail if SD_Card_Template/Travel-Card-Tools.zip is not what build-zip.sh makes from this folder
 # and the card template's assets (plan 6.4 §4.3.1, 6.7 §4.9). CI runs it through run.sh.
 #
 #   tools/card-tools/check-zip.sh [ZIP] [--bytes]

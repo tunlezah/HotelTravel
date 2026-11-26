@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 osm_graph: turn a bounding box of OpenStreetMap data into a compact routing
-graph and a place-search index that Nomad's offline Maps app reads directly.
+graph and a place-search index that Travel's offline Maps app reads directly.
 
 Two products come out of one download:
 
@@ -423,7 +423,7 @@ def build_region_data(bbox, out_dir: Path, log=print) -> dict:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build a Nomad routing graph for a small area from OpenStreetMap.")
+    ap = argparse.ArgumentParser(description="Build a Travel routing graph for a small area from OpenStreetMap.")
     ap.add_argument("--bbox", required=True, help="west,south,east,north")
     ap.add_argument("-o", "--output", required=True, help="region folder to write into")
     args = ap.parse_args()

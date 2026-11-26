@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-import_zim: put ZIM archives onto a Nomad card and build the on-card index.
+import_zim: put ZIM archives onto a Travel card and build the on-card index.
 
 Point it at a .zim file or a folder of them, pick the destination card, and it
 copies each archive into <card>/Archive (splitting anything over FAT32's 4 GB
-limit), then rebuilds the search index Nomad needs to find articles.
+limit), then rebuilds the search index Travel needs to find articles.
 
 The copy, split and index work lives in zim_engine.py (a self-contained port of
 Nomad Manager's archive code) and the bundled zim/ indexer, so it doesn't need
@@ -78,7 +78,7 @@ def run(dest: str | None = None, source: str | None = None, assume_yes: bool = F
         pass
 
     # 3. speed up? then confirm
-    print("\nThey can be sped up while they copy, so Nomad loads them faster for everyone at once.")
+    print("\nThey can be sped up while they copy, so Travel loads them faster for everyone at once.")
     print("Same pages and search, they just take a little more space, and Kiwix still opens them.")
     print("It takes longer than a plain copy (all of Wikipedia takes hours).")
     prepare = True if assume_yes else input("Speed them up? [Y/n] ").strip().lower() not in ("n", "no")
@@ -121,14 +121,14 @@ def run(dest: str | None = None, source: str | None = None, assume_yes: bool = F
     for name, err in failures:
         print(nc.c("31", f"  ✗ {name}: {err}"))
     if not failures:
-        print(nc.c("2", "  Eject the card safely, then pop it back into Nomad."))
+        print(nc.c("2", "  Eject the card safely, then pop it back into Travel."))
         nc.hidden_page_note(dest, "archive", "Archive")
     return 1 if failures else 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Copy ZIM archives onto a Nomad card and build their search.")
+        description="Copy ZIM archives onto a Travel card and build their search.")
     ap.add_argument("source", nargs="?", help="a .zim file, or a folder of .zim files")
     ap.add_argument("-o", "--output", help="where the card is mounted (skips the card picker)")
     ap.add_argument("-y", "--yes", action="store_true", help="don't ask before writing")

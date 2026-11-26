@@ -1064,7 +1064,7 @@ async function wifiConnect() {
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       addConsoleLog(`WiFi Mode: restarting to join "${ssid}"`, 'info');
-      alert(`${NOMAD_NAME} is restarting. Connect this device to "${ssid}", then open http://nomad.local or the address on ${NOMAD_NAME}'s screen.`);
+      alert(`${NOMAD_NAME} is restarting. Connect this device to "${ssid}", then open http://${NOMAD_HOST} or the address on ${NOMAD_NAME}'s screen.`);
       closeWifiModal();
     } else {
       alert("Couldn't switch WiFi Mode: " + (data.error || ('HTTP ' + res.status)));

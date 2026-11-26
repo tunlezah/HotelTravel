@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-map_tiles: download offline map tiles for a region onto a Nomad card.
+map_tiles: download offline map tiles for a region onto a Travel card.
 
 Pick an area (bounding box) and zoom levels, and the tile pyramid is pulled
-into <card>/Maps/<id>/ in the layout Nomad's Maps page reads, manifest
+into <card>/Maps/<id>/ in the layout Travel's Maps page reads, manifest
 included. Before anything downloads it fetches a few sample tiles to estimate
 the total size, shows the tile count per zoom level, and checks the card has
 room.
@@ -387,14 +387,14 @@ def run(dest: str | None = None, name: str | None = None, region_id: str | None 
     elif final_message:
         # suppressed when nomad_route drives this: a routing region is NOT listed
         # on the Maps page, and saying so here would contradict its own sign-off
-        print(nc.c("2", f"  Eject the card safely, and '{name}' will show up on Nomad's Maps page."))
+        print(nc.c("2", f"  Eject the card safely, and '{name}' will show up on Travel's Maps page."))
         nc.hidden_page_note(dest, "maps", "Maps")
     return 2 if ctr.failed else 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Download map tiles for an area onto a Nomad card.")
+        description="Download map tiles for an area onto a Travel card.")
     ap.add_argument("--name", help="area name shown on the Maps page")
     ap.add_argument("--id", dest="region_id", help="folder name under /Maps (default: made from the name)")
     ap.add_argument("--bbox", help="west,south,east,north")

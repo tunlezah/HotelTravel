@@ -526,7 +526,7 @@ def ask_zooms(sel: list[str] | None = None, z_min: int = 6,
     print(nc.c("2", "  main roads, level 14 shows every street. Each level past 12 is about"))
     print(nc.c("2", "  four times as many tiles as the one below it, so this decides most"))
     print(nc.c("2", "  of the map's size."))
-    print(nc.c("2", "  You can still zoom in past the last level on Nomad. The picture just"))
+    print(nc.c("2", "  You can still zoom in past the last level on Travel. The picture just"))
     print(nc.c("2", "  gets softer. Directions aren't affected because the road data is kept"))
     print(nc.c("2", "  separate from the picture."))
 
@@ -552,7 +552,7 @@ def ask_zooms(sel: list[str] | None = None, z_min: int = 6,
             print(nc.c("1;31", "  Levels go from 0 to 16, and the first number can't be bigger than the second."))
             continue
         if hi > 15:
-            print(nc.c("1;33", "  Heads up: past 15 the tile count gets huge, and Nomad can already"))
+            print(nc.c("1;33", "  Heads up: past 15 the tile count gets huge, and Travel can already"))
             print(nc.c("1;33", "  zoom in further than what you downloaded."))
         return lo, hi
 

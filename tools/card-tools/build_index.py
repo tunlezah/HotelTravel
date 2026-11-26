@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-build_index: regenerate the browse index Nomad reads from a card.
+build_index: regenerate the browse index Travel reads from a card.
 
-Nomad can't scan a big SD card fast on the device, so it reads pre-built NDJSON
+Travel can't scan a big SD card fast on the device, so it reads pre-built NDJSON
 index files from /.system-index instead. Run this whenever you add or remove
 media. Nothing is deleted from your card.
 
@@ -297,7 +297,7 @@ def run(dest: str | None = None) -> int:
                         if (root_path if b == "/" else root_path / b.lstrip('/')).exists()])
     print(nc.c("1", f"\nDone: {total_items:,} item(s) in {buckets_done} folder(s), "
                     f"took {elapsed:.1f}s"))
-    print(nc.c("2", "  Eject the card safely. Nomad picks up the changes next time it starts."))
+    print(nc.c("2", "  Eject the card safely. Travel picks up the changes next time it starts."))
     return 0
 
 
@@ -312,14 +312,14 @@ def _remove_legacy_media_json(root_path: Path) -> None:
         return
     try:
         legacy.unlink()
-        print(nc.c("2", "\n  Removed an old media.json (it made Nomad scan the whole card at every start)"))
+        print(nc.c("2", "\n  Removed an old media.json (it made Travel scan the whole card at every start)"))
     except OSError as e:
         print(nc.c("31", f"\n  Couldn't remove the old media.json: {e}"))
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Rebuild the media index on a Nomad card. This is the list Nomad uses to show your stuff. Nothing on the card gets deleted.")
+        description="Rebuild the media index on a Travel card. This is the list Travel uses to show your stuff. Nothing on the card gets deleted.")
     ap.add_argument("card", nargs="?", help="where the card is mounted (skips the card picker)")
     args = ap.parse_args()
     return run(dest=args.card)

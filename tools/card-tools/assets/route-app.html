@@ -9,7 +9,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
-<title>Nomad • Map</title>
+<title>Travel • Map</title>
 <link rel="icon" href="/favicon.ico" type="image/x-icon">
 <link rel="stylesheet" href="/master.css">
 <link rel="stylesheet" href="/assets/leaflet/leaflet.css">
@@ -264,7 +264,7 @@
       <p style="margin:.6rem 0 .2rem;font-size:.92rem"><b>To turn GPS on in Chrome</b> (Android or desktop), allow this address once:</p>
       <ol>
         <li>Open a new tab and go to <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code></li>
-        <li>Enter <code id="gpsOrigin">http://nomad.local</code> in the box</li>
+        <li>Enter <code id="gpsOrigin">http://traveller.local</code> in the box</li>
         <li>Set it to <b>Enabled</b> and tap <b>Relaunch</b></li>
         <li>Come back and press the ◎ button again</li>
       </ol>
@@ -1057,7 +1057,7 @@ async function boot(){
   try{
     $('loadBar').style.width='8%';
     manifest=await (await fetchRetry('./manifest.json',6,'Loading map')).json();
-    document.title='Nomad • '+(manifest.name||'Map'); $('regionName').textContent=manifest.name||'Map';
+    document.title='Travel • '+(manifest.name||'Map'); $('regionName').textContent=manifest.name||'Map';
     $('gpsOrigin').textContent=location.origin;
     const [w,s,e,n]=manifest.bounds; const bounds=L.latLngBounds([s,w],[n,e]);
     map=L.map('map',{zoomControl:false,maxBounds:bounds.pad(0.25)});

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-nomad_route: build a full offline routing region for a Nomad card.
+nomad_route: build a full offline routing region for a Travel card.
 
 One region, one folder under /Maps/<id>/, three parts stitched together:
 
@@ -13,7 +13,7 @@ One region, one folder under /Maps/<id>/, three parts stitched together:
 
 Pick an area and zoom levels once. Tiles and road data are pulled for the same
 box so the picture and the routing always agree. The result opens from
-/Maps/<id>/index.html on Nomad (it isn't in the Maps page list).
+/Maps/<id>/index.html on Travel (it isn't in the Maps page list).
 
     ./nomad_route.py                         # interactive
     ./nomad_route.py --name "Pittsburgh" --bbox -80.10,40.36,-79.86,40.50 \
@@ -45,7 +45,7 @@ def run(dest: str | None = None, name: str | None = None, region_id: str | None 
         work_dir=None) -> int:
     nc.banner("Build a routing map")
     print("This builds an offline map for the areas you pick. You get the map itself plus")
-    print("the roads and a place search, so Nomad can give turn by turn directions with")
+    print("the roads and a place search, so Travel can give turn by turn directions with")
     print("no internet at all.")
     print(nc.c("2", "\nIt runs in three steps and tells you the size before it starts."))
     print(nc.c("2", "You can stop it at any point. Run it again and it picks up where it left off.\n"))
@@ -252,15 +252,15 @@ def run(dest: str | None = None, name: str | None = None, region_id: str | None 
     # show up in the region list. Without this line it looks like the build failed.
     print(nc.c("1;33", "  Maps with directions don't show up in the Maps page list yet."))
     print(nc.c("2", "  Open it straight from:"))
-    print(nc.c("2", f"    http://192.168.4.1/Maps/{region_id}/index.html   (on Nomad's own Wi-Fi)"))
-    print(nc.c("2", f"    http://nomad.local/Maps/{region_id}/index.html   (in WiFi Mode)"))
+    print(nc.c("2", f"    http://192.168.4.1/Maps/{region_id}/index.html   (on Travel's own Wi-Fi)"))
+    print(nc.c("2", f"    http://traveller.local/Maps/{region_id}/index.html   (in WiFi Mode)"))
     print(nc.c("2", "  Tap a start and an end, or search, to get directions."))
     return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Build an offline map with turn by turn directions onto a Nomad card.")
+        description="Build an offline map with turn by turn directions onto a Travel card.")
     ap.add_argument("--name", help="map name shown on the Maps page")
     ap.add_argument("--id", dest="region_id", help="folder name under /Maps")
     ap.add_argument("--bbox", help="west,south,east,north")

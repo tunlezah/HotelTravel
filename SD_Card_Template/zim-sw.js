@@ -113,7 +113,7 @@ async function serve(u, request) {
     return withRange(isPage ? withFrameScript(content.data) : content.data, type, request, isPage);
   } catch (err) {
     return new Response(page('Couldn\'t read this from the archive',
-      'Nomad may be busy or out of range. Go back and try again. (' + esc(String(err && err.message || err)) + ')'),
+      'Travel may be busy or out of range. Go back and try again. (' + esc(String(err && err.message || err)) + ')'),
       { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   }
 }

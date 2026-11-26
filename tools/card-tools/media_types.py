@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-media_types: what every Nomad card folder accepts, in one place.
+media_types: what every Travel card folder accepts, in one place.
 
 Each page on the device decides for itself what it will show, using a fixed list
 of file extensions and a fixed depth it reads to. Those rules aren't written

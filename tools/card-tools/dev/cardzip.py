@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, stage or check SD_Card_Template/Nomad-Card-Tools.zip from tools/card-tools/ (plan 6.4 §4.3.1).
+"""Build, stage or check SD_Card_Template/Travel-Card-Tools.zip from tools/card-tools/ (plan 6.4 §4.3.1).
 
     python3 -I tools/card-tools/dev/cardzip.py build [--out FILE]   write the zip (default: the template's)
     python3 -I tools/card-tools/dev/cardzip.py stage DIR            the same files as a folder, to run or test
@@ -8,7 +8,7 @@
 build-zip.sh and check-zip.sh beside the tools are the usual way in. This file only uses the
 standard library, so it runs with python3 -I and nothing installed.
 
-What goes in the zip, under one Nomad-Card-Tools/ folder:
+What goes in the zip, under one Travel-Card-Tools/ folder:
   - every file git tracks under tools/card-tools/, with the working tree's bytes, except the
     repo-only ones (this dev/ folder, tests/, the build, check and test scripts, .gitignore)
   - zim/nomad-zim.js and zim/fzstd.min.js, copied from SD_Card_Template/assets/, so the card's
@@ -45,9 +45,9 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)                        # tools/card-tools
 REPO = os.path.dirname(os.path.dirname(TOOLS))       # the repo root
-TEMPLATE_ZIP = os.path.join(REPO, "SD_Card_Template", "Nomad-Card-Tools.zip")
+TEMPLATE_ZIP = os.path.join(REPO, "SD_Card_Template", "Travel-Card-Tools.zip")
 ASSETS = os.path.join(REPO, "SD_Card_Template", "assets")
-PREFIX = "Nomad-Card-Tools/"
+PREFIX = "Travel-Card-Tools/"
 
 # Files in tools/card-tools/ that serve the repo, not the person running the tools.
 REPO_ONLY_DIRS = ("dev/", "tests/")
