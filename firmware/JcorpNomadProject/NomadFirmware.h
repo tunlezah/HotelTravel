@@ -86,6 +86,8 @@ static const size_t FW_KEY_COUNT = FW_KEYS_LISTED;
 #endif
 
 bool checkAdminAuth(AsyncWebServerRequest *request);
+bool checkAdminConfirmed(AsyncWebServerRequest *request);   // the password typed again recently (NomadAuth.h)
+void nomadSendConfirm(AsyncWebServerRequest *request);
 extern bool g_staMode;
 extern volatile bool g_fwPausingMedia;
 
@@ -495,6 +497,7 @@ static void nomadFirmwareRegister(AsyncWebServer &server) {
 
   server.on("/api/firmware/begin", HTTP_POST, [](AsyncWebServerRequest *r) {
     if (!checkAdminAuth(r)) { r->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
+    if (!checkAdminConfirmed(r)) { nomadSendConfirm(r); return; }
     const uint32_t size = r->hasParam("size") ? r->getParam("size")->value().toInt() : 0;
     const bool older = r->hasParam("older") && r->getParam("older")->value() == "1";
     if (xSemaphoreTake(g_fwMx, pdMS_TO_TICKS(500)) != pdTRUE) { r->send(503, "application/json", "{\"error\":\"busy\"}"); return; }
@@ -537,6 +540,7 @@ static void nomadFirmwareRegister(AsyncWebServer &server) {
 
   server.on("/api/firmware/pull", HTTP_POST, [](AsyncWebServerRequest *r) {
     if (!checkAdminAuth(r)) { r->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
+    if (!checkAdminConfirmed(r)) { nomadSendConfirm(r); return; }
     // no key: whatever came down would be refused at the end, so don't pause media and go
     // online for it
     if (FW_KEY_COUNT == 0) { r->send(409, "application/json", String("{\"error\":\"") + FW_NO_KEY_MSG + "\"}"); return; }
@@ -568,7 +572,13 @@ static void nomadFirmwareRegister(AsyncWebServer &server) {
 
   server.on("/api/firmware/apply", HTTP_POST, [](AsyncWebServerRequest *r) {
     if (!checkAdminAuth(r)) { r->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
+    if (!checkAdminConfirmed(r)) { nomadSendConfirm(r); return; }
     if (g_fw.state != FW_READY || !g_fw.part) { r->send(409, "application/json", "{\"error\":\"Nothing checked and ready\"}"); return; }
+    // the version the page showed the admin: a different build checked since then isn't applied
+    if (r->hasParam("version") && r->getParam("version")->value() != g_fw.version) {
+      r->send(409, "application/json", "{\"error\":\"A different firmware is ready now. Check it again.\"}");
+      return;
+    }
     esp_err_t e = esp_ota_set_boot_partition(g_fw.part);
     if (e != ESP_OK) { r->send(500, "application/json", String("{\"error\":\"") + esp_err_to_name(e) + "\"}"); return; }
     Preferences p;

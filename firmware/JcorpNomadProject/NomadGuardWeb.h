@@ -2,7 +2,7 @@
 // NomadGuardWeb: NomadGuard's rules applied to the web server.
 //
 // Identical on every firmware line, like NomadGuard.h. The sketch calls
-// installNomadGuard() once, before server.begin(), with four hooks into its own state.
+// installNomadGuard() once, before server.begin(), with five hooks into its own state.
 //
 // It runs as server middleware so no route gets missed. ESPAsyncWebServer calls it for
 // every request (registered routes, serveStatic mounts and the onNotFound catch-all)
@@ -20,15 +20,27 @@ struct NomadGuardHooks {
   bool (*passwordSet)();                            // an admin can be told apart from a visitor
   bool (*visitorPageOn)(const char *page);          // the admin's switch for one visitor page
   bool (*staMode)();                                // joined to a home network
+  // the admin typed the password in the last few minutes (checkAdminConfirmed). nullptr:
+  // treated as confirmed, so a firmware line without the re-check builds unchanged
+  bool (*isConfirmed)(AsyncWebServerRequest *request);
 };
 
-static NomadGuardHooks g_nomadGuardHooks = { nullptr, nullptr, nullptr, nullptr };
+static NomadGuardHooks g_nomadGuardHooks = { nullptr, nullptr, nullptr, nullptr, nullptr };
 
 static inline bool nomadGuardIsAdmin(AsyncWebServerRequest *r) {
   return g_nomadGuardHooks.isAdmin ? g_nomadGuardHooks.isAdmin(r) : false;
 }
 static inline bool nomadGuardPasswordSet() {
   return g_nomadGuardHooks.passwordSet ? g_nomadGuardHooks.passwordSet() : false;
+}
+static inline bool nomadGuardConfirmed(AsyncWebServerRequest *r) {
+  return g_nomadGuardHooks.isConfirmed ? g_nomadGuardHooks.isConfirmed(r) : true;
+}
+static inline void nomadGuardSendConfirm(AsyncWebServerRequest *r) {
+  AsyncWebServerResponse *res = r->beginResponse(403, "application/json", "{\"error\":\"Confirm your password\",\"confirm\":true}");
+  if (!res) { r->send(403); return; }
+  res->addHeader("Cache-Control", "no-store");
+  r->send(res);
 }
 static inline bool nomadGuardStaMode() {
   return g_nomadGuardHooks.staMode ? g_nomadGuardHooks.staMode() : false;
@@ -132,6 +144,8 @@ static inline void nomadGuardMiddleware(AsyncWebServerRequest *request, ArMiddle
           nomadGuardSend(request, nomadWriteStatus(verdict), nomadWriteMessage(verdict));
           return;
         }
+        // the pages' own code and the root's layout: the password again, recently
+        if (nomadWriteNeedsConfirm(v) && !nomadGuardConfirmed(request)) { nomadGuardSendConfirm(request); return; }
       }
       break;
     }
@@ -149,7 +163,11 @@ static inline bool nomadUploadAllowed(AsyncWebServerRequest *request, const Stri
     return false;
   }
   const NomadWriteVerdict v = nomadGuardDecide(fullPath, NV_CREATE, nomadGuardIsAdmin(request));
-  if (v == NW_OK) return true;
+  if (v == NW_OK) {
+    if (!nomadWriteNeedsConfirm(fullPath) || nomadGuardConfirmed(request)) return true;
+    nomadGuardSendConfirm(request);   // /upload-status asks first, so no byte is sent for nothing
+    return false;
+  }
   nomadGuardSend(request, nomadWriteStatus(v), nomadWriteMessage(v));
   return false;
 }

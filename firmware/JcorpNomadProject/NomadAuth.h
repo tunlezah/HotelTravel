@@ -28,6 +28,10 @@
 //   POST /auth/logout     body={"all":true} signs every device out
 //   GET  /auth/sessions   {"signedIn":n,"kept":n,"cookie":true,"me":{"kept","confirmed"}}  (admin)
 //   POST /auth/password   body={"salt","iter","key"} | {"password"}  (admin; it can't be removed)
+//   POST /auth/confirm    body={"nonce","proof"} | {"password"}  the password again (admin)
+// Changes that outlast the visit (the interface, the firmware, the password, who can join the
+// WiFi, the pages' own files) also need the password typed in the last few minutes:
+// checkAdminConfirmed(), answered 403 {"confirm":true} so the page can ask and try again.
 #pragma once
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -352,6 +356,35 @@ bool checkAdminAuth(AsyncWebServerRequest *request) {
   return authFindSession(request) >= 0;
 }
 
+// The changes that would outlast this visit need the password typed in the last
+// AUTH_CONFIRM_MS, not just a session; each one in that time slides the window on, never past
+// AUTH_CONFIRM_CAP_MS from the typing. Sessions made for pages from before this release
+// (X-Admin-Token, no cookie) are not asked: those pages can't answer, and could then never
+// install the update that can.
+bool checkAdminConfirmed(AsyncWebServerRequest *request) {
+  const int i = authFindSession(request);
+  if (i < 0) return false;
+  bool ok;
+  portENTER_CRITICAL(&g_authMux);
+  AuthSession &s = g_authSessions[i];
+  const uint32_t now = millis();
+  ok = !s.cookie || (s.confirmUntil && (int32_t)(s.confirmUntil - now) > 0);
+  if (ok && s.cookie) {
+    const uint32_t cap = s.confirmAt + AUTH_CONFIRM_CAP_MS, next = now + AUTH_CONFIRM_MS;
+    s.confirmUntil = ((int32_t)(cap - next) < 0 ? cap : next) | 1;
+  }
+  portEXIT_CRITICAL(&g_authMux);
+  return ok;
+}
+// The answer when it is needed: the page asks for the password (NomadAdmin.confirm) and
+// sends the request again.
+void nomadSendConfirm(AsyncWebServerRequest *request) {
+  AsyncWebServerResponse *r = request->beginResponse(403, "application/json", "{\"error\":\"Confirm your password\",\"confirm\":true}");
+  if (!r) { request->send(403); return; }
+  r->addHeader("Cache-Control", "no-store");
+  request->send(r);
+}
+
 // a password typed on an older page (the plain path): the page's rules can't be trusted to
 // have run there, so the basic ones are checked here (string compares only)
 static const char *authPlainProblem(const String &pw) {
@@ -429,6 +462,31 @@ static void authSendClear(AsyncWebServerRequest *request, int code, const String
   if (!r) { request->send(code); return; }
   r->addHeader("Cache-Control", "no-store");
   r->addHeader("Set-Cookie", "nomad_admin=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+  request->send(r);
+}
+
+// A challenge answer: a nonce from /auth/challenge (good once, for a minute) and
+// HMAC-SHA256(key, nonce), checked against a v2 record. One hardware HMAC.
+static bool authProofOk(JsonDocument &d, const AuthRecord &r) {
+  if (!d["proof"].is<const char *>() || !d["nonce"].is<const char *>()) return false;
+  uint8_t n[16], proof[32], want[32];
+  if (!authUnhex(String((const char *)d["nonce"]), n, 16) || !authUnhex(String((const char *)d["proof"]), proof, 32)) return false;
+  bool fresh = false;
+  portENTER_CRITICAL(&g_authMux);
+  for (auto &x : g_authNonces) {
+    if (x.used && millis() - x.at <= AUTH_NONCE_MS && authSame(x.n, n, 16)) { x.used = false; fresh = true; break; }   // good once
+  }
+  portEXIT_CRITICAL(&g_authMux);
+  if (!fresh) return false;
+  mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), r.key, 32, n, 16, want);
+  return authSame(proof, want, 32);
+}
+static void authSendWait(AsyncWebServerRequest *request, uint32_t waitMs) {
+  AsyncWebServerResponse *r = request->beginResponse(429, "application/json",
+      "{\"error\":\"Too many wrong passwords\",\"wait\":" + String((waitMs + 999) / 1000) + "}");
+  if (!r) { request->send(429); return; }
+  r->addHeader("Retry-After", String((waitMs + 999) / 1000));
+  r->addHeader("Cache-Control", "no-store");
   request->send(r);
 }
 
@@ -538,31 +596,13 @@ void nomadAuthRegister(AsyncWebServer &server) {
     const uint32_t whoKey = who;
 #endif
     const uint32_t waitMs = nomadLoginWaitMs(whoKey);
-    if (waitMs) {
-      AsyncWebServerResponse *r = request->beginResponse(429, "application/json",
-          "{\"error\":\"Too many wrong passwords\",\"wait\":" + String((waitMs + 999) / 1000) + "}");
-      if (r) { r->addHeader("Retry-After", String((waitMs + 999) / 1000)); request->send(r); }
-      else request->send(429);
-      return;
-    }
+    if (waitMs) { authSendWait(request, waitMs); return; }
     bool ok = false, upgrade = false;
     String plain;
     AuthRecord r;
     const bool v2 = authParse(settings.adminPassword, r);
     if (d["proof"].is<const char *>() && d["nonce"].is<const char *>() && v2) {
-      uint8_t n[16], proof[32], want[32];
-      if (authUnhex(String((const char *)d["nonce"]), n, 16) && authUnhex(String((const char *)d["proof"]), proof, 32)) {
-        bool fresh = false;
-        portENTER_CRITICAL(&g_authMux);
-        for (auto &x : g_authNonces) {
-          if (x.used && millis() - x.at <= AUTH_NONCE_MS && authSame(x.n, n, 16)) { x.used = false; fresh = true; break; }   // good once
-        }
-        portEXIT_CRITICAL(&g_authMux);
-        if (fresh) {
-          mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), r.key, 32, n, 16, want);
-          ok = authSame(proof, want, 32);
-        }
-      }
+      ok = authProofOk(d, r);
     } else {
       // the password as typed: a card still holding the old form, or an older page ("hash")
       plain = String((const char *)(d["password"] | (d["hash"] | "")));
@@ -620,8 +660,35 @@ void nomadAuthRegister(AsyncWebServer &server) {
                                ",\"cookie\":true,\"me\":{\"kept\":" + (meKept ? "true" : "false") + ",\"confirmed\":" + String(confirmLeft) + "}}");
   });
 
+  // The password again, for checkAdminConfirmed: the same challenge as signing in, on a
+  // signed-in session, throttled like a sign-in (a wrong answer counts as a wrong guess).
+  server.on("/auth/confirm", HTTP_POST, [](AsyncWebServerRequest *request) {
+    const int me = authFindSession(request);
+    if (me < 0) { authSend(request, 401, "{\"error\":\"Unauthorized\"}"); return; }
+    JsonDocument d;
+    if (!authBody(request, d)) { authSend(request, 400, "{\"error\":\"Missing body\"}"); return; }
+    const uint32_t who = authWho(request);
+    const uint32_t waitMs = nomadLoginWaitMs(who);
+    if (waitMs) { authSendWait(request, waitMs); return; }
+    AuthRecord r;
+    bool ok;
+    if (authParse(settings.adminPassword, r)) ok = authProofOk(d, r);
+    else {
+      const String pw = String((const char *)(d["password"] | ""));
+      ok = pw.length() && authPlainMatches(pw);
+    }
+    nomadLoginResult(who, ok);
+    if (!ok) { authSend(request, 401, "{\"error\":\"Wrong password\",\"confirm\":true}"); return; }
+    portENTER_CRITICAL(&g_authMux);
+    AuthSession &s = g_authSessions[me];
+    if (s.used) { s.confirmAt = millis(); s.confirmUntil = (s.confirmAt + AUTH_CONFIRM_MS) | 1; }
+    portEXIT_CRITICAL(&g_authMux);
+    authSend(request, 200, "{\"ok\":true,\"for\":" + String(AUTH_CONFIRM_MS / 1000) + "}");
+  });
+
   server.on("/auth/password", HTTP_POST, [](AsyncWebServerRequest *request) {
     if (!checkAdminAuth(request)) { authSend(request, 401, "{\"error\":\"Unauthorized\"}"); return; }
+    if (!checkAdminConfirmed(request)) { nomadSendConfirm(request); return; }
     JsonDocument d;
     if (!authBody(request, d)) { authSend(request, 400, "{\"error\":\"Missing body\"}"); return; }
     if (d["disable"] | false) {      // a unit without an admin password has no admin at all

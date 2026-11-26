@@ -296,6 +296,25 @@ int main() {
     T(nomadUiUploadsOff(true, 0, true, false, nullptr));             // no reset pointer
   }
 
+  // --- what needs the password typed again (plan 6.3 §4.5): the pages' code, the root's layout
+  T(nomadWriteNeedsConfirm("/admin.js"));
+  T(nomadWriteNeedsConfirm("/assets/x.css"));
+  T(nomadWriteNeedsConfirm("/Games/new.html"));
+  T(nomadWriteNeedsConfirm("/Files/x.svg"));
+  T(nomadWriteNeedsConfirm("/ADMIN~1.JS"));
+  T(nomadWriteNeedsConfirm("/Movies"));
+  T(nomadWriteNeedsConfirm("/menu.html"));
+  T(nomadWriteNeedsConfirm("/EmulatorJS/data/loader.js"));
+  T(!nomadWriteNeedsConfirm("/.system-theme.json"));      // themes and the UI config: no prompt
+  T(!nomadWriteNeedsConfirm("/.system-ui.json"));
+  T(!nomadWriteNeedsConfirm("/Files/a.pdf"));
+  T(!nomadWriteNeedsConfirm("/Movies/Film.mp4"));
+  T(!nomadWriteNeedsConfirm("/.chat/x"));
+  T(!nomadWriteNeedsConfirm("/.whiteboard"));
+  T(!nomadWriteNeedsConfirm("/config/settings.json"));    // never writable at all: nothing to confirm
+  T(!nomadWriteNeedsConfirm("/"));
+  T(!nomadWriteNeedsConfirm("/Files/../admin.js"));       // refused as malformed first
+
   // --- routes are matched the way the library matches them
   T(nomadRouteMatches("/delete", "/delete"));
   T(nomadRouteMatches("/delete/", "/delete"));

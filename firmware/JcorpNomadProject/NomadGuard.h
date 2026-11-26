@@ -386,6 +386,18 @@ static inline NomadWriteVerdict nomadWriteVerdict(const String &raw, NomadWriteV
   return nameOk ? NW_OK : NW_TYPE;
 }
 
+// A write a signed-in admin may make, but only with the password typed in the last few minutes
+// (plan 6.3 §4.5): what the pages load code from or a browser would run (the interface,
+// .html/.js/.svg anywhere, /Games included), anything that might be an 8.3 alias of one, and
+// the card's root layout. The theme and the UI config (/.system-*) stay prompt-free, as do
+// media and documents.
+static inline bool nomadWriteNeedsConfirm(const String &raw) {
+  if (!isCleanWritePath(raw) || isSystemPath(raw) || nomadReadBlocked(raw)) return false;
+  const String c = canonicalPath(raw);
+  if (c == "/") return false;
+  return hasShortNameAlias(raw) || isInterfacePath(raw) || isActiveContent(raw) || (isRootEntry(raw) && !(c == "/.whiteboard"));
+}
+
 static inline int nomadWriteStatus(NomadWriteVerdict v) {
   switch (v) {
     case NW_OK:         return 200;

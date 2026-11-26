@@ -163,7 +163,7 @@ static void nomadStageDrop(AsyncWebServerRequest *r, bool removeFile) {
 
 static void nomadStageBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
   if (index == 0) {
-    if (!checkAdminAuth(request)) return;                          // answered in the request handler
+    if (!checkAdminAuth(request) || !checkAdminConfirmed(request)) return;   // answered in the request handler
     const String path = request->hasParam("path") ? request->getParam("path")->value() : "";
     const String sha = request->hasParam("sha256") ? request->getParam("sha256")->value() : "";
     const size_t size = request->hasParam("size") ? (size_t)request->getParam("size")->value().toInt() : 0;
@@ -202,6 +202,8 @@ static void nomadStageBody(AsyncWebServerRequest *request, uint8_t *data, size_t
 
 static void nomadStageDone(AsyncWebServerRequest *request) {
   if (!checkAdminAuth(request)) { request->send(401, "application/json", "{\"error\":\"admin\"}"); return; }
+  // until 6.6 checks a signed manifest here, staging the interface needs the password again
+  if (!checkAdminConfirmed(request)) { nomadStageDrop(request, true); nomadSendConfirm(request); return; }
   auto it = g_updStaging.find(request);
   if (it == g_updStaging.end()) {
     // An empty file has no body, so nomadStageBody never ran for it (the map fonts carry
@@ -406,6 +408,7 @@ static void nomadUpdateRegister(AsyncWebServer &server) {
 
   server.on("/api/update/commit", HTTP_POST, [](AsyncWebServerRequest *r) {
     if (!checkAdminAuth(r)) { r->send(401, "application/json", "{\"error\":\"admin\"}"); return; }
+    if (!checkAdminConfirmed(r)) { nomadSendConfirm(r); return; }
     int ok = 0;
     String failed;
     // nothing has been replaced yet, so a busy card is "ask again", not a failed update

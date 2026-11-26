@@ -7836,6 +7836,12 @@ server.on("/settings", HTTP_POST, [](AsyncWebServerRequest *request){
     request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
     return;
   }
+  // who can join the WiFi, and the admin password: the password typed again recently (6.3)
+  if ((doc.containsKey("adminPassword") || doc.containsKey("wifiSSID") || doc.containsKey("wifiPassword") ||
+       doc.containsKey("wifiOpen")) && !checkAdminConfirmed(request)) {
+    nomadSendConfirm(request);
+    return;
+  }
   // a new hotspot password that is published or the network's own name is refused before
   // anything is applied (plan 6.1 §4.1)
   if (doc.containsKey("wifiPassword")) {
@@ -7933,6 +7939,8 @@ server.on("/api/wifi-mode", HTTP_GET, [](AsyncWebServerRequest *request){
 // the restart is deferred to loop() so the response gets out and the write lands.
 server.on("/api/wifi-mode", HTTP_POST, [](AsyncWebServerRequest *request){
   if (!checkAdminAuth(request)) { request->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
+  // which network Nomad joins, and so who can reach it: the password typed again recently
+  if (!checkAdminConfirmed(request)) { nomadSendConfirm(request); return; }
   if (!request->hasParam("body", true)) {
     request->send(400, "application/json", "{\"error\":\"Missing body\"}");
     return;
@@ -8663,6 +8671,7 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
     // the switches bind visitors only: a signed-in admin may write anywhere but /config
     [](const char *page) { return visitorPageOn(page); },
     []() { return g_staMode; },
+    [](AsyncWebServerRequest *request) { return checkAdminConfirmed(request); },
   });
   // With the card gone every card request would wait out its lock timeout on the network
   // task. They are answered at once, in a form the pages and players retry on.
