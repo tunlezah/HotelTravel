@@ -422,12 +422,42 @@ static void v10() {
   T(parts("{\"archives\":[{\"idx\":0,\"parts\":[{\"path\":\"/Archive/" + std::string(240, 'a') + ".zim\"}]}]}", 0).size() == 1);
 }
 
+// V11: mime strings from the archive, made safe for a header and classified
+static void v11() {
+  using nzim::cleanMime; using nzim::mimeKind;
+  const std::string OCT = "application/octet-stream";
+  T(cleanMime("TEXT/HTML") == "text/html" && mimeKind(cleanMime("TEXT/HTML")) == nzim::MK_PAGE);
+  T(cleanMime("text/html; charset=UTF-8") == "text/html; charset=UTF-8");    // parameters keep their case
+  T(mimeKind(cleanMime("text/html; charset=UTF-8")) == nzim::MK_PAGE);
+  T(mimeKind(cleanMime(" Application/XHTML+xml ;q=1")) == nzim::MK_PAGE);
+  T(cleanMime("text/html\r\nSet-Cookie: a=b") == OCT && mimeKind(cleanMime("text/html\r\nSet-Cookie: a=b")) == nzim::MK_OTHER);
+  T(cleanMime("text/html\nRefresh: 0") == OCT);
+  T(cleanMime(std::string(200, 'a').c_str()) == OCT);
+  T(cleanMime(("text/" + std::string(122, 'a')).c_str()).size() == 127);   // 127: kept
+  T(cleanMime(("text/" + std::string(123, 'a')).c_str()) == OCT);           // 128: not
+  T(cleanMime("text/h\xe9ml") == OCT);                                     // non-ASCII
+  T(cleanMime("texthtml") == OCT && cleanMime("") == OCT && cleanMime(nullptr) == OCT);
+  T(cleanMime("text;/html") == OCT);                                       // the '/' must be in the type
+  T(mimeKind(cleanMime("image/svg+xml")) == nzim::MK_DOC);
+  T(mimeKind(cleanMime("application/pdf")) == nzim::MK_PDF);
+  T(mimeKind(cleanMime("image/png")) == nzim::MK_OTHER);
+  T(mimeKind(cleanMime("text/htmlx")) == nzim::MK_OTHER);
+  // and through resolve(): what reaches the header is the cleaned one
+  std::vector<std::string> mimes = {"text/html\r\nSet-Cookie: x=1", "TEXT/HTML"};
+  std::vector<Cluster> cs = {{5, zstdRaw(blobTable({str("<html>"), str("<p>")}))}};
+  std::vector<Entry> es = {{'C', "evil", 0, -1, 0, 0}, {'C', "loud", 1, -1, 0, 1}};
+  Open o(writeZim(es, cs, mimes));
+  T(nzim::resolve(o.a, 0, "C/evil", "", "").mime == OCT);
+  nzim::Answer a = nzim::resolve(o.a, 0, "C/loud", "", "");
+  T(a.mime == "text/html" && mimeKind(a.mime) == nzim::MK_PAGE);
+}
+
 struct Case { const char *name; std::function<void()> run; };
 static std::vector<Case> cases() {
   return {
     {"good", goodPaths},
     {"V1", v1}, {"V2", v2}, {"V3", v3}, {"V4", v4}, {"V5", v5}, {"V6", v6},
-    {"V7", v7}, {"V8", v8}, {"V9", v9}, {"V10", v10}, {"V12", v12},
+    {"V7", v7}, {"V8", v8}, {"V9", v9}, {"V10", v10}, {"V11", v11}, {"V12", v12},
   };
 }
 

@@ -698,10 +698,50 @@ inline std::string urlEncodePath(const std::string &s) {
   return o;
 }
 
+// ---------------------------------------------------------------- mime types
+
+// A mime type from the archive, made safe to put in a header. It goes out as Content-Type, and
+// the web library writes header values as they are, so a crafted archive's "text/html\r\nX: y"
+// would add headers of its own (or, with a blank line, start the body early). Kept only if it
+// is 1..127 printable ASCII bytes with a '/' in the type; the type (before ';') is lower-cased,
+// parameters are left as they are. Anything else goes out as plain bytes.
+inline std::string cleanMime(const char *m) {
+  static const char *const OCTET = "application/octet-stream";
+  if (!m) return OCTET;
+  const size_t n = strlen(m);
+  if (n == 0 || n > 127) return OCTET;
+  std::string o(m, n);
+  bool inType = true, slash = false;
+  for (auto &c : o) {
+    const unsigned char u = (unsigned char)c;
+    if (u < 0x20 || u > 0x7E) return OCTET;
+    if (c == ';') inType = false;
+    if (inType) { c = (char)tolower(u); if (c == '/') slash = true; }
+  }
+  return slash ? o : OCTET;
+}
+
+// what a (cleaned) mime type is, from the part before ';', trimmed. Pages get the frame script
+// and the page policy; documents that can carry script when opened on their own (SVG, XML) and
+// PDFs are told apart for the reader's isolation work.
+enum MimeKind { MK_PAGE, MK_DOC, MK_PDF, MK_OTHER };
+inline MimeKind mimeKind(const std::string &clean) {
+  size_t e = clean.find(';');
+  if (e == std::string::npos) e = clean.size();
+  size_t b = 0;
+  while (b < e && clean[b] == ' ') b++;
+  while (e > b && clean[e - 1] == ' ') e--;
+  const std::string t = clean.substr(b, e - b);
+  if (t == "text/html" || t == "application/xhtml+xml") return MK_PAGE;
+  if (t == "image/svg+xml" || t == "text/xml" || t == "application/xml") return MK_DOC;
+  if (t == "application/pdf") return MK_PDF;
+  return MK_OTHER;
+}
+
 struct Answer {
   enum Kind { NOT_FOUND, REDIRECT, RAW, PACKED, ERROR } kind = NOT_FOUND;
   std::string location;           // REDIRECT: full /zimview/... address
-  std::string mime;
+  std::string mime;               // cleaned (cleanMime): safe to put in a header
   Dirent entry;                   // RAW / PACKED
   uint64_t rawOff = 0, rawSize = 0;
   std::string why;
@@ -762,7 +802,7 @@ inline Answer resolve(Archive &a, int archiveIdx, const std::string &path, const
     return ans;
   }
   ans.entry = d;
-  ans.mime = a.mimeOf(d);
+  ans.mime = cleanMime(a.mimeOf(d));
   r = a.rawBlob(d.cluster, d.blob, ans.rawOff, ans.rawSize);
   if (r == OK) ans.kind = Answer::RAW;
   else if (r == NOT_FOUND) ans.kind = Answer::PACKED;

@@ -282,6 +282,8 @@ static String notePage(const char *title, const String &text) {
          title + "</h2><p>" + text + "</p></body>";
 }
 
+// the Content-Type for an entry. mime is already cleanMime'd (resolve() does it, on the zim
+// task), so it has no CR/LF or other bytes that could add headers
 static String typeOf(const std::string &mime) {
   String t = mime.empty() ? String("application/octet-stream") : String(mime.c_str());
   if ((t.startsWith("text/") || t.indexOf("javascript") >= 0 || t.indexOf("json") >= 0 || t.indexOf("xml") >= 0 || t.indexOf("svg") >= 0) &&
@@ -416,7 +418,7 @@ static AsyncWebServerResponse *build(AsyncWebServerRequest *req, const JobP &j) 
     }
     case Job::PACKED: {
       String type = typeOf(j->ans.mime);
-      bool isPage = type.startsWith("text/html") || type.indexOf("xhtml") >= 0;
+      const bool isPage = nzim::mimeKind(j->ans.mime) == nzim::MK_PAGE;   // TEXT/HTML counts too
       size_t at = isPage ? nzim::frameScriptAt(j->data, j->len) : (size_t)-1;
       size_t tag = at == (size_t)-1 ? 0 : sizeof(FRAME_TAG) - 1;
       JobP keep = j;
