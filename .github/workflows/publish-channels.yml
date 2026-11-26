@@ -1,0 +1,90 @@
+# Build the update site (GitHub Pages) from published releases and deploy it (plan U, section 4.9).
+#
+# It runs when release/channels.json changes on main (publish.sh --channel moved a channel, or a
+# rollback reverted that commit) and by hand (Actions > publish-channels > Run workflow). Only
+# from main: the github-pages environment refuses deploys from tags by default, and a release
+# event would run the tag's old copy of this file.
+#
+# - assemble: downloads the releases the channels name and builds the site with
+#   tools/release/assemble_site.py, which checks every signature, hash and path against
+#   NomadReleaseKeys.h on main and fails closed. Its token can only read.
+# - deploy: hands the site to Pages. The only job with pages: write and id-token: write, and it
+#   runs no code from the repository.
+# - check: tools/release/check-site.sh against the live site. A smoke test: a failure shows in
+#   the run but doesn't fail it.
+#
+# No job reads a secret: everything on the site was signed offline by the owner (custody A).
+# Owner setup, once (plan U step 12): Settings > Actions: enable workflows (forks start with them
+# off); Settings > Pages > Source: GitHub Actions, and Enforce HTTPS.
+#
+# Every action is pinned to a full commit SHA (resolved 2026-11-26 with git ls-remote; the tag is
+# in the comment). The Pages actions are their current majors (v5, Node 24), one newer than the
+# plan's v4 (Node 20); both pin their own inner actions by SHA.
+name: publish-channels
+
+on:
+  push:
+    branches: [main]
+    paths: ['release/channels.json']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false          # never cut a deploy short; the next one waits its turn
+
+jobs:
+  assemble:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+      - name: esp-web-tools for the flash page (assemble_site.py checks its pinned SHA-512)
+        run: curl -fsSL --retry 3 -o "$RUNNER_TEMP/esp-web-tools.tgz" "$(python3 -I tools/release/assemble_site.py esp-web-tools-url)"
+      - name: Download the releases release/channels.json names (published ones only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 -I tools/release/assemble_site.py fetch --channels release/channels.json --into "$RUNNER_TEMP/releases"
+      - name: Check them and build the site (fails closed)
+        run: |
+          python3 -I tools/release/assemble_site.py build --channels release/channels.json \
+            --releases "$RUNNER_TEMP/releases" --esp-web-tools "$RUNNER_TEMP/esp-web-tools.tgz" --out "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: assemble
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write                   # to deploy to Pages
+      id-token: write                # to prove the deploy comes from this workflow
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
+
+  check:
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true          # a smoke test: report, don't fail the deploy
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+      - name: The live site serves every channel (tools/release/check-site.sh)
+        env:
+          SITE: ${{ needs.deploy.outputs.page_url }}
+        run: bash tools/release/check-site.sh --site "${SITE%/}/"
