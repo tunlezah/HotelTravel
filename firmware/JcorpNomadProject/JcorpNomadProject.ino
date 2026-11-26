@@ -3849,9 +3849,6 @@ void handleRangeRequest(AsyncWebServerRequest *request) {
     response->setCode(200);
   }
 
-  response->addHeader("Access-Control-Allow-Origin", "*");
-  response->addHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-  response->addHeader("Access-Control-Allow-Headers", "Range, Content-Type, Accept");
   response->addHeader("Accept-Ranges", "bytes");
   response->addHeader("ETag", etag);
   if (download) response->addHeader("Content-Disposition", nomadAttachment(filePath));
@@ -4026,7 +4023,6 @@ void handleArchiveList(AsyncWebServerRequest *request) {
     if (sdLocked) xSemaphoreGive(sdMutex);
     // No /Archive folder is a normal setup, not an error: empty manifest.
     AsyncWebServerResponse *r = request->beginResponse(200, "application/json", "{\"archives\":[]}");
-    r->addHeader("Access-Control-Allow-Origin", "*");
     request->send(r);
     return;
   }
@@ -4105,7 +4101,6 @@ void handleArchiveList(AsyncWebServerRequest *request) {
   resp += "]}";
 
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
   Serial.printf("[ARCHIVE] /api/archive-list: %d group(s), %u bytes\n", (int)groups.size(), (unsigned)resp.length());
 }
@@ -4127,7 +4122,6 @@ void handleGamesList(AsyncWebServerRequest *request) {
     if (root) root.close();
     if (sdLocked) xSemaphoreGive(sdMutex);
     AsyncWebServerResponse *r = request->beginResponse(200, "application/json", "{\"games\":[]}");
-    r->addHeader("Access-Control-Allow-Origin", "*");
     request->send(r);
     return;
   }
@@ -4162,7 +4156,6 @@ void handleGamesList(AsyncWebServerRequest *request) {
 
   resp += "]}";
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
   Serial.printf("[GAMES] /api/games-list: %d file(s), %u bytes\n", fileCount, (unsigned)resp.length());
 }
@@ -4302,7 +4295,6 @@ void handleMapsList(AsyncWebServerRequest *request) {
   int status = 200;
   const String resp = mapsListJson(&status);
   AsyncWebServerResponse *r = request->beginResponse(status, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
 }
 
@@ -4415,7 +4407,6 @@ void handleMpCreate(AsyncWebServerRequest *request, uint8_t *data, size_t len, s
 
   String resp = String("{\"code\":\"") + codeOut + "\",\"token\":\"" + tokenOut + "\",\"seat\":0,\"seq\":0}";
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
   Serial.printf("[MP] Created room '%s' game=%s\n", codeOut, game);
 }
@@ -4458,7 +4449,6 @@ void handleMpJoin(AsyncWebServerRequest *request, uint8_t *data, size_t len, siz
   String resp = String("{\"token\":\"") + tokenOut + "\",\"seat\":1,\"game\":\"" +
                 escapeJsonString(String(gameOut)) + "\"}";
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
   Serial.printf("[MP] Seat 1 joined room '%s'\n", code);
 }
@@ -4514,7 +4504,6 @@ void handleMpMove(AsyncWebServerRequest *request, uint8_t *data, size_t len, siz
     xSemaphoreGive(gameMutex);
     String resp = String("{\"seq\":") + seqOut + "}";
     AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-    r->addHeader("Access-Control-Allow-Origin", "*");
     request->send(r);
     return;
   }
@@ -4540,7 +4529,6 @@ void handleMpMove(AsyncWebServerRequest *request, uint8_t *data, size_t len, siz
 
   String resp = String("{\"seq\":") + seqOut + "}";
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
 }
 
@@ -4577,7 +4565,6 @@ void handleMpState(AsyncWebServerRequest *request) {
                 ",\"joined\":" + (joined ? "true" : "false") +
                 ",\"state\":\"" + escapeJsonString(String(stateOut)) + "\"}";
   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
-  r->addHeader("Access-Control-Allow-Origin", "*");
   request->send(r);
 }
 
@@ -6414,7 +6401,7 @@ String getMimeType(const String &path) {
 // gzSibling: send filePath + ".gz" as filePath, with Content-Encoding: gzip.
 #include "NomadPageBody.h"
 static void sendSdFile(AsyncWebServerRequest *request, const String &filePath, const String &mime,
-                       const char *cacheControl, bool cors = false, bool gzSibling = false) {
+                       const char *cacheControl, bool gzSibling = false) {
     if (mime == "text/html") {
         const int page = pageIndexForFile(filePath);
         if (page >= 0 && (g_hiddenMask & (1u << page))) { sendPageOff(request, page); return; }
@@ -6440,7 +6427,6 @@ static void sendSdFile(AsyncWebServerRequest *request, const String &filePath, c
         AsyncWebServerResponse *r = request->beginResponse(304);
         r->addHeader("ETag", etag);
         r->addHeader("Cache-Control", cacheControl);
-        if (cors) r->addHeader("Access-Control-Allow-Origin", "*");
         request->send(r);
         return;
     }
@@ -6465,7 +6451,6 @@ static void sendSdFile(AsyncWebServerRequest *request, const String &filePath, c
     // the whole file
     if (gzSibling) response->addHeader("Content-Encoding", "gzip");
     usageNoteSent(size);
-    if (cors) response->addHeader("Access-Control-Allow-Origin", "*");
     request->send(response);
 }
 
@@ -7219,14 +7204,6 @@ Serial.println("SD Card initialized successfully!");
     server.on("/api/mp/join", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, handleMpJoin);
     server.on("/api/mp/move", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, handleMpMove);
     server.on("/api/mp/state", HTTP_GET, handleMpState);
-    server.on("/Archive", HTTP_OPTIONS, [](AsyncWebServerRequest *request){
-        AsyncWebServerResponse *response = request->beginResponse(204, "text/plain", "");
-        response->addHeader("Access-Control-Allow-Origin", "*");
-        response->addHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-        response->addHeader("Access-Control-Allow-Headers", "Range, Content-Type, Accept");
-        response->addHeader("Access-Control-Max-Age", "86400"); // optional: cache preflight for 1 day
-        request->send(response);
-    });
    // Serve /assets/* with correct MIME types & headers
     server.on("/assets/*", HTTP_GET, [](AsyncWebServerRequest *request){
       String url = request->url(); // e.g. "/assets/foliate/vendor/pdf.mjs"
@@ -7235,20 +7212,10 @@ Serial.println("SD Card initialized successfully!");
       // sendSdFile takes sdMutex with a timeout before touching the card: a bare
       // exists() waits on the SdFat lock forever, and a background task holding it
       // parks async_tcp into the watchdog. every page pulls JS and CSS here.
-      // CORS headers stay on for the libraries that fetch their own files (PDF.js
-      // worker, wasm).
+      // Same-origin fetches (the PDF.js worker, wasm) need no CORS; none is sent, so no
+      // other site can read the card (plan 6.5 §4.3). OPTIONS is the front handler's.
       const String assetMime = mimeForPath(url);
-      sendSdFile(request, url, assetMime, nomadCacheFor(url, assetMime), true);
-    });
-
-    // CORS preflight for /assets/*
-    server.on("/assets/*", HTTP_OPTIONS, [](AsyncWebServerRequest *request){
-      AsyncWebServerResponse* r = request->beginResponse(204);
-      r->addHeader("Access-Control-Allow-Origin", "*");
-      r->addHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-      r->addHeader("Access-Control-Allow-Headers", "Range, Content-Type");
-      r->addHeader("Access-Control-Max-Age", "1728000");
-      request->send(r);
+      sendSdFile(request, url, assetMime, nomadCacheFor(url, assetMime));
     });
 
     // Captive triggers for Apple & Android devices. no-cache: a cached copy
@@ -7350,7 +7317,7 @@ Serial.println("SD Card initialized successfully!");
         // a ROM kept gzipped is sent whole, before the Range routing, which would only
         // look for the file under its own name
         if (url.startsWith("/Games/") && !url.endsWith(".gz") && nomadOnlyGzSibling(url)) {
-            sendSdFile(request, url, mimeForPath(url), "public, max-age=600", false, true);
+            sendSdFile(request, url, mimeForPath(url), "public, max-age=600", true);
             return;
         }
 
