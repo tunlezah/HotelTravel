@@ -345,7 +345,21 @@ const NomadUI = {
     return ({ epub: 'books', pdf: 'books', comics: 'books', songs: 'music', playlist: 'music', queue: 'music' })[p] || p || 'menu';
   },
   canDownload(cfg, key){ return !cfg.downloadsDisabled && !(cfg.dlOff || []).includes(key || this.pageKey()); },
-  canUpload(cfg, key){ return !cfg.uploadsDisabled && !(cfg.ulOff || []).includes(key || this.pageKey()); },
+  // A browser signed in as the admin keeps its upload buttons with visitor uploads off: the
+  // firmware lets a signed-in admin write anywhere but /config, whatever the switches say.
+  canUpload(cfg, key){
+    if (this.isAdminBrowser()) return true;
+    return !cfg.uploadsDisabled && !(cfg.ulOff || []).includes(key || this.pageKey());
+  },
+  // The admin's sign-in on this browser, as headers for a write ({} for a visitor). The same
+  // lookup the uploader uses; a stale one is just refused by the firmware.
+  authHeaders(){
+    try {
+      const t = sessionStorage.getItem('nomad_admin_token') || localStorage.getItem('nomad_admin_token');   // kept sign-ins live in localStorage
+      return t ? { 'X-Admin-Token': t } : {};
+    } catch (e) { return {}; }
+  },
+  isAdminBrowser(){ return 'X-Admin-Token' in this.authHeaders(); },
   async applyDownloadPolicy(...els){
     const cfg = await this.config();
     const off = !this.canDownload(cfg);
@@ -1069,13 +1083,8 @@ const NomadUpload = {
 
   _el(id){ return document.getElementById(id); },
 
-  _headers(){
-    // an admin logged in on this tab may upload what visitors cannot (pages, scripts)
-    try {
-      const t = sessionStorage.getItem('nomad_admin_token') || localStorage.getItem('nomad_admin_token');   // kept sign-ins live in localStorage
-      return t ? { 'X-Admin-Token': t } : {};
-    } catch (e) { return {}; }
-  },
+  // an admin signed in on this browser may upload what visitors cannot (pages, scripts)
+  _headers(){ return NomadUI.authHeaders(); },
 
   _size(n){
     return n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1e3) + ' KB';

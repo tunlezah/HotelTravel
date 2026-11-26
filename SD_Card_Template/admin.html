@@ -1149,6 +1149,10 @@
           </thead>
           <tbody id="ui-pages"></tbody>
         </table>
+        <div id="ui-ul-reset" class="adm-hint" hidden>Visitor uploads are off. An older setting on this card had them on, and this version of Nomad starts with them off until you choose.
+          <div class="adm-btn-row"><button type="button" class="btn" id="ui-ul-keep">Keep them off</button></div>
+        </div>
+        <p class="adm-sub">Upload lets visitors add photos to Gallery, files to Files and write recipes in Cookbook. They can't change or remove anything else. Off unless you turn it on.</p>
         <div id="ui-pages-msg" class="adm-msg"></div>
       </div>
 
@@ -1358,9 +1362,9 @@
   </div>
 
   <!-- version query busts the firmware's max-age file caching (bump when admin.js changes) -->
-  <script src="/nomad-utils.js?v=52"></script>
+  <script src="/nomad-utils.js?v=53"></script>
   <script src="/assets/nomad-files.js?v=4"></script>
-  <script src="admin.js?v=59"></script>
+  <script src="admin.js?v=60"></script>
 </body>
 </html>
 

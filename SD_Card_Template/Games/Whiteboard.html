@@ -358,6 +358,18 @@ async function doSave(){
     const res = await fetch('/save', { method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ filename: myFile, content: json }) });
+    // answers trying again won't change: the board holds its 32 layers, this layer is over
+    // its size, or the admin has hidden Games (which turns the live board off)
+    const stop = { 507: 'The live board is full. Clear the board to keep drawing.',
+                   413: 'Your layer is full. Clear the board to keep drawing.',
+                   403: 'The live board is turned off' }[res.status];
+    if (stop){
+      layerFull = true;
+      clearTimeout(saveRetry); saveRetry = null;
+      liveInfo.textContent = stop;
+      saveInFlight = false;
+      return;
+    }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     savedOnce = true;
     if (saveFails){ saveFails = 0; setLiveInfo(); }

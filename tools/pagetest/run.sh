@@ -7,4 +7,5 @@ here="$(cd "$(dirname "$0")" && pwd)"
 node "$here/links_test.mjs"
 [ -e "$here/check_pages.py" ] && python3 -I "$here/check_pages.py"
 [ -e "$here/epub_guard_test.mjs" ] && node "$here/epub_guard_test.mjs"   # says SKIP without Playwright
+[ -e "$here/visitor_writes_test.mjs" ] && node "$here/visitor_writes_test.mjs"   # plan 6.2 step 5; SKIP without Playwright
 exit 0

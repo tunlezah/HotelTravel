@@ -1666,7 +1666,8 @@ const UI_PAGES = [
   ['chat',    'Chat'],    ['translate','Translate'],
   ['cookbook','Cookbook'], ['workshop', 'Workshop'],
 ];
-let uiCfg = { hiddenPages: [], downloadsDisabled: false, uploadsDisabled: false, dlOff: [], ulOff: [], motd: '', watchOff: false, marksOff: false };
+// uploads start off: what the firmware does with no config (plan 6.2 §4.4)
+let uiCfg = { hiddenPages: [], downloadsDisabled: false, uploadsDisabled: true, dlOff: [], ulOff: [], motd: '', watchOff: false, marksOff: false };
 // which pages have downloads and uploads to turn off
 const DL_PAGES = ['movies', 'shows', 'music', 'books', 'files', 'archive', 'workshop'];
 const UL_PAGES = ['gallery', 'files', 'cookbook'];
@@ -1687,6 +1688,17 @@ async function loadUiConfig() {
   } catch (e) {}
   ['hiddenPages', 'dlOff', 'ulOff'].forEach(k => { if (!Array.isArray(uiCfg[k])) uiCfg[k] = []; });
   renderPerms();
+  // An older config on the card had visitor uploads on; the firmware read it as off and says
+  // so once (ulReset, in its RAM copy only). Saving the Pages card, either way, ends it.
+  const reset = document.getElementById('ui-ul-reset');
+  if (reset) {
+    reset.hidden = !uiCfg.ulReset;
+    const keep = document.getElementById('ui-ul-keep');
+    if (keep && !keep._wired) {
+      keep._wired = true;
+      keep.addEventListener('click', async () => { await saveUiConfig('ui-pages-msg'); reset.hidden = true; });
+    }
+  }
   document.getElementById('ui-motd').value = uiCfg.motd || '';
   // Watch Together and video bookmarks: the switch shows it's on
   [['ui-watch', 'watchOff'], ['ui-marks', 'marksOff']].forEach(([id, key]) => {
@@ -1738,6 +1750,8 @@ function savePerms() {
   uiCfg.downloadsDisabled = !document.getElementById('ui-downloads').checked;
   uiCfg.uploadsDisabled = !document.getElementById('ui-uploads').checked;
   paintPermMasters();
+  const reset = document.getElementById('ui-ul-reset');
+  if (reset) reset.hidden = true;   // a choice has been made
   const msg = document.getElementById('ui-pages-msg');
   if (msg) msg.textContent = 'Saving…';
   clearTimeout(_permTimer);
@@ -1753,7 +1767,8 @@ function saveMotd() {
 
 async function saveUiConfig(msgId) {
   const msg = document.getElementById(msgId);
-  const payload = JSON.stringify({ v: 1, hiddenPages: uiCfg.hiddenPages,
+  // known keys only: ulReset is the firmware's notice and is never sent back
+  const payload = JSON.stringify({ v: 2, hiddenPages: uiCfg.hiddenPages,
     downloadsDisabled: !!uiCfg.downloadsDisabled, uploadsDisabled: !!uiCfg.uploadsDisabled,
     dlOff: uiCfg.dlOff || [], ulOff: uiCfg.ulOff || [], motd: uiCfg.motd || '',
     watchOff: !!uiCfg.watchOff, marksOff: !!uiCfg.marksOff });

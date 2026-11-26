@@ -12,7 +12,7 @@
   <script src="/theme-boot.js?v=5"></script>
 <script src="/nomad-icons.js?v=1"></script>
   <script src="/theme-manager.js?v=5"></script>
-  <script src="/nomad-utils.js?v=52"></script>
+  <script src="/nomad-utils.js?v=53"></script>
   <style>
     body { display: flex; flex-direction: column; min-height: 100vh; }
 
@@ -1413,7 +1413,8 @@ async function saveRecipe() {
   try {
     const res = await fetch('/save', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      // a signed-in admin's edit goes through with visitor writes off
+      headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, NomadUI.authHeaders()),
       body: new URLSearchParams({ filename: path, content: md })
     });
     if (!res.ok) throw new Error('the device answered ' + res.status + ' ' + (await res.text()).slice(0, 90));
@@ -1456,7 +1457,7 @@ async function deleteRecipe() {
   try {
     const res = await fetch('/delete', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, NomadUI.authHeaders()),
       body: new URLSearchParams({ filename: editingPath })
     });
     if (!res.ok) throw new Error('the device answered ' + res.status);
