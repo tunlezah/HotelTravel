@@ -53,7 +53,7 @@ jobs:
       - name: build.sh rules
         run: bash tools/build/test-plan.sh
       - name: shellcheck
-        run: shellcheck tools/*.sh tools/build/*.sh tools/fwtest/run.sh tools/guardtest/run.sh
+        run: shellcheck tools/*.sh tools/build/*.sh tools/*/run.sh
       - name: Suites other workstreams add (each runs once it exists)
         run: |
           for t in tools/zimtest/run.sh tools/pagetest/run.sh tools/authtest/run.sh tools/uitest/run.sh tools/updatecfg/check.sh; do

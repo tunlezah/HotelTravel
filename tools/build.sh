@@ -334,9 +334,10 @@ for board in "${BOARDS[@]}"; do
   grep -E "^(Sketch uses|Global variables use)" "$B/compile-$board.log" >&2 || true
   ( cd "$B" && "$CLI" compile "${common[@]}" --show-properties=expanded "$SKETCH" ) > "$B/props-$board.txt" 2>/dev/null
   P="$B/props-$board.txt"
-  [ "$(prop build.flash_mode "$P")" = dio ] && [ "$(prop build.flash_freq "$P")" = 80m ] && \
-  [ "$(prop build.flash_size "$P")" = 16MB ] && [ "$(prop build.bootloader_addr "$P")" = 0x0 ] \
-    || die "unexpected flash settings in the board definition (want dio, 80m, 16MB, bootloader at 0x0)"
+  if [ "$(prop build.flash_mode "$P")" != dio ] || [ "$(prop build.flash_freq "$P")" != 80m ] ||
+     [ "$(prop build.flash_size "$P")" != 16MB ] || [ "$(prop build.bootloader_addr "$P")" != 0x0 ]; then
+    die "unexpected flash settings in the board definition (want dio, 80m, 16MB, bootloader at 0x0)"
+  fi
   PLATFORM="$(prop runtime.platform.path "$P")"
   ESPTOOL="$(prop tools.esptool_py.path "$P")/$(prop tools.esptool_py.cmd "$P")"
   ADDR2LINE="$(prop compiler.path "$P")$(prop compiler.prefix "$P")addr2line"
@@ -368,8 +369,9 @@ s = json.load(sys.stdin)["stamps"]
 print(len(s), *(s[0][k] for k in ("board", "version", "channel", "commit")) if s else "")')"
   read -r ns sboard sversion schannel scommit <<<"$stamp"
   [ "$ns" = 1 ] || die "$board: expected one build stamp in the image, found ${ns:-0}"
-  [ "$sboard" = "$board" ] && [ "$sversion" = "$VERSION" ] && [ "$schannel" = "$CHANNEL" ] && [ "$scommit" = "$COMMIT" ] \
-    || die "$board: the stamp says $sboard $sversion $schannel $scommit; expected $board $VERSION $CHANNEL $COMMIT"
+  if [ "$sboard" != "$board" ] || [ "$sversion" != "$VERSION" ] || [ "$schannel" != "$CHANNEL" ] || [ "$scommit" != "$COMMIT" ]; then
+    die "$board: the stamp says $sboard $sversion $schannel $scommit; expected $board $VERSION $CHANNEL $COMMIT"
+  fi
   [ "$(python3 -I "$TOOLS/nomadfw.py" info --json "$OUT/$n.bin" | sed -n 's/.*"elfSha256": "\([0-9a-f]*\)".*/\1/p')" \
     = "$(sha256sum < "$OUT/$n.elf" | cut -d' ' -f1)" ] || die "$board: the image's ELF hash isn't the .elf's"
   leaks=0

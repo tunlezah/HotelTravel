@@ -42,7 +42,9 @@ BOARD=s3-usba
 DIST="$BUILD/dist"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
-[ -n "$PORT" ] && [ -c "$PORT" ] || { echo "no Espressif device found (looked for USB 303a:1001 on /dev/ttyACM* and /dev/ttyUSB*)" >&2; exit 1; }
+if [ -z "$PORT" ] || [ ! -c "$PORT" ]; then
+  echo "no Espressif device found (looked for USB 303a:1001 on /dev/ttyACM* and /dev/ttyUSB*)" >&2; exit 1
+fi
 echo "==> port $PORT"
 
 echo "==> compile ($([ "$USBC" = 1 ] && echo 'USB-C / 1.47B, backlight GPIO 46' || echo 'USB-A / 1.47, backlight GPIO 48'))"
@@ -54,6 +56,7 @@ EXTRA=()
 "$HERE/build.sh" --board "$BOARD" --sketch "$SKETCH" --build-dir "$BUILD" --out "$DIST" "${EXTRA[@]}"
 # shellcheck disable=SC1091  # written by build.sh: ESPTOOL, ADDR2LINE, PLATFORM
 . "$BUILD/tools.env"
+ESPTOOL="${ESPTOOL:?tools.env names no esptool}"
 [ -x "$ESPTOOL" ] || { echo "esptool not at $ESPTOOL" >&2; exit 1; }
 APP="$(ls "$DIST"/nomad-*-"$BOARD".bin)"
 V="$(basename "$APP" "-$BOARD.bin")"
