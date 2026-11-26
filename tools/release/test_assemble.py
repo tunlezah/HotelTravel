@@ -24,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 import assemble_site as A  # noqa: E402
+import fake_gh  # noqa: E402
 import nomadfw  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -425,42 +426,8 @@ class Publishing(Fixture):
     """The pieces publish.sh uses: check-release on a draft, fetch and previous-ui with gh."""
 
     def fake_gh(self):
-        """A `gh` that serves self.releases: release view/download/list, as the real one would."""
-        bindir = os.path.join(self.d, "bin")
-        os.makedirs(bindir, exist_ok=True)
-        script = os.path.join(bindir, "gh")
-        with open(script, "w") as f:
-            f.write("#!%s -I\n" % sys.executable + r'''
-import fnmatch, json, os, shutil, sys
-root = os.environ["FAKE_GH_ROOT"]
-a = sys.argv[1:]
-def opt(name):
-    return [a[i + 1] for i, x in enumerate(a) if x == name]
-if a[:2] == ["release", "list"]:
-    rows = []
-    for tag in sorted(os.listdir(root)):
-        m = json.load(open(os.path.join(root, tag, "release.json")))
-        if not m["isDraft"]:
-            rows.append({"tagName": tag, "publishedAt": m["publishedAt"], "isDraft": False})
-    print(json.dumps(rows)); sys.exit(0)
-tag = a[2]
-d = os.path.join(root, tag)
-if not os.path.isdir(d):
-    print("release not found", file=sys.stderr); sys.exit(1)
-if a[:2] == ["release", "view"]:
-    m = json.load(open(os.path.join(d, "release.json")))
-    m["assets"] = [{"name": n} for n in sorted(os.listdir(d)) if n != "release.json"]
-    print(json.dumps(m)); sys.exit(0)
-if a[:2] == ["release", "download"]:
-    out = opt("--dir")[0]
-    for n in os.listdir(d):
-        if n != "release.json" and any(fnmatch.fnmatchcase(n, p) for p in opt("--pattern")):
-            shutil.copy(os.path.join(d, n), os.path.join(out, n))
-    sys.exit(0)
-sys.exit(2)
-''')
-        os.chmod(script, 0o755)
-        return {"PATH": bindir + os.pathsep + os.environ.get("PATH", ""), "FAKE_GH_ROOT": self.releases}
+        """A `gh` that serves self.releases (tools/release/fake_gh.py)."""
+        return fake_gh.install(os.path.join(self.d, "bin"), self.releases)
 
     def with_env(self, env, fn):
         saved = {k: os.environ.get(k) for k in env}
