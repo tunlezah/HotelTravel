@@ -2820,9 +2820,25 @@ static int nomadScreenBrightness() {
   if (g_lowPower && b > 30) b = 30;
   return b;
 }
-// the admin code page, while a setup or reset code is live (NomadAuth.h gives the real one)
-static bool nomadSetupCodePage(SetupScreenMsg &) { return false; }
-static void nomadSetupExpireTick() {}
+// the admin code page, while a setup or reset code is live (NomadAuth.h holds the code)
+static bool nomadSetupCodePage(SetupScreenMsg &m) {
+  bool reset = false;
+  if (!nomadSetupCodeShown(m.code, &reset)) return false;
+  m.full = 1;
+  strlcpy(m.title, reset ? "Admin reset" : "Admin setup", sizeof(m.title));
+  if (g_staMode) {
+    strlcpy(m.k1, "Open", sizeof(m.k1));
+    strlcpy(m.v1, "on your phone", sizeof(m.v1));
+    snprintf(m.v2, sizeof(m.v2), "http://%s/setup", WiFi.localIP().toString().c_str());
+  } else {
+    strlcpy(m.k1, "WiFi", sizeof(m.k1));
+    strlcpy(m.v1, WiFi.softAPSSID().c_str(), sizeof(m.v1));
+    strlcpy(m.k2, "Password", sizeof(m.k2));
+    strlcpy(m.v2, g_apRunningPw[0] ? g_apRunningPw : "None (open)", sizeof(m.v2));
+  }
+  strlcpy(m.foot, "Works for 10 minutes", sizeof(m.foot));
+  return true;
+}
 // what the screen should show for setup now; under LvglLock
 static void nomadApplySetupScreen() {
   SetupScreenMsg m;

@@ -22,6 +22,8 @@
 #include <mbedtls/md.h>
 #include <mbedtls/pkcs5.h>
 #include <mbedtls/sha256.h>
+#include "NomadSetup.h"       // the setup code
+#include "NomadSetupPage.h"   // the /setup page
 
 #define AUTH_ITER 10000
 #define AUTH_SESSIONS 8
@@ -84,8 +86,77 @@ static void authDerive(const String &pw, const uint8_t *salt, uint32_t iter, uin
   mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, (const unsigned char *)pw.c_str(), pw.length(), salt, 16, iter, 32, out);
 }
 
-bool isAdminAuthRequired() {
+// an admin password has been set (6.5 gates WiFi Mode on it)
+bool nomadAdminPasswordSet() {
   return settings.adminPassword.length() > 0 && settings.adminPassword != "null";
+}
+bool isAdminAuthRequired() { return nomadAdminPasswordSet(); }   // kept: other modules call it
+
+// ---- the setup code (plan 6.1 §4.3)
+//
+// The first admin password, and a reset of a forgotten one, need a code from Nomad's screen,
+// so only someone holding Nomad can do either: a guest who joins first can't take the unit.
+// RAM only, never on the card. Under g_authMux, except the fail counters (async_tcp only).
+#define SETUP_CODE_MS (10UL * 60UL * 1000UL)   // a code lasts 10 minutes
+#define SETUP_TRIES 5                          // wrong codes before it is used up
+static char g_setupCode[9] = "";               // the live code, "" for none
+static uint32_t g_setupUntil = 0;              // millis() it goes, 0 = none
+static bool g_setupIsReset = false;            // made by the BOOT hold: may replace a set password
+static uint8_t g_setupFails = 0, g_setupBurns = 0;
+static uint32_t g_setupNextAt = 0;             // no new code before this (after one was used up)
+extern volatile bool g_setupScreenDirty;       // the screen redraws (the sketch's UI loop)
+extern volatile bool g_mainPageDirty;
+static uint32_t authRnd32() { return esp_random(); }
+
+static bool setupLive() { return g_setupUntil && (int32_t)(millis() - g_setupUntil) < 0 && g_setupCode[0]; }
+static uint32_t setupLeftS() { return setupLive() ? (g_setupUntil - millis() + 999) / 1000 : 0; }
+// the code goes: expired, used, or used up by wrong guesses (burn)
+static void setupEnd(bool burn) {
+  portENTER_CRITICAL(&g_authMux);
+  g_setupCode[0] = 0;
+  g_setupUntil = 0;
+  g_setupIsReset = false;
+  portEXIT_CRITICAL(&g_authMux);
+  g_setupFails = 0;
+  if (burn) {
+    if (g_setupBurns < 5) g_setupBurns++;
+    uint32_t wait = 60000UL << (g_setupBurns - 1);
+    if (wait > 16UL * 60 * 1000) wait = 16UL * 60 * 1000;
+    g_setupNextAt = (millis() + wait) | 1;
+  }
+  g_setupScreenDirty = true;
+}
+static void setupMake(bool reset) {
+  char c[9];
+  nomadMakeSetupCode(c, authRnd32);
+  portENTER_CRITICAL(&g_authMux);
+  memcpy(g_setupCode, c, 9);
+  g_setupUntil = (millis() + SETUP_CODE_MS) | 1;
+  g_setupIsReset = reset;
+  portEXIT_CRITICAL(&g_authMux);
+  g_setupFails = 0;
+  g_setupScreenDirty = true;
+  // whoever holds the USB cable can reflash the board anyway; this helps a broken screen
+  Serial.printf("[Auth] %s code %.4s %.4s\n", reset ? "reset" : "setup", c, c + 4);
+}
+// from the UI loop's 200 ms pass: one compare
+void nomadSetupExpireTick() {
+  if (g_setupUntil && (int32_t)(millis() - g_setupUntil) >= 0) setupEnd(false);
+}
+// the BOOT hold (plan 6.1 §4.6): a code that may replace the password that is set
+void nomadSetupStartReset() {
+  setupMake(true);
+  webLogf("warning", "Admin reset code shown on Nomad's screen (BOOT button held)");
+}
+// for the screen: the live code, "4829 1375", and whether it is a reset
+bool nomadSetupCodeShown(char out[10], bool *reset) {
+  bool live;
+  portENTER_CRITICAL(&g_authMux);
+  live = g_setupUntil && (int32_t)(millis() - g_setupUntil) < 0 && g_setupCode[0];
+  if (live) { memcpy(out, g_setupCode, 4); out[4] = ' '; memcpy(out + 5, g_setupCode + 4, 4); out[9] = 0; }
+  if (reset) *reset = g_setupIsReset;
+  portEXIT_CRITICAL(&g_authMux);
+  return live;
 }
 static const char *authMode() {
   if (!isAdminAuthRequired()) return "none";
@@ -239,7 +310,74 @@ void nomadAuthRegister(AsyncWebServer &server) {
       portEXIT_CRITICAL(&g_authMux);
       body += ",\"salt\":\"" + authHex(r.salt, 16) + "\",\"iter\":" + String(r.iter) + ",\"nonce\":\"" + authHex(n, 16) + "\"";
     }
+    // first claim and reset: is a code showing on the screen
+    if (!nomadAdminPasswordSet()) body += ",\"setup\":true,\"code\":" + String(setupLive() ? "true" : "false");
+    else if (setupLive() && g_setupIsReset) body += ",\"reset\":true";
     authSend(request, 200, body + "}");
+  });
+
+  // Ask for a code on the screen. Named so /auth/setup doesn't prefix-match it.
+  server.on("/auth/setup-code", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (setupLive()) { authSend(request, 200, "{\"status\":\"shown\",\"left\":" + String(setupLeftS()) + "}"); return; }
+    if (nomadAdminPasswordSet()) { authSend(request, 409, "{\"error\":\"Already set up\"}"); return; }
+    if (g_setupNextAt && (int32_t)(millis() - g_setupNextAt) < 0) {
+      authSend(request, 429, "{\"error\":\"Wait\",\"wait\":" + String((g_setupNextAt - millis() + 999) / 1000) + "}");
+      return;
+    }
+    g_setupNextAt = 0;
+    setupMake(false);
+    const String who = request->client() ? request->client()->remoteIP().toString() : String("?");
+    webLogf("info", "Setup code shown on Nomad's screen (asked by %s)", who.c_str());
+    authSend(request, 200, "{\"status\":\"shown\",\"left\":" + String(SETUP_CODE_MS / 1000) + "}");
+  });
+
+  // Set the first admin password (or a reset one) with the code from the screen. The phone
+  // sends the PBKDF2 record, never the password itself, as /auth/password does.
+  server.on("/auth/setup", HTTP_POST, [](AsyncWebServerRequest *request) {
+    const bool reset = setupLive() && g_setupIsReset;
+    if (nomadAdminPasswordSet() && !reset) { authSend(request, 409, "{\"error\":\"Already set up\"}"); return; }
+    JsonDocument d;
+    if (!authBody(request, d)) { authSend(request, 400, "{\"error\":\"Missing body\"}"); return; }
+    uint8_t salt[16], key[32];
+    const uint32_t iter = d["iter"] | 0u;
+    if (!authUnhex(String((const char *)(d["salt"] | "")), salt, 16) || !authUnhex(String((const char *)(d["key"] | "")), key, 32) ||
+        iter < 1000 || iter > AUTH_MAX_NEW_ITER) {
+      authSend(request, 400, "{\"error\":\"Bad password record\"}");   // not a guess: not counted
+      return;
+    }
+    const uint32_t who = request->client() ? (uint32_t)request->client()->remoteIP() : 0;
+    const uint32_t waitMs = nomadLoginWaitMs(who);
+    if (waitMs) { authSend(request, 429, "{\"error\":\"Too many tries\",\"wait\":" + String((waitMs + 999) / 1000) + "}"); return; }
+    if (!setupLive()) { authSend(request, 410, "{\"error\":\"No code is showing. Ask for a new one.\"}"); return; }
+    char want[9];
+    portENTER_CRITICAL(&g_authMux);
+    memcpy(want, g_setupCode, 9);
+    portEXIT_CRITICAL(&g_authMux);
+    const bool ok = nomadCodeMatches(want, (const char *)(d["code"] | ""));
+    nomadLoginResult(who, ok);
+    if (!ok) {
+      const uint8_t left = ++g_setupFails >= SETUP_TRIES ? 0 : SETUP_TRIES - g_setupFails;
+      if (!left) setupEnd(true);
+      authSend(request, 401, "{\"error\":\"Wrong code\",\"left\":" + String(left) + "}");
+      return;
+    }
+    setupEnd(false);
+    g_setupBurns = 0;
+    authStoreRecord(authRecordString(iter, salt, key));   // ends every session, saves
+    g_mainPageDirty = true;
+    webLogf(reset ? "warning" : "success", reset ? "Admin password reset with the code from the screen: every device signs in again"
+                                                 : "Admin password set with the code from the screen");
+    const bool remember = d["remember"] | false;
+    authSend(request, 200, "{\"status\":\"set\",\"token\":\"" + authNewSession(remember) + "\"}");
+    if (remember) authSaveKept();
+  });
+
+  // the page for the two calls above, from flash (plan 6.1 §4.4)
+  server.on("/setup", HTTP_GET, [](AsyncWebServerRequest *request) {
+    AsyncWebServerResponse *r = request->beginResponse(200, "text/html", (const uint8_t *)kNomadSetupPage, sizeof(kNomadSetupPage) - 1);
+    if (!r) { request->send(503); return; }
+    r->addHeader("Cache-Control", "no-store");
+    request->send(r);
   });
 
   server.on("/auth/login", HTTP_POST, [](AsyncWebServerRequest *request) {
