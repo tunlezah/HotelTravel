@@ -1,8 +1,13 @@
 // NomadAuth.h - the admin password and who is signed in.
 //
+// Nobody is admin until an admin password is set, and the first one can only be set with a
+// code from Nomad's screen (/auth/setup-code, /auth/setup, the /setup page): so only someone
+// holding Nomad can claim it (plan 6.1). A forgotten password is reset the same way, with a
+// code the BOOT button brings up.
+//
 // The card holds  v2$<iterations>$<salt hex>$<key hex>,  key = PBKDF2-HMAC-SHA256 of
 // the password. Signing in:
-//   GET  /auth/challenge  {"mode":"none"|"legacy"|"v2","salt","iter","nonce"}
+//   GET  /auth/challenge  {"mode":"setup"|"legacy"|"v2","salt","iter","nonce"}
 //   POST /auth/login      body={"nonce","proof","remember"}, proof = HMAC-SHA256(key, nonce)
 // so the password itself never leaves the phone and a proof can't be replayed (each nonce
 // is good once, for a minute). A password stored the old way (as typed, or the SHA-256 hex
@@ -13,7 +18,7 @@
 // SHA-256 hashes of the tokens, so the file can't be used to sign in).
 //   POST /auth/logout     body={"all":true} signs every device out
 //   GET  /auth/sessions   {"signedIn":n,"kept":n}               (admin)
-//   POST /auth/password   body={"salt","iter","key"} | {"password"} | {"disable":true}  (admin)
+//   POST /auth/password   body={"salt","iter","key"} | {"password"}  (admin; it can't be removed)
 #pragma once
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -159,7 +164,7 @@ bool nomadSetupCodeShown(char out[10], bool *reset) {
   return live;
 }
 static const char *authMode() {
-  if (!isAdminAuthRequired()) return "none";
+  if (!nomadAdminPasswordSet()) return "setup";   // nobody is admin yet: claim with the screen code
   AuthRecord r;
   return authParse(settings.adminPassword, r) ? "v2" : "legacy";
 }
@@ -245,10 +250,22 @@ static void authEndAll() {
   portEXIT_CRITICAL(&g_authMux);
 }
 
-// Returns true if the request is allowed to perform an admin/state-changing action.
+// Returns true if the request is allowed to perform an admin/state-changing action: a signed-in
+// session, nothing else. There is no "no password set, so everyone is admin" any more:
+// sessions only come from /auth/login (needs a password), /auth/setup (sets one with the screen
+// code) and /auth/password (admin). An unclaimed unit has no admin at all.
 bool checkAdminAuth(AsyncWebServerRequest *request) {
-  if (!isAdminAuthRequired()) return true;   // no password: whoever has the device is its owner
   return authFindSession(request) >= 0;
+}
+
+// a password typed on an older page (the plain path): the page's rules can't be trusted to
+// have run there, so the basic ones are checked here (string compares only)
+static const char *authPlainProblem(const String &pw) {
+  if (pw.length() < 10) return "Use at least 10 characters.";
+  if (pw.equalsIgnoreCase(settings.wifiPassword) || pw.equalsIgnoreCase(settings.wifiSSID))
+    return "Guests know the WiFi name and password: choose a different admin password.";
+  if (nomadHotspotPasswordPublished(pw.c_str(), nullptr)) return "That password is published. Choose another.";
+  return nullptr;
 }
 
 // the password as typed, against whatever the card holds (v2, or the two old forms)
@@ -384,8 +401,8 @@ void nomadAuthRegister(AsyncWebServer &server) {
     JsonDocument d;
     const bool hasBody = authBody(request, d);
     const bool remember = hasBody && (d["remember"] | false);
-    if (!isAdminAuthRequired()) {
-      authSend(request, 200, "{\"token\":\"" + authNewSession(remember) + "\"}");
+    if (!nomadAdminPasswordSet()) {   // nothing to sign in with: set one up with the screen code
+      authSend(request, 409, "{\"error\":\"Not set up\",\"setup\":true}");
       return;
     }
     if (!hasBody) { authSend(request, 400, "{\"error\":\"Missing body\"}"); return; }
@@ -440,7 +457,7 @@ void nomadAuthRegister(AsyncWebServer &server) {
 
   server.on("/auth/logout", HTTP_POST, [](AsyncWebServerRequest *request) {
     const int me = authFindSession(request);
-    if (isAdminAuthRequired() && me < 0) { authSend(request, 401, "{\"error\":\"Unauthorized\"}"); return; }
+    if (me < 0) { authSend(request, 401, "{\"error\":\"Unauthorized\"}"); return; }
     JsonDocument d;
     const bool all = authBody(request, d) && (d["all"] | false);
     bool keptChanged = false;
@@ -472,10 +489,8 @@ void nomadAuthRegister(AsyncWebServer &server) {
     if (!checkAdminAuth(request)) { authSend(request, 401, "{\"error\":\"Unauthorized\"}"); return; }
     JsonDocument d;
     if (!authBody(request, d)) { authSend(request, 400, "{\"error\":\"Missing body\"}"); return; }
-    if (d["disable"] | false) {
-      authStoreRecord("");
-      webLogf("info", "Admin password turned off");
-      authSend(request, 200, "{\"status\":\"off\"}");
+    if (d["disable"] | false) {      // a unit without an admin password has no admin at all
+      authSend(request, 400, "{\"error\":\"The admin password can't be removed. Set a new one instead.\"}");
       return;
     }
     // worked out on the phone: the password itself never comes over the air
@@ -486,7 +501,8 @@ void nomadAuthRegister(AsyncWebServer &server) {
       authStoreRecord(authRecordString(iter, salt, key));
     } else {
       const String pw = String((const char *)(d["password"] | ""));
-      if (pw.length() < 4) { authSend(request, 400, "{\"error\":\"Password too short\"}"); return; }
+      const char *problem = authPlainProblem(pw);
+      if (problem) { authSend(request, 400, String("{\"error\":\"") + problem + "\"}"); return; }
       authSetPlain(pw);
     }
     webLogf("info", "Admin password changed: every device signs in again");

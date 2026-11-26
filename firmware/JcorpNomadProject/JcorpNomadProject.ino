@@ -992,8 +992,9 @@ const char* SETTINGS_PATH = "/config/settings.json";
 // --- Admin session auth ---
 // The password, sessions and the /auth/* routes are in NomadAuth.h (included after
 // saveSettings, which it uses). Declared here because handlers above it call them.
-bool isAdminAuthRequired();
-bool checkAdminAuth(AsyncWebServerRequest *request);
+bool isAdminAuthRequired();       // an admin password is set (= nomadAdminPasswordSet)
+bool nomadAdminPasswordSet();
+bool checkAdminAuth(AsyncWebServerRequest *request);   // a signed-in admin; nobody, while unclaimed
 void nomadAuthLoad();
 
 // isConfigPath() lives in NomadGuard.h with the rest of the path rules. Don't compare
@@ -3392,7 +3393,7 @@ void handleRangeRequest(AsyncWebServerRequest *request) {
   const bool download = request->hasParam("download");
   // the admin turned downloads off for this page (or for all): its download links stop,
   // playing and reading in the page still work. a signed-in admin can still download
-  if (download && downloadsOffFor(filePath) && !(isAdminAuthRequired() && checkAdminAuth(request))) {
+  if (download && downloadsOffFor(filePath) && !checkAdminAuth(request)) {
     request->send(403, "application/json", "{\"error\":\"Downloads are turned off for this page\"}");
     return;
   }
@@ -6856,8 +6857,10 @@ Serial.println("SD Card initialized successfully!");
     loadSettings();
     statusNow(SI_LOGO, ST_WORK, "Starting", nullptr, 40);
 #ifdef NOMAD_RESET_ADMIN_PASSWORD
-    // a forgotten admin password: build with -DNOMAD_RESET_ADMIN_PASSWORD=1, flash, let it
-    // boot once (the password and every kept sign-in are cleared), then flash a normal build
+    // a forgotten admin password, the old way: build with -DNOMAD_RESET_ADMIN_PASSWORD=1, flash,
+    // let it boot once (the password and every kept sign-in are cleared, so the unit is
+    // unclaimed: claim it again with the code from the screen), then flash a normal build.
+    // The BOOT button does the same without a PC (plan 6.1 §4.6).
     if (settings.adminPassword.length()) {
       settings.adminPassword = "";
       saveSettings();
@@ -7243,8 +7246,15 @@ Serial.println("SD Card initialized successfully!");
       for (const auto &route : kPageRoutes) {
         String filePath = String(route.file);
         String aliasPath = String("/") + route.alias;
-        server.on(filePath.c_str(), HTTP_GET, [filePath](AsyncWebServerRequest *request) { serveProtectedFile(request, filePath); });
-        server.on(aliasPath.c_str(), HTTP_GET, [filePath](AsyncWebServerRequest *request) { serveProtectedFile(request, filePath); });
+        // an unclaimed unit sends the admin page to /setup (the firmware's own page, so it works
+        // with any card); a claimed one pays one length check
+        const bool admin = filePath == "/admin.html";
+        auto serve = [filePath, admin](AsyncWebServerRequest *request) {
+          if (admin && !nomadAdminPasswordSet()) { request->redirect("/setup"); return; }
+          serveProtectedFile(request, filePath);
+        };
+        server.on(filePath.c_str(), HTTP_GET, serve);
+        server.on(aliasPath.c_str(), HTTP_GET, serve);
       }
     }
     // Serve root directory and default to index.html
@@ -7791,8 +7801,10 @@ server.on("/settings", HTTP_POST, [](AsyncWebServerRequest *request){
   // (POST /auth/password is the normal way, and never sends the password itself)
   if (doc.containsKey("adminPassword")) {
     const String pw = doc["adminPassword"].as<String>();
-    if (pw.length() == 0 || pw == "null") authStoreRecord("");
-    else authSetPlain(pw);
+    const char *problem = (pw.length() == 0 || pw == "null") ? "The admin password can't be removed. Set a new one instead."
+                                                             : authPlainProblem(pw);
+    if (problem) { request->send(400, "application/json", String("{\"error\":\"") + problem + "\"}"); return; }
+    authSetPlain(pw);
   }
   if (doc.containsKey("wifiSSID")) {
     const String ssid = doc["wifiSSID"].as<String>();
@@ -8594,10 +8606,10 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
 // Path rules for every request, routes and catch-all alike (NomadGuardWeb.h)
   installNomadGuard(server, NomadGuardHooks{
     [](AsyncWebServerRequest *request) { return checkAdminAuth(request); },
-    // the upload switches bind everyone but a signed-in admin (where there is a password:
-    // without one there is no telling the owner from a guest, so they bind the owner too)
+    // the upload switches bind everyone but a signed-in admin (an unclaimed unit has none,
+    // so they bind its owner too until they claim it)
     [](AsyncWebServerRequest *request, const String &path) {
-      return guestWritesOffFor(path) && !(isAdminAuthRequired() && checkAdminAuth(request));
+      return guestWritesOffFor(path) && !checkAdminAuth(request);
     },
     []() { return g_staMode; },
   });
