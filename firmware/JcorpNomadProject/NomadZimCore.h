@@ -310,6 +310,8 @@ public:
     size_t os = 4;
     uint32_t used = 0;                          // for least-recently-used
     int pins = 0;                               // responses still sending from buf
+    bool orphan = false;                        // its archive closed while it was pinned: it
+                                                // never matches again and goes at its last unpin
   };
 
   static const size_t IN_CHUNK = 16384;
@@ -323,6 +325,7 @@ public:
   // where the time goes (with hooks.nowUs): bytes unpacked, card bytes read, and the
   // microseconds spent in each. evictions: clusters dropped to make room
   uint64_t outBytes = 0, cardBytes = 0, zstdUs = 0, readUs = 0, evictions = 0;
+  uint32_t orphans = 0;                         // slots whose archive closed while they were pinned
 
   explicit Clusters(int slots) : _slots(slots) {}
   ~Clusters() { release(true); }
@@ -397,7 +400,22 @@ public:
     return TOO_BIG;
   }
 
-  void unpin(Slot *s) { if (s && s->pins > 0) s->pins--; }
+  void unpin(Slot *s) {
+    if (!s || s->pins <= 0) return;
+    s->pins--;
+    if (s->orphan && s->pins == 0) drop(*s);    // the last response from a closed archive is out
+  }
+
+  // a slot's place in the list, and back: the server counts unpins per slot (see
+  // NomadZimServe.h). The list never reallocates after the constructor
+  int slotIndex(const Slot *s) const {
+    return (!_slots.empty() && s >= &_slots[0] && s < &_slots[0] + _slots.size()) ? (int)(s - &_slots[0]) : -1;
+  }
+  Slot *slotAt(int i) { return (i >= 0 && (size_t)i < _slots.size()) ? &_slots[i] : nullptr; }
+
+  // the arena back, if it was given up for an oversize cluster that has gone since. One
+  // largest-free-block query, and only while the arena is missing
+  bool reclaim() { return _arena || (bigSize() == 0 && ensureArena()); }
 
   bool pinned() const { for (auto &s : _slots) if (s.pins) return true; return false; }
 
@@ -421,8 +439,19 @@ public:
   // let go of every cluster nothing is sending from
   void trim() { for (auto &s : _slots) drop(s); }
 
-  // forget an archive's clusters (the card went away, the archive closed)
-  void forget(Archive *a) { for (auto &s : _slots) if (s.a == a) drop(s); }
+  // forget an archive's clusters (the card went away, the archive closed). A slot still
+  // sending can't be freed yet; it becomes an orphan: find() never matches it (a new Archive
+  // can be made at the same address), its decoder is taken away so nothing unpacks into it
+  // through the old Archive again, and unpin() drops it when its last response is out.
+  // The old Archive* is never used again
+  void forget(Archive *a) {
+    for (auto &s : _slots) {
+      if (s.a != a) continue;
+      if (!s.pins) { drop(s); continue; }
+      if (!s.orphan) { s.orphan = true; orphans++; }
+      if (s.ctx) { s.ctx->owner = nullptr; s.ctx = nullptr; }
+    }
+  }
 
 private:
   std::vector<Slot> _slots;
@@ -475,9 +504,11 @@ private:
   }
 
   Slot *find(Archive &a, uint32_t c) {
-    for (auto &s : _slots) if (s.a == &a && s.c == c) return &s;
+    for (auto &s : _slots) if (s.a == &a && s.c == c && !s.orphan) return &s;
     return nullptr;
   }
+
+  static size_t satAdd(size_t a, size_t b) { return a > (size_t)-1 - b ? (size_t)-1 : a + b; }
 
   // the least recently used cluster nothing is sending from (and not `keep`)
   Slot *victim(Slot *keep) {
@@ -516,6 +547,13 @@ private:
     // its own buffer, the arena goes first if there's no room beside it
     size_t want = need + 4096;
     if (room(leaveBig) < want) {
+      // Would giving everything back even make room? The largest free block, plus the arena,
+      // plus every other own buffer nothing is sending from, is the most there could be. If
+      // even that is short, keep the arena: once given up it is rarely whole again (a 9 MB
+      // retry on an 8 MB unit used to cost it for nothing)
+      size_t could = satAdd(room(leaveBig), arenaSize());
+      for (auto &o : _slots) if (&o != &s && o.a && !o.pins && o.page0 < 0) could = satAdd(could, o.cap);
+      if (want > could) return TOO_BIG;
       for (auto &o : _slots) if (o.pins && &o != &s) return BUSY;
       for (auto &o : _slots) if (&o != &s) drop(o);
       // the arena goes too, as a last resort: getting it back may not be possible later

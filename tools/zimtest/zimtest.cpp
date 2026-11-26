@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <functional>
 #include <initializer_list>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -452,12 +453,143 @@ static void v11() {
   T(a.mime == "text/html" && mimeKind(a.mime) == nzim::MK_PAGE);
 }
 
+// V13: an oversize cluster on a unit with 2 MB free: refused without giving up the arena
+static void v13() {
+  Bytes f = zstdRaw(words({8, 9}, 4, 1));
+  put32(f, 5, 9u << 20);                                    // says 9 MB (under the 32 MB cap)
+  std::vector<Cluster> cs = {{5, f}, {5, zstdRaw(blobTable({str("ok")}))}};
+  std::vector<Entry> es = {{'C', "a", 0, -1, 0, 0}, {'C', "b", 0, -1, 1, 0}};
+  Open o(writeZim(es, cs, MIMES));
+  nzim::Clusters k(4);
+  T(k.claim());
+  const size_t arena = k.arenaSize();
+  g_largestFree = 2u << 20;
+  std::string g;
+  T(readBlob(k, o.a, 1, 0, &g) == nzim::OK && g == "ok");
+  int r = readBlob(k, o.a, 0, 0);
+  if (k.arenaSize() != arena) printf("      V13 returned %d, arena %zu -> %zu\n", r, arena, k.arenaSize());
+  T(r == nzim::TOO_BIG);
+  T(k.arenaSize() == arena && k.held() == 1);
+  // and when the arena is gone (a cluster that really needed it), reclaim() takes it back
+  g_largestFree = (size_t)1 << 40;
+  T(k.release(true) && k.arenaSize() == 0);
+  T(k.reclaim() && k.arenaSize() == arena);
+}
+
+// V14: an archive closed while a response still sends from one of its slots, and a new
+// Archive made at the same address: the old slot must never be found for it, and goes away
+// at its last unpin
+static void v14() {
+  std::vector<Cluster> one = {{5, zstdRaw(blobTable({str("old bytes")}))}};
+  std::vector<Cluster> two = {{5, zstdRaw(blobTable({str("new bytes")}))}};
+  std::vector<Entry> es = {{'C', "a", 0, -1, 0, 0}};
+  Open first(writeZim(es, one, MIMES)), second(writeZim(es, two, MIMES));
+  nzim::Clusters k(4);
+  alignas(nzim::Archive) unsigned char room[sizeof(nzim::Archive)];
+  nzim::Archive *a = new (room) nzim::Archive();
+  a->parts = first.a.parts;
+  T(a->open() == nzim::OK);
+  const uint8_t *data = nullptr; size_t len = 0; nzim::Clusters::Slot *pinned = nullptr;
+  T(k.blob(*a, 0, 0, data, len, pinned) == nzim::OK && asString(data, len) == "old bytes");
+  k.forget(a);                                              // the archive closes mid-send
+  T(k.held() == 1 && k.orphans == 1);
+  T(asString(data, len) == "old bytes");                    // the response can still finish
+  a->~Archive();
+  nzim::Archive *b = new (room) nzim::Archive();            // the same address, other content
+  b->parts = second.a.parts;
+  T(b->open() == nzim::OK && b == a);
+  std::string g;
+  T(readBlob(k, *b, 0, 0, &g) == nzim::OK && g == "new bytes");   // not the orphan's
+  T(k.held() == 2);
+  T(k.slotIndex(pinned) >= 0 && k.slotAt(k.slotIndex(pinned)) == pinned);
+  k.unpin(pinned);                                          // its last byte is out
+  T(k.held() == 1);
+  b->~Archive();
+}
+
+// --mutate N [SEED]: random byte, word and length damage to small archives, every entry point on
+// each. Deterministic for a seed. Nothing may crash, hang or trip a sanitizer
+static uint64_t g_rng = 0;
+static uint32_t rnd() { g_rng ^= g_rng << 13; g_rng ^= g_rng >> 7; g_rng ^= g_rng << 17; return (uint32_t)(g_rng >> 11); }
+static void fuzz(long n, uint64_t seed) {
+  g_rng = seed * 0x9E3779B97F4A7C15ull + 1;
+  g_largestFree = 8u << 20;                                 // as on the device: no huge buffers
+  std::vector<Bytes> bases;
+  {
+    std::vector<Cluster> cs = {
+      {5, zstdRaw(blobTable({str("<html><head><title>A</title></head><body>hi</body></html>"), str("body{}")}))},
+      {1, blobTable({str("raw bytes"), str("more")})},
+      {5, zstdRaw(blobTable({str("streamed one"), str("streamed two")}), false)},
+      {0x15, zstdRaw(blobTable({str("ext a"), str("ext bb")}, 8))},
+      {0x11, blobTable({str("raw ext")}, 8)},
+    };
+    std::vector<Entry> es = {
+      {'C', "A/Page.html", 0, -1, 0, 0}, {'C', "s/style.css", 1, -1, 0, 1}, {'C', "i/raw", 2, -1, 1, 1},
+      {'C', "Old", 0, 0}, {'C', "s/one", 0, -1, 2, 0}, {'C', "x/e", 3, -1, 3, 1}, {'C', "x/r", 2, -1, 4, 0},
+      {'W', "mainPage", 0, 0},
+    };
+    es[3].redirectTo = 0; es[7].redirectTo = 0;
+    bases.push_back(writeZim(es, cs, MIMES, 0));
+    bases.push_back(oneCluster(words({8, 12, 16}, 4, 8)));
+    bases.push_back(oneCluster(words({16, 24, 32}, 8, 16), 0x15));
+  }
+  const std::string manifest = "{\"archives\":[{\"idx\":0,\"parts\":[{\"path\":\"/Archive/a.zimaa\"},{\"path\":\"/Archive/a.zimab\"}]}]}";
+  nzim::Clusters k(6);
+  long blobs = 0, oks = 0;
+  for (long it = 0; it < n; it++) {
+    Bytes z = bases[rnd() % bases.size()];
+    const int edits = 1 + rnd() % 4;
+    for (int e = 0; e < edits; e++) {
+      const uint32_t kind = rnd() % 10;
+      size_t at = rnd() % z.size();
+      if (kind < 2) at = rnd() % 80;                        // the header
+      if (kind < 5) z[at] ^= (uint8_t)(1u << (rnd() % 8));
+      else if (kind < 8 && at + 4 <= z.size()) {
+        static const uint32_t magic[] = {0, 1, 0xFFFFFFFF, 0x7FFFFFFF, 0x80000000, 8, 16, 0xFFFFFFF8};
+        put32(z, at, rnd() % 2 ? magic[rnd() % 8] : rnd());
+      } else if (kind == 8) z.resize(at + 1);               // cut short
+      else z.insert(z.begin() + at, (uint8_t)rnd());        // a byte too many
+    }
+    Open o(z);
+    if (o.r == nzim::OK) {
+      for (const char *u : {"C/A/Page.html", "C/Old", ""}) nzim::resolve(o.a, 0, u, "", "");
+      const uint32_t entries = o.a.entryCount < 32 ? o.a.entryCount : 32;
+      for (uint32_t i = 0; i < entries; i++) {
+        nzim::Dirent d;
+        if (o.a.direntByIndex(i, d) != nzim::OK || d.redirect) continue;
+        uint64_t off, size;
+        o.a.rawBlob(d.cluster, d.blob, off, size);
+        const uint8_t *data = nullptr; size_t len = 0; nzim::Clusters::Slot *slot = nullptr;
+        blobs++;
+        if (k.blob(o.a, d.cluster, d.blob, data, len, slot) == nzim::OK) {
+          oks++;
+          volatile uint8_t sum = 0;
+          for (size_t j = 0; j < len; j++) sum ^= data[j];   // every byte claimed must be readable
+          nzim::frameScriptAt(data, len);
+          k.unpin(slot);
+        }
+        nzim::cleanMime(o.a.mimeOf(d));
+      }
+    }
+    k.forget(&o.a);
+    std::string m = manifest;
+    for (int e = 0; e < 3; e++) m[rnd() % m.size()] = (char)rnd();
+    if (rnd() % 4 == 0) m.resize(rnd() % m.size());
+    char *mb = (char *)malloc(m.size() ? m.size() : 1);
+    memcpy(mb, m.data(), m.size());
+    nzim::manifestParts(mb, m.size(), 0);
+    free(mb);
+  }
+  T(k.held() == 0);
+  printf("mutate: %ld archives, %ld blob reads (%ld OK), seed %llu\n", n, blobs, oks, (unsigned long long)seed);
+}
+
 struct Case { const char *name; std::function<void()> run; };
 static std::vector<Case> cases() {
   return {
     {"good", goodPaths},
     {"V1", v1}, {"V2", v2}, {"V3", v3}, {"V4", v4}, {"V5", v5}, {"V6", v6},
-    {"V7", v7}, {"V8", v8}, {"V9", v9}, {"V10", v10}, {"V11", v11}, {"V12", v12},
+    {"V7", v7}, {"V8", v8}, {"V9", v9}, {"V10", v10}, {"V11", v11}, {"V12", v12}, {"V13", v13}, {"V14", v14},
   };
 }
 
@@ -470,6 +602,13 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--only") && i + 1 < argc) only = argv[++i];
     else if (!strcmp(argv[i], "--list")) { for (auto &c : cases()) printf("%s\n", c.name); return 0; }
+    else if (!strcmp(argv[i], "--mutate") && i + 1 < argc) {
+      const long n = atol(argv[++i]);
+      const uint64_t seed = i + 1 < argc ? strtoull(argv[++i], nullptr, 10) : 1;
+      fuzz(n, seed);
+      printf("%d passed, %d failed\n", g_pass, g_fail);
+      return g_fail ? 1 : 0;
+    }
   }
   for (auto &c : cases()) {
     if (only && strcmp(only, c.name)) continue;
