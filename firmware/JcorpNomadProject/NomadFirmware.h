@@ -36,6 +36,7 @@
 #include <esp_heap_caps.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/pk.h>
+#include "NomadFwTrailer.h"   // the trailer check itself, kept host-testable (tools/fwtest)
 
 // the public half of the update key. Bench builds trust a throwaway key instead
 #if NOMAD_FW_DEVKEY
@@ -43,6 +44,12 @@
 #else
 #include "NomadFirmwareKey.h"
 #endif
+// the key list fwParseTrailer takes: one key here (a list of several comes with U's
+// NomadReleaseKeys.h). A zero-length array is ill-formed C++, so a build with no key keeps a
+// one-entry array and a count of 0
+struct FwKey1 { const unsigned char *der; size_t len; };
+static const FwKey1 FW_KEYS[1] = { { NOMAD_FW_PUBKEY, NOMAD_FW_PUBKEY_LEN } };
+static const size_t FW_KEY_COUNT = NOMAD_FW_PUBKEY_LEN > 0 ? 1 : 0;
 
 // which board this firmware drives: an image for another one is refused (a USB-C image
 // on a USB-A board runs fine with a dark screen, which no self-test can see)
@@ -85,6 +92,7 @@ extern bool g_staMode;
 extern volatile bool g_fwPausingMedia;
 
 static const size_t FW_TRAILER = 512;
+static_assert(FW_TRAILER == NOMAD_FW_TRAILER_BYTES, "the trailer is 512 bytes everywhere");
 static const size_t FW_SLICE_MAX = 64 * 1024;
 static const uint32_t FW_PROVE_MS = 60000;      // up this long, with the checks passing
 static const uint32_t FW_DEADLINE_MS = 120000;  // still not proven by now: go back
@@ -158,32 +166,27 @@ static bool fwBegin(uint32_t total, bool older) {
   return true;
 }
 
-// the trailer: is it ours, does it match, is it signed, is it for this board
+// the trailer: is it ours, does it match, is it signed, is it for this board. The checks
+// themselves are fwParseTrailer (NomadFwTrailer.h), in the order they have always run; each
+// result keeps the message it always had.
 static bool fwCheckTrailer(const uint8_t imageSha[32]) {
-  const uint8_t *t = g_fw.trailer;
-  if (memcmp(t, "NOMADFW1", 8) != 0) { fwFail("That isn't a Nomad firmware file (.nomadfw)."); return false; }
-  const uint32_t size = t[8] | (t[9] << 8) | (t[10] << 16) | ((uint32_t)t[11] << 24);
-  if (size != g_fw.total - FW_TRAILER) { fwFail("The file is cut short or padded."); return false; }
-  if (memcmp(t + 12, imageSha, 32) != 0) { fwFail("The firmware doesn't match its own checksum. It was damaged on the way."); return false; }
-  const size_t metaLen = t[44] | (t[45] << 8);
-  if (metaLen == 0 || 46 + metaLen + 2 > FW_TRAILER) { fwFail("The firmware's description is unreadable."); return false; }
-  const size_t sigAt = 46 + metaLen;
-  const size_t sigLen = t[sigAt] | (t[sigAt + 1] << 8);
-  if (sigLen == 0 || sigAt + 2 + sigLen > FW_TRAILER) { fwFail("The firmware isn't signed."); return false; }
-  if (NOMAD_FW_PUBKEY_LEN == 0) { fwFail("This firmware build has no update key, so it can't check what it is given. Update it over USB."); return false; }
-  uint8_t signedSha[32];
-  mbedtls_sha256(t, sigAt, signedSha, 0);
-  mbedtls_pk_context pk;
-  mbedtls_pk_init(&pk);
-  int rc = mbedtls_pk_parse_public_key(&pk, NOMAD_FW_PUBKEY, NOMAD_FW_PUBKEY_LEN);
-  if (rc == 0) rc = mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, signedSha, 32, t + sigAt + 2, sigLen);
-  mbedtls_pk_free(&pk);
-  if (rc != 0) { fwFail("The signature doesn't check out. Only firmware from nomadflash can go on over the air."); return false; }
-  StaticJsonDocument<384> meta;
-  if (deserializeJson(meta, (const char *)(t + 46), metaLen)) { fwFail("The firmware's description is unreadable."); return false; }
-  g_fw.board = String((const char *)(meta["board"] | ""));
-  g_fw.version = String((const char *)(meta["version"] | ""));
-  g_fw.channel = String((const char *)(meta["channel"] | ""));
+  FwTrailerMeta meta;
+  int signer = -1;
+  switch (fwParseTrailer(g_fw.trailer, g_fw.total, imageSha, FW_KEYS, FW_KEY_COUNT, &signer, &meta)) {
+    case FWT_OK: break;
+    case FWT_NOT_OURS: fwFail("That isn't a Nomad firmware file (.nomadfw)."); return false;
+    case FWT_SIZE: fwFail("The file is cut short or padded."); return false;
+    case FWT_IMAGE_SHA: fwFail("The firmware doesn't match its own checksum. It was damaged on the way."); return false;
+    case FWT_SIG_LEN: fwFail("The firmware isn't signed."); return false;
+    case FWT_NO_KEY: fwFail("This firmware build has no update key, so it can't check what it is given. Update it over USB."); return false;
+    case FWT_BAD_SIG: fwFail("The signature doesn't check out. Only firmware from nomadflash can go on over the air."); return false;
+    case FWT_META_LEN:
+    case FWT_META_JSON:
+    default: fwFail("The firmware's description is unreadable."); return false;
+  }
+  g_fw.board = String(meta.board);
+  g_fw.version = String(meta.version);
+  g_fw.channel = String(meta.channel);
   if (g_fw.board != NOMAD_BOARD_ID) { fwFail("That firmware is for a " + g_fw.board + " board and this one is " NOMAD_BOARD_ID "."); return false; }
   if (!g_fw.older && fwCompare(g_fw.version, NOMAD_FW_VERSION) <= 0) {
     fwFail("That's " + g_fw.version + ", not newer than the " NOMAD_FW_VERSION " already running. Tick Allow older versions to go back.");
@@ -454,7 +457,7 @@ static void nomadFirmwareRegister(AsyncWebServer &server) {
     const esp_partition_t *run = esp_ota_get_running_partition();
     d["slot"] = run ? run->label : "?";
     d["spare"] = esp_ota_get_next_update_partition(nullptr) != nullptr;
-    d["signed"] = NOMAD_FW_PUBKEY_LEN > 0;
+    d["signed"] = FW_KEY_COUNT > 0;
     d["wifiMode"] = g_staMode && WiFi.status() == WL_CONNECTED;
     d["canPull"] = NOMAD_FW_PULL_ANY_MODE || (g_staMode && WiFi.status() == WL_CONNECTED);
     d["proving"] = g_fwProving;
