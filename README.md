@@ -1,7 +1,9 @@
-# <div align="center">Jcorp Nomad</div>
+# <div align="center">Nomad</div>
+
+> **This is [tunlezah/nomad](https://github.com/tunlezah/nomad), a fork of Jcorp Nomad by Jcorp Tech.** It adds the security fixes in [docs/security-fixes](docs/security-fixes/README.md), and its firmware and interface updates come from this repository, signed with this fork's own keys (see [Moving a Nomad to this fork's updates](#moving-a-nomad-to-this-forks-updates)). The "Jcorp" and "Nomad" names and logos belong to Jcorp Tech ([LICENSING.md](LICENSING.md)); this fork's own name and logo are still to come, and "Nomad" is used in the meantime. The store and Ko-fi links below are the original author's.
 
 <div align="center">
-  <img src="NomadCoverMk5.jpg" alt="Jcorp Nomad Offline Media Server" width="800">
+  <img src="NomadCoverMk5.jpg" alt="Nomad Offline Media Server" width="800">
 </div>
 
 <p align="center"><b>A portable, offline media server powered by the ESP32-S3 in a thumbdrive form factor.</b><br>
@@ -156,6 +158,8 @@ The case slides together **front-to-back**, so there's no direct pressure on the
 
 ## Flash It From Your Browser
 
+**This fork:** its own flash page, **[tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/)**, goes live with this fork's first release. It flashes this fork's firmware, which takes updates from this repository. The original author's site, described below, flashes the original firmware, which takes updates only from the original author.
+
 If you would rather skip Arduino IDE entirely, **[nomadflash.jcorptech.net](https://nomadflash.jcorptech.net)** does the setup from a browser tab. The firmware is already compiled, so there is nothing to install and no library versions to line up. This system will lag a bit behind on the latest version, but makes setup much easier for most users. 
 
 It covers three things:
@@ -176,6 +180,16 @@ Formatting is the one step it cannot do, because a web page has no access to dri
 **Requires Chrome, Edge or Opera on a desktop.** It uses Web Serial and the File System Access API, which Firefox and Safari do not implement, neither will work on iOS or Android unfortunately.
 
 ---
+
+## Moving a Nomad to this fork's updates
+
+A Nomad running the original firmware only accepts updates signed by the original author, and nothing over the air can change that, so moving it to this fork's updates takes one flash over USB. After that, firmware and interface updates come from this repository in the admin panel.
+
+1. Open **[tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/)** in Chrome or Edge on a computer, or Chrome on Android, and plug Nomad in. The admin panel's "Flash mode" button puts it into download mode.
+2. Pick USB-A or USB-C to match your board, choose Install, and **leave "Erase device" unticked**. That keeps Nomad's own settings and your card as they are.
+3. Check: admin panel, Firmware says "Updates from tunlezah/nomad on GitHub. Accepts firmware signed with ..." and a key id. Compare that id with the one on the flash page and in this repository's release notes.
+
+The key ids are listed here once the owner has made the keys. A Nomad still on the original firmware keeps working and keeps following the original author's updates.
 
 ## Software Requirements
 
