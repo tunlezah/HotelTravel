@@ -174,13 +174,17 @@ Formatting is the one step it cannot do, because a web page has no access to dri
 
 ## Software Requirements
 
-- Arduino IDE, with the **esp32 board package 3.3.3**
-- Arduino libraries, exact versions. These are what the shipped build compiles against, and mismatches here are the single most common build failure:
-  - `ArduinoJson` by Benoit Blanchon **7.3.0**
-  - `Async TCP` by ESP32Async **3.6.0**
-  - `LVGL` by kisvegabor **8.3.10**
-  - `SdFat` by Bill Greiman **2.3.0** - this one is required for exFAT, it is not optional
-- ESP Async WebServer 3.12.1 is now included in the firmware (`firmware/JcorpNomadProject/src/AsyncWebServer`), adding a limit on how much one request can ask for. Its a small patch to fix some bugs I had in testing. 
+The firmware builds with one script, from a pinned toolchain:
+
+```bash
+tools/build.sh                     # both boards, into dist/
+```
+
+`tools/build.sh` downloads arduino-cli 1.5.1, the **esp32 board package 3.3.3** and the exact libraries (`ArduinoJson` 7.3.0, `Async TCP` 3.6.0 by ESP32Async, `LVGL` 8.3.10, `SdFat` 2.3.0), checks every archive against the SHA-256 in `tools/build/toolchain.lock`, and builds both boards (`--board s3-usba` or `--board s3-usbc` for one). It needs Linux (or macOS/Windows with `--docker`), bash, python3 and curl, and keeps its downloads (about 1.5 GB) in `~/.cache/nomad-toolchain`. `tools/flash-nomad.sh` builds with it and flashes a board over USB. ESP Async WebServer 3.12.1 is carried in the firmware (`firmware/JcorpNomadProject/src/AsyncWebServer`), with a limit on how much one request can ask for.
+
+`tools/build.sh --reproducible` builds the committed source in a way anyone can repeat byte for byte; `--docker` does it in a pinned container. [docs/building-and-verifying.md](docs/building-and-verifying.md) explains how to check that a published build matches this source, how to build without over-the-air updates or with your own signing key, and how to decode a crash.
+
+The Arduino IDE still works (esp32 board package 3.3.3 and the library versions above, exactly: mismatches are the most common build failure), but its builds are not byte-identical to the script's.
 
 If you would rather not deal with the library alignment and scary software, use the browser flasher above its very cool. 
 

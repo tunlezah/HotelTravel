@@ -2,7 +2,9 @@
 
 This pack turns the security and reliability review of Jcorp Nomad (this fork, `tunlezah/nomad`, reviewed 2026-11-25) into work a coding agent can implement. It covers the seven "Before you use it" steps from section 6 of that review, plus moving all updates to this repo and the owner's UI redesign spec (R). Each step becomes a code fix, so the device is safe without the owner having to remember the advice. Everything else the review found is listed under [Future fixes](#future-fixes).
 
-**Status: design only.** Nothing here has been implemented. No firmware was compiled or run on a device while writing it: there was no ESP32 toolchain. Pure logic was prototyped and host-tested where the docs say so. Every workstream ends with an on-device test script, and those tests are the real acceptance gate.
+**Status: Phase 0 implemented (2026-11-26):** 6.7 steps 1–7 (the pinned toolchain, `tools/build.sh`, `tools/nomadfw.py`, `NomadFwTrailer.h` with `tools/fwtest`, the build stamp, CI, docs) and U step 1 / 6.6 step 1 (`NomadUpdateConfig.h`, channel `stable`, placeholder keys). Both boards compile with the pinned toolchain; on-device tests are still to run. The rest is design only.
+
+**Original status: design only.** When this pack was written, nothing had been implemented. No firmware was compiled or run on a device while writing it: there was no ESP32 toolchain. Pure logic was prototyped and host-tested where the docs say so. Every workstream ends with an on-device test script, and those tests are the real acceptance gate.
 
 ## Contents
 
@@ -328,7 +330,8 @@ Everything the review found that is not one of the section-6 steps, plus everyth
 - **A per-file hash cache, a card build marker, clearing orphan `.nomad-new` files at boot, and delta updates.** [6.6]
 - **Manifest expiry** (needs trusted time) and multi-signature thresholds. [6.6]
 - **A custom domain for the update site, hardware-token signing, an owner-run map-pack mirror, and a full card-setup web flasher.** [U]
-- **SLSA or GitHub artifact attestations, Dependabot for the pinned actions, and an on-device check of the build stamp.** [6.7]
+- **SLSA or GitHub artifact attestations, Dependabot for the pinned actions, and an on-device check of the build stamp.** [6.7] Newer majors of the four pinned actions already exist (checkout v7, cache v6, upload-artifact v7, download-artifact v8; seen 2026-11-26). [phase 0]
+- **The .nomadfw trailer's zero padding after the signature is neither signed nor checked.** A copy of a signed file with changed padding bytes still installs, but has a different file SHA-256, which muddles "same file" checks by hash (`firmware.json` `sha256`, `SHA256SUMS`). Require zeros in `fwParseTrailer` and `nomadfw.py verify`, together. Found by fwtest's mutation vectors. [phase 0]
 - **Byte-identical builds on macOS and Windows; building the toolchain from source.** [6.7]
 - **Not planned:** eFuse anti-rollback, Secure Boot and flash encryption. They are irreversible, and they conflict with `LICENSING.md`. [6.7, U]
 
