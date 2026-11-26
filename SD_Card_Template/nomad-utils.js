@@ -400,7 +400,7 @@ const NomadAdmin = {
       card.className = 'na-card';
       const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
       const title = mk('div', 'na-title', 'Confirm your password');
-      const text = mk('div', 'na-text', 'Nomad asks for the admin password again before changes like this one.');
+      const text = mk('div', 'na-text', NOMAD_NAME + ' asks for the admin password again before changes like this one.');
       const input = mk('input');
       input.type = 'password';
       input.autocomplete = 'current-password';
@@ -463,12 +463,12 @@ const NomadAdmin = {
           input.value = '';
           if (r.status === 429) wait(j.wait || +(r.headers.get('Retry-After') || 30));
           else if (r.status === 401 && !j.confirm) { this.signedOut(); err.textContent = 'Signed out. Sign in again on the admin page.'; }
-          else err.textContent = r.status === 401 ? 'Wrong password.' : `Nomad didn't answer (HTTP ${r.status}).`;
+          else err.textContent = r.status === 401 ? 'Wrong password.' : `${NOMAD_NAME} didn't answer (HTTP ${r.status}).`;
           input.focus();
         } catch (ex) {
           ok.textContent = 'Confirm';
           ok.disabled = false;
-          err.textContent = "Couldn't reach Nomad.";
+          err.textContent = "Couldn't reach " + NOMAD_NAME + ".";
         }
       };
     });
@@ -1269,7 +1269,7 @@ const NomadUpload = {
           if (await NomadAdmin.confirm()) return this._status(path, total, true);
           throw this._fail('Not uploaded: the password wasn\'t confirmed.', 'all');
         }
-        throw this._fail(r.status === 401 ? 'That folder needs the admin password.' : (j.error || 'Uploads are turned off on Nomad.'), 'all');
+        throw this._fail(r.status === 401 ? 'That folder needs the admin password.' : (j.error || 'Uploads are turned off on ' + NOMAD_NAME + '.'), 'all');
       }
       if (!r.ok) return null;
       return await r.json();
@@ -1346,11 +1346,11 @@ const NomadUpload = {
         if (r.status === 413) throw this._fail('Too big for this card. The limit is 4 GB.', 'file');
         if (r.status === 401) throw this._fail('That folder needs the admin password.', 'all');
         if (r.status === 403 && j.confirm && await NomadAdmin.confirm()) continue;   // the same slice again
-        if (r.status === 403) throw this._fail(j.error || 'Uploads are turned off on Nomad.', 'all');
-        if (r.status === 400) throw this._fail('Nomad refused this file name.', 'file');
+        if (r.status === 403) throw this._fail(j.error || 'Uploads are turned off on ' + NOMAD_NAME + '.', 'all');
+        if (r.status === 400) throw this._fail(NOMAD_NAME + ' refused this file name.', 'file');
         // lost connection, the card busy (503), the same file coming from another phone
         // (409 busy): wait, ask how much arrived, carry on
-        if (++misses > this.RETRIES) throw this._fail('Connection to Nomad lost. Try again to carry on from where it stopped.', 'file');
+        if (++misses > this.RETRIES) throw this._fail('Connection to ' + NOMAD_NAME + ' lost. Try again to carry on from where it stopped.', 'file');
         show(offset, 'Connection lost. Trying again (' + misses + ')');
         await this._wait(Math.min(15000, 1000 * 2 ** (misses - 1)));
         st = await this._status(base + '/' + name, file.size);
@@ -1379,8 +1379,8 @@ const NomadUpload = {
     if (r.status >= 200 && r.status < 300) return 'done';
     if (r.status === 409) throw this._fail('A file by this name is already on the card.', 'file');
     if (r.status === 401) throw this._fail('That folder needs the admin password.', 'all');
-    if (r.status === 403) throw this._fail(r.json.error || 'Uploads are turned off on Nomad.', 'all');
-    throw this._fail(r.status ? 'Nomad refused the upload (HTTP ' + r.status + ').' : 'The connection to Nomad was lost.', 'file');
+    if (r.status === 403) throw this._fail(r.json.error || 'Uploads are turned off on ' + NOMAD_NAME + '.', 'all');
+    throw this._fail(r.status ? NOMAD_NAME + ' refused the upload (HTTP ' + r.status + ').' : 'The connection to ' + NOMAD_NAME + ' was lost.', 'file');
   },
 
   /* uploads `files` into `dir`, one at a time, resolves with how many were added */

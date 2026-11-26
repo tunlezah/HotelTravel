@@ -426,7 +426,7 @@ static inline const char *nomadWriteMessage(NomadWriteVerdict v) {
     case NW_BAD_PATH:     return "Invalid path";
     case NW_NEVER:        return "That location cannot be changed";
     case NW_ADMIN:        return "Admin login required to change that";
-    case NW_GUESTS_OFF:   return "Uploads are turned off on Nomad";
+    case NW_GUESTS_OFF:   return "Uploads are turned off here";
     case NW_TYPE:         return "Visitors can't add that kind of file here";
     case NW_SET_PASSWORD: return "Set an admin password in the admin panel to change that from the web";
   }

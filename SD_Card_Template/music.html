@@ -7,10 +7,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <title>Nomad • Music</title>
 <link rel="stylesheet" href="master.css">
-<script src="/theme-boot.js?v=9"></script>
+<script src="/theme-boot.js?v=10"></script>
 <script src="/nomad-icons.js?v=1"></script>
 <script src="theme-manager.js?v=7"></script>
-<script src="/nomad-utils.js?v=54"></script>
+<script src="/nomad-utils.js?v=55"></script>
 <style>
   /* dvh, not vh: 100vh on a phone includes the strip under the address bar, which hides the
      player's controls */
@@ -562,7 +562,7 @@ function playTrack(track, _retryCount, _resumeAt){
         showToast(`Couldn't play "${track.name || 'that song'}". Skipping.`);
         setTimeout(() => { if(gen === _playGeneration) handleNext(true); }, 1500);
       } else {
-        showToast("Several songs in a row wouldn't play. Check Nomad is in reach.");
+        showToast("Several songs in a row wouldn't play. Check " + NOMAD_NAME + " is in reach.");
       }
     };
     _failCurrent = onFail;

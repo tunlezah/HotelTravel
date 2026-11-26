@@ -139,14 +139,14 @@
       try {
         const r = await fetch('/listfiles?dir=' + encodeURIComponent(path) + '&_=' + Date.now(), { cache: 'no-store', headers: headers() });
         if (ticket !== loading) return;
-        if (!r.ok) { entries = []; say(r.status === 404 ? 'This folder is not on the card.' : 'Nomad did not answer (HTTP ' + r.status + ').'); draw(); return; }
+        if (!r.ok) { entries = []; say(r.status === 404 ? 'This folder is not on the card.' : NOMAD_NAME + ' did not answer (HTTP ' + r.status + ').'); draw(); return; }
         const arr = JSON.parse(await r.text());
         truncated = arr.some((e) => e && e.truncated);
         entries = arr.filter((e) => e && e.name && !e.truncated).map((e) => ({ name: String(e.name).replace(/\/$/, ''), dir: !!e.isDir, size: +e.size || 0 }));
         if (opts.onPath) opts.onPath(path);
         draw();
       } catch (e) {
-        if (ticket === loading) { say("Couldn't reach Nomad."); entries = []; draw(); }
+        if (ticket === loading) { say("Couldn't reach " + NOMAD_NAME + "."); entries = []; draw(); }
       }
     }
     function drawCrumbs() {
@@ -288,7 +288,7 @@
         const r = await fetch('/media?file=' + encodeURIComponent(full) + '&_=' + Date.now(), { cache: 'no-store' });
         if (!r.ok) { say(`Couldn't open it (HTTP ${r.status}).`); return; }
         text = await r.text();
-      } catch (e) { say("Couldn't reach Nomad."); return; }
+      } catch (e) { say("Couldn't reach " + NOMAD_NAME + "."); return; }
       const ed = document.createElement('div');
       ed.className = 'nf-editor';
       ed.innerHTML = `<header><button class="nf-btn" data-a="close">Close</button><b>${esc(full)}</b><button class="nf-btn primary" data-a="save">Save</button></header><textarea spellcheck="false"></textarea>`;

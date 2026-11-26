@@ -7,9 +7,9 @@
   <title>Nomad • Document</title>
   <link rel="icon" href="/favicon.ico">
   <link rel="stylesheet" href="/master.css">
-  <script src="/theme-boot.js?v=9"></script>
+  <script src="/theme-boot.js?v=10"></script>
   <script src="/nomad-icons.js?v=1"></script>
-  <script src="/nomad-utils.js?v=54"></script>
+  <script src="/nomad-utils.js?v=55"></script>
   <script src="/theme-manager.js?v=7"></script>
   <script src="/assets/nomad-docs.js?v=3"></script>
   <style>
@@ -76,7 +76,7 @@
     const path = new URLSearchParams(location.search).get('file') || '';
     const name = path.split('/').pop() || 'Document';
     $('title').textContent = name;
-    document.title = 'Nomad • ' + name;
+    document.title = NOMAD_NAME + ' • ' + name;
     const src = '/media?file=' + encodeURIComponent(path);
 
     $('back').onclick = () => {
@@ -100,10 +100,10 @@
       for (let attempt = 0; ; attempt++) {
         let r;
         try { r = await fetch(src, { cache: 'no-cache' }); }
-        catch (e) { if (attempt < 3) { await new Promise((ok) => setTimeout(ok, 1000 * (attempt + 1))); continue; } throw new Error("Couldn't reach Nomad. Check you're still on its WiFi."); }
+        catch (e) { if (attempt < 3) { await new Promise((ok) => setTimeout(ok, 1000 * (attempt + 1))); continue; } throw new Error("Couldn't reach " + NOMAD_NAME + ". Check you're still on its WiFi."); }
         if (r.status === 503 && attempt < 5) { await new Promise((ok) => setTimeout(ok, 800 * (attempt + 1))); continue; }
         if (r.status === 404) throw new Error("This file isn't on the card any more.");
-        if (!r.ok) throw new Error(`Nomad couldn't send the file (HTTP ${r.status}).`);
+        if (!r.ok) throw new Error(`${NOMAD_NAME} couldn't send the file (HTTP ${r.status}).`);
         const total = +(r.headers.get('Content-Length') || 0);
         if (total > NomadDocs.MAX_BYTES) { try { r.body && r.body.cancel(); } catch (e) {} return { tooBig: true, total }; }
         if (!r.body || !r.body.getReader || !total) return { buffer: await r.arrayBuffer() };

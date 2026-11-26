@@ -380,8 +380,8 @@ async function openEpubReader(path) {
         epubViewer.innerHTML = '<p class="error-message">' + (m === 'engine missing'
             ? 'The e-book reader is missing from the card. Copy the card files onto it again.'
             : /timeout/i.test(m)
-            ? 'The book is taking too long to open. Check you\'re still on Nomad\'s WiFi, then try again.'
-            : /fetch|network/i.test(m) ? 'Lost touch with Nomad. Check you\'re still on its WiFi, then reload.'
+            ? 'The book is taking too long to open. Check you\'re still on ' + NOMAD_NAME + '\'s WiFi, then try again.'
+            : /fetch|network/i.test(m) ? 'Lost touch with ' + NOMAD_NAME + '. Check you\'re still on its WiFi, then reload.'
             : 'Couldn\'t open this book. It may be damaged: try copying it to the card again.') + '</p>';
     }
 }

@@ -575,7 +575,7 @@ class Deferred : public AsyncWebServerResponse {
                             (int)_j->kind, (unsigned)streamDmaFree(), _j->path.c_str());
     if (late && !_j->ready.load(std::memory_order_acquire)) {
       _j = std::make_shared<Job>();
-      _j->note(503, "Couldn't open this page", "Nomad is busy. Go back and try again. (d)");
+      _j->note(503, "Couldn't open this page", NOMAD_APP_NAME " is busy. Go back and try again. (d)");
       _j->done();
     }
     _inner = build(_req, _j);
@@ -644,7 +644,7 @@ static bool lookUp(const JobP &j) {
       delete (JobP *)m.p;
       s_busy++;
       Serial.printf("[zim] busy q: unzip line full (%u)\n", (unsigned)uxQueueMessagesWaiting(g_uq));
-      j->note(503, "Couldn't open this page", "Nomad is busy. Go back and try again. (q)");
+      j->note(503, "Couldn't open this page", NOMAD_APP_NAME " is busy. Go back and try again. (q)");
       return false;
     }
   }
@@ -700,8 +700,8 @@ static bool unpack(const JobP &j) {
     Serial.printf("[zim] busy u: r=%d waited %ums held %d line %u\n", r, (unsigned)(j->waited ? millis() - j->busySince : 0),
                   g_clusters->held(), (unsigned)uxQueueMessagesWaiting(g_uq));
     j->note(503, "Couldn't open this page", r == nzim::TOO_BIG
-            ? "This part of the archive is too big for Nomad's memory."
-            : r == nzim::BUSY ? "Nomad is busy. Go back and try again. (u)"
+            ? "This part of the archive is too big for " NOMAD_APP_NAME "'s memory."
+            : r == nzim::BUSY ? NOMAD_APP_NAME " is busy. Go back and try again. (u)"
             : "The archive could not be read here (" + String(r) + ").");
     return false;
   }

@@ -90,8 +90,8 @@ void nomadStaBoot() {
     settings.staPassword = g_cardStaPass;
     settings.staPersist = g_cardStaAuto;
     moved = nomadStaSave();
-    if (moved) webLogf("info", "WiFi Mode network moved from the card to Nomad");
-    else webLogf("error", "Couldn't save the WiFi Mode network on Nomad: kept on the card for now");
+    if (moved) webLogf("info", "WiFi Mode network moved from the card to " NOMAD_APP_NAME "");
+    else webLogf("error", "Couldn't save the WiFi Mode network on " NOMAD_APP_NAME ": kept on the card for now");
   }
   if (v == 0 && moved && p.begin(NOMAD_SEC_NS, false)) { p.putUChar("v", 1); p.end(); }
   if (moved) nomadStaLoad();                         // what NVS holds is what runs
@@ -133,8 +133,8 @@ void nomadAdminBoot() {
     const bool cardHas = g_cardAdminRec.length() && g_cardAdminRec != "null";
     rec = cardHas ? g_cardAdminRec : String("");
     ok = nomadAdminSave(rec);                        // also marks the move done (adm_v)
-    if (cardHas) webLogf(ok ? "info" : "error", ok ? "Admin password moved from the card to Nomad"
-                                                   : "Couldn't save the admin password on Nomad: kept on the card for now");
+    if (cardHas) webLogf(ok ? "info" : "error", ok ? "Admin password moved from the card to " NOMAD_APP_NAME ""
+                                                   : "Couldn't save the admin password on " NOMAD_APP_NAME ": kept on the card for now");
   }
   settings.adminPassword = rec;
   g_adminInNvs = ok;

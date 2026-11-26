@@ -7,10 +7,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0" />
 <title>Nomad • Archive</title>
 <link rel="stylesheet" href="/master.css">
-<script src="/theme-boot.js?v=9"></script>
+<script src="/theme-boot.js?v=10"></script>
 <script src="/theme-manager.js?v=7"></script>
 <script src="/nomad-icons.js?v=1"></script>
-<script src="/nomad-utils.js?v=54"></script>
+<script src="/nomad-utils.js?v=55"></script>
 <script src="/assets/xzwasm.min.js?v=2"></script>
 <script src="/assets/fzstd.min.js?v=2"></script>
 <script src="/assets/nomad-zim.js?v=8"></script>
@@ -723,7 +723,7 @@ async function openArticle(hit, resetHistory){
     updateListButton();
     enterReader();
     document.getElementById('article-title').textContent = hit.title||'';
-    document.title = (hit.title||'Article')+' · Nomad Archive';
+    document.title = (hit.title||'Article')+' · ' + NOMAD_NAME + ' Archive';
     if (resetHistory){ history=[]; historyIndex=-1; }
     if (!navigatingHistory){
       if (historyIndex < history.length-1) history = history.slice(0, historyIndex+1);
@@ -1277,7 +1277,7 @@ function setFrame(bodyHtml, preloadedCss){
       .nomad-note{font-size:.85em;color:${dark?'#8890a6':'#888'};border-top:1px solid ${dark?'#2a2d3a':'#eee'};margin-top:24px;padding-top:10px;}
     </style>${(preloadedCss||[]).map(c => '<style>'+c+'</style>').join('')}
     <style id="nomad-fit">${FIT_CSS}</style></head><body>${bodyHtml}
-    <div class="nomad-note">Offline article · Nomad Archive</div>
+    <div class="nomad-note">Offline article · ${NOMAD_NAME} Archive</div>
     </body></html>`;
   // iframe is sandbox="allow-same-origin" (no scripts), so wire link clicks from the
   // PARENT via contentDocument instead of injecting a script the sandbox would block
@@ -1968,7 +1968,7 @@ async function showMapLanding(hit){
   _articleHit = hit;
   const title = _szArchiveTitle(hit) || 'Map archive';
   document.getElementById('article-title').textContent = title;
-  document.title = title + ' · Nomad Archive';
+  document.title = title + ' · ' + NOMAD_NAME + ' Archive';
   const region = await szFindRegion(title);
   const open = region
     ? '<p><a data-sz-target="' + escapeHtml(region.target) + '" href="' + escapeHtml(region.target) + '"' +

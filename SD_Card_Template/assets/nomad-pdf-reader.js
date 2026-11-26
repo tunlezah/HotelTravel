@@ -233,7 +233,7 @@ function failMessage(err) {
     if (err && err.name === 'PasswordException') return 'This PDF is password protected and can\'t be opened here.';
     if (err && (err.name === 'InvalidPDFException' || /Invalid PDF/i.test(m))) return 'This file isn\'t a readable PDF. It may be damaged: try copying it to the card again.';
     if (m === 'missing') return 'The file is missing from the card.';
-    if (err instanceof TypeError || /fetch|network/i.test(m)) return 'Lost touch with Nomad. Check you\'re still on its WiFi, then reload.';
+    if (err instanceof TypeError || /fetch|network/i.test(m)) return 'Lost touch with ' + NOMAD_NAME + '. Check you\'re still on its WiFi, then reload.';
     return 'Couldn\'t open this PDF (' + m + ').';
 }
 

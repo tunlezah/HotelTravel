@@ -190,7 +190,7 @@ void nomadSetupExpireTick() {
 // the BOOT hold (plan 6.1 §4.6): a code that may replace the password that is set
 void nomadSetupStartReset() {
   setupMake(true);
-  webLogf("warning", "Admin reset code shown on Nomad's screen (BOOT button held)");
+  webLogf("warning", "Admin reset code shown on " NOMAD_APP_NAME "'s screen (BOOT button held)");
 }
 // for the screen: the live code, "4829 1375", and whether it is a reset
 bool nomadSetupCodeShown(char out[10], bool *reset) {
@@ -498,7 +498,8 @@ static void authSendWait(AsyncWebServerRequest *request, uint32_t waitMs) {
 void nomadAuthRegister(AsyncWebServer &server) {
   server.on("/auth/challenge", HTTP_GET, [](AsyncWebServerRequest *request) {
     const char *mode = authMode();
-    String body = String("{\"mode\":\"") + mode + "\"";
+    // the name, for the /setup page: it is served from flash as it is, so it asks here
+    String body = String("{\"mode\":\"") + mode + "\",\"name\":\"" NOMAD_APP_NAME "\"";
     if (!strcmp(mode, "v2")) {
       AuthRecord r;
       authParse(settings.adminPassword, r);
@@ -533,7 +534,7 @@ void nomadAuthRegister(AsyncWebServer &server) {
     g_setupNextAt = 0;
     setupMake(false);
     const String who = request->client() ? request->client()->remoteIP().toString() : String("?");
-    webLogf("info", "Setup code shown on Nomad's screen (asked by %s)", who.c_str());
+    webLogf("info", "Setup code shown on " NOMAD_APP_NAME "'s screen (asked by %s)", who.c_str());
     authSend(request, 200, "{\"status\":\"shown\",\"left\":" + String(SETUP_CODE_MS / 1000) + "}");
   });
 
@@ -570,7 +571,7 @@ void nomadAuthRegister(AsyncWebServer &server) {
     setupEnd(false);
     g_setupBurns = 0;
     if (!authStoreRecord(authRecordString(iter, salt, key))) {   // ends every session, saves
-      authSend(request, 500, "{\"error\":\"Couldn't save the password on Nomad\"}");
+      authSend(request, 500, "{\"error\":\"Couldn't save the password on " NOMAD_APP_NAME "\"}");
       return;
     }
     g_mainPageDirty = true;
@@ -708,12 +709,12 @@ void nomadAuthRegister(AsyncWebServer &server) {
     const uint32_t iter = d["iter"] | 0u;
     if (authUnhex(String((const char *)(d["salt"] | "")), salt, 16) && authUnhex(String((const char *)(d["key"] | "")), key, 32) &&
         iter >= 1000 && iter <= AUTH_MAX_NEW_ITER) {
-      if (!authStoreRecord(authRecordString(iter, salt, key))) { authSend(request, 500, "{\"error\":\"Couldn't save the password on Nomad\"}"); return; }
+      if (!authStoreRecord(authRecordString(iter, salt, key))) { authSend(request, 500, "{\"error\":\"Couldn't save the password on " NOMAD_APP_NAME "\"}"); return; }
     } else {
       const String pw = String((const char *)(d["password"] | ""));
       const char *problem = authPlainProblem(pw);
       if (problem) { authSend(request, 400, String("{\"error\":\"") + problem + "\"}"); return; }
-      if (!authSetPlain(pw)) { authSend(request, 500, "{\"error\":\"Couldn't save the password on Nomad\"}"); return; }
+      if (!authSetPlain(pw)) { authSend(request, 500, "{\"error\":\"Couldn't save the password on " NOMAD_APP_NAME "\"}"); return; }
     }
     webLogf("info", "Admin password changed: every device signs in again");
     // this device stays signed in

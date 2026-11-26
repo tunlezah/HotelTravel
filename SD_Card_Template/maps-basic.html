@@ -5,12 +5,12 @@
 <meta charset="utf-8"/>
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
-<meta name="description" content="Jcorp Nomad Media Server – Offline Maps">
+<meta name="description" content="Nomad, your personal media library: Offline Maps">
 <title>Nomad • Maps (basic)</title>
 <link rel="icon" href="favicon.ico" type="image/x-icon">
 <link rel="stylesheet" href="/master.css">
 <link rel="stylesheet" href="/assets/leaflet/leaflet.css">
-<script src="/theme-boot.js?v=9"></script>
+<script src="/theme-boot.js?v=10"></script>
 <script src="/theme-manager.js?v=7"></script>
 <script src="/assets/leaflet/leaflet.js"></script>
 <script src="/assets/maps/pmtiles.js"></script>
@@ -358,7 +358,7 @@ loadPacks().then(function () {
 }).catch(function (e) {
   var m = String((e && e.message) || e);
   showEmpty('<b>Can\'t load the maps</b><span>' + (/fetch|network|load failed/i.test(m) || e instanceof TypeError
-    ? 'Lost touch with Nomad. Check this phone is still on Nomad\'s WiFi, then try again.'
+    ? 'Lost touch with ' + NOMAD_NAME + '. Check this phone is still on ' + NOMAD_NAME + '\'s WiFi, then try again.'
     : 'Something went wrong (' + esc(m) + ').') + '</span><a href="" onclick="location.reload();return false">Try again</a>');
 });
 </script>

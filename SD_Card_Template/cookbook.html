@@ -5,14 +5,14 @@
   <meta charset="UTF-8">
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
   <meta name="viewport" content="width=device-width,initial-scale=1.0">
-  <meta name="description" content="Jcorp Nomad Media Server - Cookbook">
+  <meta name="description" content="Nomad, your personal media library: Cookbook">
   <title>Nomad • Cookbook</title>
   <link rel="icon" href="favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="/master.css">
-  <script src="/theme-boot.js?v=9"></script>
+  <script src="/theme-boot.js?v=10"></script>
 <script src="/nomad-icons.js?v=1"></script>
   <script src="/theme-manager.js?v=7"></script>
-  <script src="/nomad-utils.js?v=54"></script>
+  <script src="/nomad-utils.js?v=55"></script>
   <style>
     body { display: flex; flex-direction: column; min-height: 100vh; }
 
@@ -397,7 +397,7 @@
     </div>
   </div>
 
-  <footer>© <span id="year"></span> Jcorp Nomad</footer>
+  <footer>© <span id="year"></span> <span data-brand></span></footer>
 
 <script>
 document.getElementById('year').textContent = new Date().getFullYear();
@@ -1205,8 +1205,8 @@ const NomadTimers = (() => {
 
     // the tab title is the only thing visible while the phone is on another app
     const first = list.find(t => t.done) || list.find(t => !t.done);
-    document.title = !first ? 'Nomad • Cookbook'
-      : (first.done ? 'Timer done • Nomad' : fmt(first.endsAt - Date.now()) + ' • Nomad');
+    document.title = !first ? NOMAD_NAME + ' • Cookbook'
+      : (first.done ? 'Timer done • ' + NOMAD_NAME : fmt(first.endsAt - Date.now()) + ' • ' + NOMAD_NAME);
   }
 
   function pump() {
@@ -1249,11 +1249,11 @@ const NomadTimers = (() => {
   function remove(id) {
     list = list.filter(t => t.id !== id);
     save(); render();
-    if (!list.length) document.title = 'Nomad • Cookbook';
+    if (!list.length) document.title = NOMAD_NAME + ' • Cookbook';
     if (!list.some(t => !t.done)) stopTick();
   }
 
-  function clearAll() { list = []; save(); render(); stopTick(); document.title = 'Nomad • Cookbook'; }
+  function clearAll() { list = []; save(); render(); stopTick(); document.title = NOMAD_NAME + ' • Cookbook'; }
 
   function init() {
     load();

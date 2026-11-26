@@ -610,7 +610,7 @@ async function updateAdminPassword() {
         body: new URLSearchParams({ body: JSON.stringify({ adminPassword: newPw }) }) });
       if (res.ok) { NomadAdmin.signedOut(); say('Password set. Sign in with it.'); location.reload(); return; }
     }
-    if (!res.ok) { say(`Nomad refused (HTTP ${res.status}).`); return; }
+    if (!res.ok) { say(`${NOMAD_NAME} refused (HTTP ${res.status}).`); return; }
     const j = await res.json().catch(() => ({}));
     if (j.token || j.ok) NomadAdmin.signedIn(j.token, j.token ? false : j.kept);   // a token: firmware before cookies
     document.getElementById('new-password').value = '';
@@ -620,7 +620,7 @@ async function updateAdminPassword() {
     refreshSessionInfo();
   } catch (e) {
     console.error('Error updating admin password:', e);
-    say("Couldn't reach Nomad.");
+    say("Couldn't reach " + NOMAD_NAME + ".");
   }
 }
 
@@ -669,14 +669,14 @@ async function updateWiFiSettings() {
   if (wifiPassword && (wifiPassword.length < 8 || wifiPassword.length > 63)) { say('A WiFi password needs 8 to 63 characters.'); return; }
   if (wifiPassword && wifiPwPublished(wifiPassword, ssid)) { say('That WiFi password is published or easy to guess. Choose another.'); return; }
   const open = !wifiPassword;
-  if (open && !confirm('Leave the password empty? Anyone nearby can join Nomad\'s WiFi.')) return;
+  if (open && !confirm('Leave the password empty? Anyone nearby can join ' + NOMAD_NAME + '\'s WiFi.')) return;
   const body = { wifiSSID: ssid };
   if (open) { body.wifiPassword = ''; body.wifiOpen = true; } else body.wifiPassword = wifiPassword;
   try {
     const res = await adminFetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ body: JSON.stringify(body) }) });
-    say(res.ok ? 'Saved. Takes effect after a restart.' : `Nomad refused (HTTP ${res.status}).`);
-  } catch (e) { say("Couldn't reach Nomad."); }
+    say(res.ok ? 'Saved. Takes effect after a restart.' : `${NOMAD_NAME} refused (HTTP ${res.status}).`);
+  } catch (e) { say("Couldn't reach " + NOMAD_NAME + "."); }
 }
 
 // Brightness control
@@ -712,7 +712,7 @@ async function generateMediaJson() {
     msg.textContent = res.ok ? 'Indexing started.'
       : res.status === 409 ? 'An index or card scan is already running.'
       : res.status === 401 ? 'Sign in first.'
-      : `Nomad didn't start it (HTTP ${res.status}).`;
+      : `${NOMAD_NAME} didn't start it (HTTP ${res.status}).`;
     if (res.ok) setTimeout(() => { msg.textContent = ''; }, 8000);
   } catch (e) {
     console.error('Failed to generate media:', e);
@@ -1036,11 +1036,11 @@ async function wifiConnect() {
   }
 
   const ok = confirm(
-    `Restart Nomad and join "${ssid}"?\n\n` +
-    `The hotspot turns off. If Nomad can't reach "${ssid}", it goes back to the hotspot.\n\n` +
+    `Restart ${NOMAD_NAME} and join "${ssid}"?\n\n` +
+    `The hotspot turns off. If ${NOMAD_NAME} can't reach "${ssid}", it goes back to the hotspot.\n\n` +
     (persist
-      ? 'To get the hotspot back, hold the side button while Nomad boots.'
-      : 'To get the hotspot back, unplug and replug Nomad.')
+      ? 'To get the hotspot back, hold the side button while ' + NOMAD_NAME + ' boots.'
+      : 'To get the hotspot back, unplug and replug ' + NOMAD_NAME + '.')
   );
   if (!ok) return;
 
@@ -1051,7 +1051,7 @@ async function wifiConnect() {
   if (pass || !wifiStoredPasswordSet) body.password = pass;
   // an open network: anyone nearby can read what Nomad sends, the admin sign-in included
   if (!pass && !wifiStoredPasswordSet) {
-    if (!confirm(`"${ssid}" is an open network. Anyone nearby can see what Nomad sends, including your admin sign-in. Join it anyway?`)) return;
+    if (!confirm(`"${ssid}" is an open network. Anyone nearby can see what ${NOMAD_NAME} sends, including your admin sign-in. Join it anyway?`)) return;
     body.open = true;
   }
 
@@ -1064,19 +1064,19 @@ async function wifiConnect() {
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       addConsoleLog(`WiFi Mode: restarting to join "${ssid}"`, 'info');
-      alert(`Nomad is restarting. Connect this device to "${ssid}", then open http://nomad.local or the address on Nomad's screen.`);
+      alert(`${NOMAD_NAME} is restarting. Connect this device to "${ssid}", then open http://nomad.local or the address on ${NOMAD_NAME}'s screen.`);
       closeWifiModal();
     } else {
       alert("Couldn't switch WiFi Mode: " + (data.error || ('HTTP ' + res.status)));
     }
   } catch (e) {
     addConsoleLog('WiFi mode change failed to send', 'error');
-    alert("Couldn't reach Nomad.");
+    alert("Couldn't reach " + NOMAD_NAME + ".");
   }
 }
 
 async function wifiDisable() {
-  const ok = confirm('Restart Nomad in hotspot mode?');
+  const ok = confirm('Restart ' + NOMAD_NAME + ' in hotspot mode?');
   if (!ok) return;
   try {
     const res = await adminFetch('/api/wifi-mode', {
@@ -1088,7 +1088,7 @@ async function wifiDisable() {
     if (res.ok) {
       if (data.status === 'restarting') {
         addConsoleLog('WiFi Mode off, restarting in hotspot mode', 'info');
-        alert('Nomad is restarting in hotspot mode. Reconnect to its WiFi in a moment.');
+        alert(NOMAD_NAME + ' is restarting in hotspot mode. Reconnect to its WiFi in a moment.');
         closeWifiModal();
       } else {
         addConsoleLog('WiFi Mode disabled', 'info');
@@ -1098,7 +1098,7 @@ async function wifiDisable() {
       alert("Couldn't switch WiFi Mode: " + (data.error || ('HTTP ' + res.status)));
     }
   } catch (e) {
-    alert("Couldn't reach Nomad.");
+    alert("Couldn't reach " + NOMAD_NAME + ".");
   }
 }
 
@@ -1221,7 +1221,7 @@ function attachAuthHandlers() {
           passwordInput.value = '';
           lockFor(r.wait || 30);
         } else {
-          showError(r.status === 401 ? 'Wrong password.' : `Nomad didn't answer (HTTP ${r.status}).`);
+          showError(r.status === 401 ? 'Wrong password.' : `${NOMAD_NAME} didn't answer (HTTP ${r.status}).`);
           passwordInput.value = '';
           passwordInput.focus();
         }
@@ -1229,7 +1229,7 @@ function attachAuthHandlers() {
         submitBtn.textContent = label;
         submitBtn.disabled = false;
         console.error('Authentication error:', e);
-        showError("Couldn't reach Nomad. Check you're on its WiFi.");
+        showError("Couldn't reach " + NOMAD_NAME + ". Check you're on its WiFi.");
       }
     };
 
@@ -1317,14 +1317,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   const restartBtn = document.getElementById('btn-restart');
   if (restartBtn) {
     restartBtn.addEventListener('click', async () => {
-      if (!confirm('Restart Nomad?')) return;
+      if (!confirm('Restart ' + NOMAD_NAME + '?')) return;
       try {
         await adminFetch('/restart', { method: 'POST' });
         addConsoleLog('Restart command sent', 'info');
-        alert('Nomad is restarting. Reconnect in a moment.');
+        alert(NOMAD_NAME + ' is restarting. Reconnect in a moment.');
       } catch {
-        addConsoleLog('Nomad disconnected, restarting', 'warning');
-        alert('Nomad is restarting. Reconnect in a moment.');
+        addConsoleLog(NOMAD_NAME + ' disconnected, restarting', 'warning');
+        alert(NOMAD_NAME + ' is restarting. Reconnect in a moment.');
       }
     });
   }
@@ -1332,21 +1332,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   const shutdownBtn = document.getElementById('btn-shutdown');
   if (shutdownBtn) {
     shutdownBtn.addEventListener('click', async () => {
-      const ok = confirm('Shut down Nomad?');
+      const ok = confirm('Shut down ' + NOMAD_NAME + '?');
       if (!ok) return;
 
       try {
         const res = await adminFetch('/shutdown', { method: 'POST' });
         if (res.ok) {
           addConsoleLog('Shutting down', 'info');
-          alert('Nomad is shutting down.');
+          alert(NOMAD_NAME + ' is shutting down.');
         } else {
           addConsoleLog('Shutdown command failed', 'error');
-          alert("Nomad didn't shut down. Try again.");
+          alert(NOMAD_NAME + " didn't shut down. Try again.");
         }
       } catch (err) {
-        addConsoleLog('Nomad disconnected, shutting down', 'warning');
-        alert("Nomad disconnected. It's probably shutting down.");
+        addConsoleLog(NOMAD_NAME + ' disconnected, shutting down', 'warning');
+        alert(NOMAD_NAME + " disconnected. It's probably shutting down.");
       }
     });
   }
@@ -1355,18 +1355,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (usbBtn) {
     usbBtn.addEventListener('click', async () => {
       const ok = confirm(
-        'Restart Nomad in USB mode?\n\n' +
+        'Restart ' + NOMAD_NAME + ' in USB mode?\n\n' +
         'The card can take over a minute to show up on the computer. ' +
-        'To leave USB mode, unplug and replug Nomad.'
+        'To leave USB mode, unplug and replug ' + NOMAD_NAME + '.'
       );
       if (!ok) return;
       try {
         await adminFetch('/enterUsb', { method: 'POST' });
         addConsoleLog('USB mode command sent', 'info');
-        alert('Nomad is restarting in USB mode.');
+        alert(NOMAD_NAME + ' is restarting in USB mode.');
       } catch {
-        addConsoleLog('Nomad disconnected, USB mode starting', 'warning');
-        alert('Nomad disconnected. Check your computer in about a minute.');
+        addConsoleLog(NOMAD_NAME + ' disconnected, USB mode starting', 'warning');
+        alert(NOMAD_NAME + ' disconnected. Check your computer in about a minute.');
       }
     });
   }
@@ -1374,15 +1374,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   const flashBtn = document.getElementById('btn-flashmode');
   if (flashBtn) {
     flashBtn.addEventListener('click', async () => {
-      const ok = confirm('Restart Nomad in flash mode?');
+      const ok = confirm('Restart ' + NOMAD_NAME + ' in flash mode?');
       if (!ok) return;
       try {
         await adminFetch('/flash-mode', { method: 'POST' });
         addConsoleLog('Flash mode command sent', 'info');
-        alert('Nomad is restarting in flash mode.');
+        alert(NOMAD_NAME + ' is restarting in flash mode.');
       } catch {
-        addConsoleLog('Nomad disconnected, flash mode starting', 'error');
-        alert('Nomad disconnected. Flash mode is probably starting.');
+        addConsoleLog(NOMAD_NAME + ' disconnected, flash mode starting', 'error');
+        alert(NOMAD_NAME + ' disconnected. Flash mode is probably starting.');
       }
     });
   }
@@ -1468,8 +1468,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       saveSettings();
       const msg = document.getElementById('dlna-msg');
       if (msg) msg.textContent = dlnaToggle.checked
-        ? 'TVs list Nomad within a minute or two.'
-        : 'TVs may still list Nomad until they refresh.';
+        ? 'TVs list ' + NOMAD_NAME + ' within a minute or two.'
+        : 'TVs may still list ' + NOMAD_NAME + ' until they refresh.';
       addConsoleLog(`TV support (DLNA) ${dlnaToggle.checked ? 'enabled' : 'disabled'}`, 'info');
     });
   }
@@ -1734,7 +1734,7 @@ async function clearChatHistory() {
   try {
     const r = await adminFetch('/api/chat/clear', { method: 'POST' });
     if (r.ok) { if (msg) msg.textContent = 'Chat history cleared.'; return; }
-    if (r.status !== 404) { if (msg) msg.textContent = `Nomad didn't clear the chat (HTTP ${r.status}).`; return; }
+    if (r.status !== 404) { if (msg) msg.textContent = `${NOMAD_NAME} didn't clear the chat (HTTP ${r.status}).`; return; }
   } catch (e) {}
   return clearCommunityDir('/.chat', 'chat history', true);
 }
@@ -1880,8 +1880,8 @@ const NomadUpdate = {
       return;
     }
     this.el.installed.textContent = env.installed
-      ? `Interface build ${env.installed.build}${env.installed.version ? ' (' + env.installed.version + ')' : ''}, installed by this Nomad.`
-      : 'Interface not installed by this Nomad yet.';
+      ? `Interface build ${env.installed.build}${env.installed.version ? ' (' + env.installed.version + ')' : ''}, installed by this ${NOMAD_NAME}.`
+      : 'Interface not installed by this ' + NOMAD_NAME + ' yet.';
     if (!env.keys) {
       this.say("This firmware build has no update key, so it can't check interface updates. Update the firmware over USB: ",
                env.flash || NOMAD_FLASH_PAGE, 'the flash page');
@@ -1961,7 +1961,7 @@ const NomadUpdate = {
       headers: { 'Content-Type': 'application/octet-stream' }, body: buf }));
     if (!r.ok) {
       const j = await r.json().catch(() => ({}));
-      this.say(j.error || `Nomad couldn't take the list (HTTP ${r.status}).`);
+      this.say(j.error || `${NOMAD_NAME} couldn't take the list (HTTP ${r.status}).`);
       check.disabled = false;
       return;
     }
@@ -2075,7 +2075,7 @@ const NomadUpdate = {
         // nothing is replaced until the commit, so the staged files can wait for the retry
         this.at = k;
         progress.hidden = true;
-        this.say(refused ? 'Nomad no longer has that list. Check for updates again.'
+        this.say(refused ? NOMAD_NAME + ' no longer has that list. Check for updates again.'
                          : `Update stopped at ${f.path.replace(/^\//, '')} · nothing was changed`);
         btn.disabled = refused;
         check.disabled = false;
@@ -2142,7 +2142,7 @@ const Activity = {
       // older firmware answers any address it doesn't know with its start page, under a 200
       const old = r.status === 404 || !/json/.test(r.headers.get('content-type') || '');
       if (!r.ok || old) {
-        list.innerHTML = `<div class="adm-tiles-note">${old ? "This firmware has no Activity. Update the firmware." : "Nomad didn't answer (HTTP " + r.status + ').'}</div>`;
+        list.innerHTML = `<div class="adm-tiles-note">${old ? "This firmware has no Activity. Update the firmware." : NOMAD_NAME + " didn't answer (HTTP " + r.status + ').'}</div>`;
         if (old) this.stop();
         return;
       }
@@ -2183,7 +2183,7 @@ const Activity = {
         body: new URLSearchParams({ id: String(id) }) });
       const j = await r.json().catch(() => ({}));
       msg.textContent = r.ok ? (what === 'stop' ? 'Stopped.' : 'Allowed again.') : (j.error || 'HTTP ' + r.status);
-    } catch (e) { msg.textContent = "Couldn't reach Nomad."; }
+    } catch (e) { msg.textContent = "Couldn't reach " + NOMAD_NAME + "."; }
     this.tick();
   },
 };
@@ -2207,12 +2207,12 @@ const CardHealth = {
       if (r.status === 404 || (r.ok && !/json/.test(r.headers.get('content-type') || ''))) {
         sum.textContent = "This firmware doesn't have card health yet."; document.getElementById('hl-check').hidden = true; return null;
       }
-      if (!r.ok) { sum.textContent = "Nomad didn't answer (HTTP " + r.status + ').'; return null; }
+      if (!r.ok) { sum.textContent = NOMAD_NAME + " didn't answer (HTTP " + r.status + ').'; return null; }
       const d = await r.json();
       this.render(d);
       this.loaded = true;
       return d;
-    } catch (e) { sum.textContent = "Couldn't reach Nomad."; return null; }
+    } catch (e) { sum.textContent = "Couldn't reach " + NOMAD_NAME + "."; return null; }
   },
   render(d) {
     const b = d.boot || {}, c = d.check || {}, card = d.card || {};
@@ -2251,7 +2251,7 @@ const CardHealth = {
     try {
       const r = await adminFetch('/api/storage-health/check', { method: 'POST' });
       if (!r.ok && r.status !== 409) { const j = await r.json().catch(() => ({})); msg.textContent = j.error || 'HTTP ' + r.status; return; }
-    } catch (e) { msg.textContent = "Couldn't reach Nomad."; return; }
+    } catch (e) { msg.textContent = "Couldn't reach " + NOMAD_NAME + "."; return; }
     for (let i = 0; i < 90; i++) {
       await new Promise(res => setTimeout(res, 1000));
       const d = await this.load();
@@ -2289,8 +2289,8 @@ async function backupDownload() {
 async function backupRestore(f) {
   const msg = document.getElementById('bk-msg');
   let b;
-  try { b = JSON.parse(await f.text()); } catch (e) { msg.textContent = "That file isn't a Nomad backup."; return; }
-  if (!b || b.nomadBackup !== 1 || typeof b.settings !== 'object') { msg.textContent = "That file isn't a Nomad backup."; return; }
+  try { b = JSON.parse(await f.text()); } catch (e) { msg.textContent = "That file isn't a " + NOMAD_NAME + " backup."; return; }
+  if (!b || b.nomadBackup !== 1 || typeof b.settings !== 'object') { msg.textContent = "That file isn't a " + NOMAD_NAME + " backup."; return; }
   const when = b.saved ? new Date(b.saved).toLocaleString() : 'an unknown date';
   if (!confirm(`Restore the settings from ${when}? This replaces the hotspot, pages, theme, screen and lights settings.`)) return;
   const done = [], failed = [];
@@ -2467,7 +2467,7 @@ const Firmware = {
       if (!d.keys.length) this.flashLink(src, 'Flash page', d.flash);
     } else {
       // firmware from the original project: it takes the original author's updates only
-      src.textContent = "This firmware only takes updates from the original Jcorp Nomad's site. To get tunlezah/nomad updates, flash it once over USB:";
+      src.textContent = "This firmware only takes updates from the original project's site. To get tunlezah/nomad updates, flash it once over USB:";
       this.flashLink(src, 'Flash page', d.flash);
     }
     const wrap = this.el('fw-chan-wrap'), sel = this.el('fw-chan');
@@ -2490,7 +2490,7 @@ const Firmware = {
     const last = this.el('fw-last');
     last.textContent = d.proving ? 'Checking the update works. Give it a minute.'
       : d.last && d.last.result === 'ok' ? `Updated to ${d.last.version}.`
-      : d.last && d.last.result === 'back' ? `Tried ${d.last.version}, but ${d.last.why || 'it didn\'t start'}. Nomad went back to ${d.version}.`
+      : d.last && d.last.result === 'back' ? `Tried ${d.last.version}, but ${d.last.why || 'it didn\'t start'}. ${NOMAD_NAME} went back to ${d.version}.`
       : '';
     const pull = this.el('fw-pull'), pick = this.el('fw-pick');
     const busy = ['receiving', 'pulling', 'checking'].includes(d.state);
@@ -2499,7 +2499,7 @@ const Firmware = {
     pull.title = d.canPull ? '' : 'Needs WiFi Mode on a network with internet';
     const msg = this.el('fw-msg');
     if (!d.signed) msg.textContent = "This build can only be updated over USB.";
-    else if (!d.spare) msg.textContent = "Nomad has no spare firmware slot. Update it once over USB.";
+    else if (!d.spare) msg.textContent = NOMAD_NAME + " has no spare firmware slot. Update it once over USB.";
     else if (d.state === 'failed') msg.textContent = d.error || 'The update stopped.';
     else if (d.state === 'idle' && d.error) msg.textContent = d.error;
     else if (!busy && d.state !== 'ready') msg.textContent = '';
@@ -2560,12 +2560,12 @@ const Firmware = {
   async apply() {
     const d = this.data || {};
     if (!d.ready) return;
-    if (!confirm(`Restart into ${d.ready.version}? Everything playing stops for about a minute. If it doesn't start right, Nomad goes back to ${d.version} on its own.`)) return;
+    if (!confirm(`Restart into ${d.ready.version}? Everything playing stops for about a minute. If it doesn't start right, ${NOMAD_NAME} goes back to ${d.version} on its own.`)) return;
     // the version shown here: Nomad refuses if a different build was checked since
     const r = await adminFetch('/api/firmware/apply?version=' + encodeURIComponent(d.ready.version), { method: 'POST' });
     if (!r.ok) { const j = await r.json().catch(() => ({})); this.el('fw-msg').textContent = j.error || 'HTTP ' + r.status; return; }
     this.el('fw-ready').hidden = true;
-    this.el('fw-msg').textContent = 'Restarting. This page reconnects when Nomad is back.';
+    this.el('fw-msg').textContent = 'Restarting. This page reconnects when ' + NOMAD_NAME + ' is back.';
     await new Promise((res) => setTimeout(res, 8000));
     for (let i = 0; i < 60; i++) {
       const back = await this.load();

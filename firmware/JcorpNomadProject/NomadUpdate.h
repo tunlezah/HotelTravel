@@ -239,14 +239,14 @@ static const char *nomadUiErrText(NomadUiErr e) {
   switch (e) {
     case UI_E_SIZE: return "The update list is empty or too big.";
     case UI_E_NOSIG:
-    case UI_E_SIG: return "The update list's signature doesn't check out. Nomad only takes interface updates signed by " NOMAD_UPDATE_SOURCE ".";
-    case UI_E_PATH: return "The update list names a file Nomad won't let an update write.";
+    case UI_E_SIG: return "The update list's signature doesn't check out. " NOMAD_APP_NAME " only takes interface updates signed by " NOMAD_UPDATE_SOURCE ".";
+    case UI_E_PATH: return "The update list names a file " NOMAD_APP_NAME " won't let an update write.";
     case UI_E_ORDER:
     case UI_E_FORMAT: return "The update list is malformed.";
-    case UI_E_CHANNEL: return "That update isn't for this Nomad's update channel.";
+    case UI_E_CHANNEL: return "That update isn't for this " NOMAD_APP_NAME "'s update channel.";
     case UI_E_OLDER: return "That interface is older than the one installed. Tick Allow older builds to go back.";
     case UI_E_FIRMWARE: return "That interface needs newer firmware. Update the firmware first (Firmware card).";
-    case UI_E_BOARD: return "That interface isn't for this Nomad's board.";
+    case UI_E_BOARD: return "That interface isn't for this " NOMAD_APP_NAME "'s board.";
     case UI_E_NOKEY: return "This firmware build has no update key, so it can't check interface updates.";
     default: return "The update list was refused.";
   }
@@ -304,7 +304,7 @@ static void nomadUpdCheck() {
   if ((e = nomadUiParseHeader(g_upd.text, signedLen, &g_upd.hdr)) != UI_OK) { nomadUpdFail(nomadUiErrCode(e), nomadUiErrText(e)); return; }
   g_upd.files = (NomadUiFile *)heap_caps_calloc(g_upd.hdr.nFiles, sizeof(NomadUiFile), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   g_upd.dels = (NomadUiDel *)heap_caps_calloc(g_upd.hdr.nRemoves ? g_upd.hdr.nRemoves : 1, sizeof(NomadUiDel), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (!g_upd.files || !g_upd.dels) { nomadUpdFail("memory", "Nomad is short of memory for the update list."); return; }
+  if (!g_upd.files || !g_upd.dels) { nomadUpdFail("memory", NOMAD_APP_NAME " is short of memory for the update list."); return; }
   if ((e = nomadUiParseBody(g_upd.text, signedLen, &g_upd.hdr, g_upd.files, g_upd.dels)) != UI_OK) { nomadUpdFail(nomadUiErrCode(e), nomadUiErrText(e)); return; }
   // 5. this Nomad's channel, firmware, board and installed build
   if ((e = nomadUiPolicy(&g_upd.hdr, nomadUpdateChannel(), NOMAD_FW_VERSION, NOMAD_BOARD_ID, g_updInstalled, g_upd.older)) != UI_OK) {
@@ -316,7 +316,7 @@ static void nomadUpdCheck() {
   g_upd.total = g_upd.hdr.nFiles;
   g_upd.done = 0;
   uint8_t *buf = (uint8_t *)heap_caps_aligned_alloc(64, 4096, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  if (!buf) { nomadUpdFail("memory", "Nomad is short of memory to check the card's files."); return; }
+  if (!buf) { nomadUpdFail("memory", NOMAD_APP_NAME " is short of memory to check the card's files."); return; }
   uint64_t bytes = 0;
   for (uint16_t i = 0; i < g_upd.hdr.nFiles; i++) {
     NomadUiFile &f = g_upd.files[i];
@@ -661,7 +661,7 @@ static void nomadUpdateRegister(AsyncWebServer &server) {
       const UpdPhase ph = g_upd.phase;
       if (ph == UPD_VERIFYING || ph == UPD_HASHING || ph == UPD_COMMITTING || g_upd.inFlight > 0) { refuse(409, "{\"error\":\"An update is already going\"}"); return; }
       if (!b || b->got != b->len || !b->len) { refuse(400, "{\"error\":\"The list didn't arrive whole\"}"); return; }
-      if (!nomadUpdMemoryOk()) { refuse(503, "{\"error\":\"Nomad is short of memory right now; try again when fewer films are playing\"}"); return; }
+      if (!nomadUpdMemoryOk()) { refuse(503, "{\"error\":\"" NOMAD_APP_NAME " is short of memory right now; try again when fewer films are playing\"}"); return; }
       g_upd.incoming = b->data;
       g_upd.incomingLen = b->len;
       g_upd.incomingBlock = b;
@@ -673,7 +673,7 @@ static void nomadUpdateRegister(AsyncWebServer &server) {
         g_upd.incoming = nullptr;
         g_upd.incomingBlock = nullptr;
         nomadUpdSetPhase(UPD_IDLE);
-        r->send(503, "application/json", "{\"error\":\"Nomad couldn't start the check\"}");
+        r->send(503, "application/json", "{\"error\":\"" NOMAD_APP_NAME " couldn't start the check\"}");
         return;
       }
       r->send(202, "application/json", "{\"state\":\"verifying\"}");
@@ -720,10 +720,10 @@ static void nomadUpdateRegister(AsyncWebServer &server) {
     int missing = 0;
     for (uint16_t i = 0; i < g_upd.hdr.nFiles; i++) missing += g_upd.files[i].state == UI_F_NEED && g_upd.files[i].size > 0;
     if (missing) { r->send(409, "application/json", "{\"error\":\"not all staged\",\"missing\":" + String(missing) + "}"); return; }
-    if (!nomadUpdMemoryOk()) { r->send(503, "application/json", "{\"error\":\"Nomad is short of memory right now; try again when fewer films are playing\"}"); return; }
+    if (!nomadUpdMemoryOk()) { r->send(503, "application/json", "{\"error\":\"" NOMAD_APP_NAME " is short of memory right now; try again when fewer films are playing\"}"); return; }
     nomadUpdSetPhase(UPD_COMMITTING);
     g_upd.done = 0;
-    if (!nomadUpdStart(JOB_COMMIT)) { nomadUpdSetPhase(UPD_READY); r->send(503, "application/json", "{\"error\":\"Nomad couldn't start the update\"}"); return; }
+    if (!nomadUpdStart(JOB_COMMIT)) { nomadUpdSetPhase(UPD_READY); r->send(503, "application/json", "{\"error\":\"" NOMAD_APP_NAME " couldn't start the update\"}"); return; }
     r->send(202, "application/json", "{\"state\":\"committing\"}");
   });
 

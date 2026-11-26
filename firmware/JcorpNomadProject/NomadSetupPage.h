@@ -1,6 +1,10 @@
 // NomadSetupPage.h - the page that sets the first admin password, or resets a forgotten one,
 // with a code from Nomad's screen (plan 6.1 §4.4). Served by the firmware at /setup.
 //
+// The product's name (NOMAD_APP_NAME, NomadBrand.h) can't be written into a page served
+// straight from flash, so the page asks: /auth/challenge, which it fetches first anyway,
+// carries it, and the page puts it into every [data-brand] and its messages.
+//
 // It lives in the firmware, not on the card, so a unit that was never claimed (under the old
 // firmware everyone was admin) can be claimed whatever interface is on its card: updating the
 // interface needs an admin, which would otherwise be a deadlock. Self-contained (no card
@@ -12,7 +16,7 @@
 static const char kNomadSetupPage[] = R"NOMAD(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Set up Nomad</title>
+<title>Set up</title>
 <style>
 :root{color-scheme:dark}
 body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#071226;color:#eaf6ff}
@@ -31,11 +35,11 @@ a{color:#4aa3ff}
 [hidden]{display:none}
 </style></head>
 <body><main>
-<h1 id="title">Set up Nomad</h1>
-<div id="intro"><p>Nobody can change Nomad's settings until an admin password is set. To set it you need a code from Nomad's screen, so only someone holding Nomad can do this.</p>
-<button id="ask">Show the code on Nomad's screen</button></div>
+<h1 id="title">Set up <span data-brand>Nomad</span></h1>
+<div id="intro"><p>Nobody can change <span data-brand>Nomad</span>'s settings until an admin password is set. To set it you need a code from <span data-brand>Nomad</span>'s screen, so only someone holding <span data-brand>Nomad</span> can do this.</p>
+<button id="ask">Show the code on <span data-brand>Nomad</span>'s screen</button></div>
 <form id="form" hidden autocomplete="off">
-<label for="code">Code on Nomad's screen</label>
+<label for="code">Code on <span data-brand>Nomad</span>'s screen</label>
 <input id="code" type="text" inputmode="numeric" maxlength="11" placeholder="0000 0000" autocomplete="one-time-code">
 <label for="pw">New admin password</label>
 <input id="pw" type="password" autocomplete="new-password">
@@ -45,7 +49,7 @@ a{color:#4aa3ff}
 <div class="row"><input id="keep" type="checkbox" checked><label for="keep" style="margin:0">Keep me signed in on this device</label></div>
 <button id="set" type="submit">Set the password</button>
 </form>
-<div id="done" hidden><p>Nomad is already set up. <a href="/admin">Open the admin page</a>.</p></div>
+<div id="done" hidden><p><span data-brand>Nomad</span> is already set up. <a href="/admin">Open the admin page</a>.</p></div>
 <div id="msg" class="msg" role="status"></div>
 </main>
 <script>
@@ -159,12 +163,21 @@ function nomadPwProblem(pw, ssid, wifiPw) {
     return fetch(url, opt);
   };
   var reset = false;
+  // the product's name, from the challenge; until then the one written in the page
+  var NAME = 'Nomad';
+  function brand(n) {
+    if (typeof n !== 'string' || !n || n.length > 40) return;
+    NAME = n;
+    document.querySelectorAll('[data-brand]').forEach(function (e) { e.textContent = n; });
+    document.title = $('title').textContent;
+  }
   function showForm() { $('intro').hidden = true; $('form').hidden = false; $('code').focus(); }
   async function start() {
     var ch = {};
-    try { ch = await (await fetch('/auth/challenge', { cache: 'no-store' })).json(); } catch (e) { say("Couldn't reach Nomad."); return; }
+    try { ch = await (await fetch('/auth/challenge', { cache: 'no-store' })).json(); } catch (e) { say("Couldn't reach " + NAME + "."); return; }
+    brand(ch.name);
     reset = !!ch.reset;
-    if (reset) { $('title').textContent = 'Reset the admin password'; say('Other devices will be signed out.'); }
+    if (reset) { $('title').textContent = document.title = 'Reset the admin password'; say('Other devices will be signed out.'); }
     var claimed = ch.mode === 'v2' || ch.mode === 'legacy';
     if (claimed && !reset) { $('intro').hidden = true; $('done').hidden = false; return; }
     if (ch.code || reset) showForm();
@@ -174,11 +187,11 @@ function nomadPwProblem(pw, ssid, wifiPw) {
     try {
       var r = await post('/auth/setup-code');
       var j = await r.json().catch(function () { return {}; });
-      if (r.ok) { showForm(); say('Look at Nomad’s screen: type the code shown there. It works for 10 minutes.'); }
+      if (r.ok) { showForm(); say('Look at ' + NAME + '’s screen: type the code shown there. It works for 10 minutes.'); }
       else if (r.status === 429) say('Wait ' + (j.wait || 60) + ' seconds, then ask again.');
       else if (r.status === 409) { $('intro').hidden = true; $('done').hidden = false; }
-      else say('Nomad said no (' + r.status + ').');
-    } catch (e) { say("Couldn't reach Nomad."); }
+      else say(NAME + ' said no (' + r.status + ').');
+    } catch (e) { say("Couldn't reach " + NAME + "."); }
     $('ask').disabled = false;
   });
   $('form').addEventListener('submit', async function (ev) {
@@ -202,7 +215,7 @@ function nomadPwProblem(pw, ssid, wifiPw) {
         else if (r.status === 410) { say("That code has gone. Ask for a new one."); $('intro').hidden = false; $('form').hidden = true; }
         else if (r.status === 429) say('Wait ' + (j.wait || 60) + ' seconds.');
         else if (r.status === 409) { $('form').hidden = true; $('done').hidden = false; }
-        else say('Nomad said no (' + r.status + ').');
+        else say(NAME + ' said no (' + r.status + ').');
         return;
       }
       // what NomadAdmin (nomad-utils.js) keeps: a hint that this phone signed in, never the token
@@ -218,8 +231,9 @@ function nomadPwProblem(pw, ssid, wifiPw) {
       } catch (e) {}
       say('Admin password set.', true);
       location.replace('/admin');
-    } catch (e) { $('set').disabled = false; say("Couldn't reach Nomad."); }
+    } catch (e) { $('set').disabled = false; say("Couldn't reach " + NAME + "."); }
   });
+  document.title = $('title').textContent;
   start();
 })();
 </script>

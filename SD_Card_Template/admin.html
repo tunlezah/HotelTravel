@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
     <link rel="stylesheet" href="/master.css">
-    <script src="/theme-boot.js?v=9"></script>
+    <script src="/theme-boot.js?v=10"></script>
 <script src="/nomad-icons.js?v=1"></script>
   <meta charset="UTF-8">
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
@@ -943,10 +943,10 @@
       <label class="adm-check auth-keep"><input type="checkbox" id="auth-keep" checked> Keep me signed in on this phone (30 days)</label>
       <button id="auth-submit" class="btn btn-primary" style="width: 100%;">Sign in</button>
       <div id="auth-error" class="auth-error hidden">Wrong password.</div>
-      <p id="auth-reset-link" hidden><a href="/setup">Nomad is showing a reset code: set a new password</a></p>
+      <p id="auth-reset-link" hidden><a href="/setup"><span data-brand></span> is showing a reset code: set a new password</a></p>
       <details class="auth-forgot">
         <summary>Forgot the password?</summary>
-        <p>Unplug Nomad and plug it back in. Once the main screen shows, hold the BOOT button for 10 seconds (within 2 minutes of plugging in). Nomad shows a reset code: then choose "set a new password" here and type it within 10 minutes. Don't hold BOOT while plugging in, that starts the chip's flashing mode.</p>
+        <p>Unplug <span data-brand></span> and plug it back in. Once the main screen shows, hold the BOOT button for 10 seconds (within 2 minutes of plugging in). <span data-brand></span> shows a reset code: then choose "set a new password" here and type it within 10 minutes. Don't hold BOOT while plugging in, that starts the chip's flashing mode.</p>
       </details>
       <a href="/menu" class="auth-back">Back to the menu</a>
     </div>
@@ -978,7 +978,7 @@
 
       <label class="wifi-persist-row">
         <input type="checkbox" id="wifi-dlna-sta">
-        <span>Let TVs on this network find Nomad (DLNA)</span>
+        <span>Let TVs on this network find <span data-brand></span> (DLNA)</span>
       </label>
 
       <label class="wifi-persist-row" title="Legacy. Stops phones on the hotspot using mobile data.">
@@ -988,10 +988,10 @@
 
       <!-- what has to be true first, and what joining means (plan 6.5 §4.5) -->
       <div id="wifi-prereq" class="wifi-help">
-        <p id="wifi-need-pw" hidden>WiFi Mode needs an admin password: everyone on your network could otherwise change Nomad.
+        <p id="wifi-need-pw" hidden>WiFi Mode needs an admin password: everyone on your network could otherwise change <span data-brand></span>.
           <button type="button" class="btn btn-secondary" id="wifi-go-pw">Set the admin password</button></p>
         <p id="wifi-uploads-open" hidden></p>
-        <p>Nomad answers only to its own address and nomad.local on that network. A guest network is still the better choice: everyone on the same WiFi can see what Nomad sends.</p>
+        <p><span data-brand></span> answers only to its own address and nomad.local on that network. A guest network is still the better choice: everyone on the same WiFi can see what <span data-brand></span> sends.</p>
       </div>
 
       <div class="wifi-actions">
@@ -1030,7 +1030,7 @@
   <div class="container">
     <!-- safe mode: shown on every section until Nomad starts normally -->
     <div id="safe-banner" class="adm-safe" role="alert" hidden>
-      <div><b>Nomad started in safe mode</b><span id="safe-why"></span></div>
+      <div><b><span data-brand></span> started in safe mode</b><span id="safe-why"></span></div>
       <div class="adm-btn-row">
         <button id="safe-save" class="btn btn-secondary">Save support file</button>
         <button id="safe-normal" class="btn btn-primary">Start normally</button>
@@ -1105,7 +1105,7 @@
       <div class="card" data-sec="activity" id="use-card">
         <div class="adm-h2row"><h2>Activity</h2>
           <div class="adm-seg use-when" role="group" aria-label="Which totals">
-            <button class="btn btn-primary" data-v="now" title="Resets when Nomad restarts">Since restart</button>
+            <button class="btn btn-primary" data-v="now" title="Resets when Nomad restarts" data-brand-attr="title">Since restart</button>
             <button class="btn btn-secondary" data-v="all">All time</button>
           </div></div>
         <div class="adm-tiles" id="use-tiles"><div class="adm-tiles-note">Counting&hellip;</div></div>
@@ -1153,7 +1153,7 @@
           </thead>
           <tbody id="ui-pages"></tbody>
         </table>
-        <div id="ui-ul-reset" class="adm-hint" hidden>Visitor uploads are off. An older setting on this card had them on, and this version of Nomad starts with them off until you choose.
+        <div id="ui-ul-reset" class="adm-hint" hidden>Visitor uploads are off. An older setting on this card had them on, and this version of <span data-brand></span> starts with them off until you choose.
           <div class="adm-btn-row"><button type="button" class="btn" id="ui-ul-keep">Keep them off</button></div>
         </div>
         <p class="adm-sub">Upload lets visitors add photos to Gallery, files to Files and write recipes in Cookbook. They can't change or remove anything else. Off unless you turn it on.</p>
@@ -1174,7 +1174,7 @@
           <label class="toggle-switch"><input type="checkbox" id="dlna-enabled"><span class="slider"></span></label>
         </div>
         <div class="adm-row">
-          <span title="In WiFi Mode, every TV and phone on that network could find Nomad">Also on the home network (WiFi Mode)</span>
+          <span title="In WiFi Mode, every TV and phone on that network could find Nomad" data-brand-attr="title">Also on the home network (WiFi Mode)</span>
           <label class="toggle-switch"><input type="checkbox" id="dlna-sta"><span class="slider"></span></label>
         </div>
         <div id="dlna-msg" class="adm-msg"></div>
@@ -1222,7 +1222,7 @@
         <div class="adm-power">
           <button id="btn-restart" class="btn btn-secondary">Restart</button>
           <button id="btn-shutdown" class="btn btn-danger">Shut down</button>
-          <button id="btn-usbmode" class="btn btn-secondary" title="Shows the card to the computer Nomad is plugged into">USB mode</button>
+          <button id="btn-usbmode" class="btn btn-secondary" title="Shows the card to the computer Nomad is plugged into" data-brand-attr="title">USB mode</button>
           <button id="btn-flashmode" class="btn btn-secondary" title="For new firmware over USB">Flash mode</button>
         </div>
       </div>
@@ -1249,14 +1249,14 @@
       </div>
       <div class="card" data-sec="device" id="fw-card">
         <h2>Firmware</h2>
-        <div id="fw-now" class="adm-sub">Asking Nomad&hellip;</div>
+        <div id="fw-now" class="adm-sub">Asking <span data-brand></span>&hellip;</div>
         <div id="fw-source" class="adm-hint"></div>
         <label id="fw-chan-wrap" class="adm-check" hidden>Update channel
           <select id="fw-chan" class="form-control" style="width:auto;display:inline-block;margin-left:6px">
             <option value="stable">Stable</option><option value="experimental">Experimental</option>
           </select>
         </label>
-        <p class="adm-risk">Keep Nomad plugged in while it updates.</p>
+        <p class="adm-risk">Keep <span data-brand></span> plugged in while it updates.</p>
         <div id="fw-last" class="adm-msg"></div>
         <div id="fw-actions">
           <div class="adm-btn-row">
@@ -1383,10 +1383,10 @@
   </div>
 
   <!-- version query busts the firmware's max-age file caching (bump when admin.js changes) -->
-  <script src="/nomad-utils.js?v=54"></script>
-  <script src="/assets/nomad-files.js?v=6"></script>
+  <script src="/nomad-utils.js?v=55"></script>
+  <script src="/assets/nomad-files.js?v=7"></script>
   <script src="/assets/nomad-crypto.js?v=1"></script>
-  <script src="admin.js?v=65"></script>
+  <script src="admin.js?v=66"></script>
 </body>
 </html>
 

@@ -26,6 +26,7 @@
   // ---- the name: change it here and every page follows (the firmware has NOMAD_APP_NAME)
   var BRAND = { name: 'Nomad', tagline: 'Your personal media library' };
   window.NOMAD_BRAND = BRAND;
+  window.NOMAD_NAME = BRAND.name;   // for messages built in script: 'Couldn't reach ' + NOMAD_NAME
 
   var OWN_MODE = 'nomad_dark_mode';       // this browser's mode: 'true' dark, 'false' light, 'auto'
   var CARD_MODE = 'nomad_dark_default';   // the card's mode, copied: 'dark', 'auto' or none (light)
@@ -305,6 +306,15 @@
     for (var i = 0; i < els.length; i++) {
       var what = els[i].getAttribute('data-brand');
       els[i].textContent = what === 'tagline' ? BRAND.tagline : BRAND.name;
+    }
+    // an attribute that names it (a title or a placeholder): data-brand-attr="title"
+    var at = document.querySelectorAll('[data-brand-attr]');
+    for (var j = 0; j < at.length; j++) {
+      var names = at[j].getAttribute('data-brand-attr').split(' ');
+      for (var k = 0; k < names.length; k++) {
+        var v = at[j].getAttribute(names[k]);
+        if (v) at[j].setAttribute(names[k], v.replace(/\bNomad\b/g, BRAND.name));
+      }
     }
     // titles are written "Nomad • Movies"; the first word is the name
     if (/^Nomad\b/.test(document.title) && BRAND.name !== 'Nomad') document.title = document.title.replace(/^Nomad/, BRAND.name);

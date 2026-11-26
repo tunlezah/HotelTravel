@@ -170,7 +170,7 @@ static bool fwBegin(uint32_t total, bool older) {
   if (total <= FW_TRAILER + 4096) { g_fw.error = "That file is too small to be firmware."; g_fw.state = FW_FAILED; return false; }
   if (g_fw.ota) { esp_ota_abort(g_fw.ota); g_fw.ota = 0; }
   g_fw.part = esp_ota_get_next_update_partition(nullptr);
-  if (!g_fw.part) { g_fw.error = "Nomad has no spare firmware slot (it needs one USB flash first)."; g_fw.state = FW_FAILED; return false; }
+  if (!g_fw.part) { g_fw.error = NOMAD_APP_NAME " has no spare firmware slot (it needs one USB flash first)."; g_fw.state = FW_FAILED; return false; }
   if (total - FW_TRAILER > g_fw.part->size) { g_fw.error = "That firmware is bigger than the slot it would go in."; g_fw.state = FW_FAILED; return false; }
   // erases as it goes: erasing 3 MB up front blocks for seconds
   esp_err_t e = esp_ota_begin(g_fw.part, OTA_WITH_SEQUENTIAL_WRITES, &g_fw.ota);
@@ -196,12 +196,12 @@ static bool fwCheckTrailer(const uint8_t imageSha[32]) {
   int signer = -1;
   switch (fwParseTrailer(g_fw.trailer, g_fw.total, imageSha, FW_KEYS, FW_KEY_COUNT, &signer, &meta)) {
     case FWT_OK: break;
-    case FWT_NOT_OURS: fwFail("That isn't a Nomad firmware file (.nomadfw)."); return false;
+    case FWT_NOT_OURS: fwFail("That isn't a " NOMAD_APP_NAME " firmware file (.nomadfw)."); return false;
     case FWT_SIZE: fwFail("The file is cut short or padded."); return false;
     case FWT_IMAGE_SHA: fwFail("The firmware doesn't match its own checksum. It was damaged on the way."); return false;
     case FWT_SIG_LEN: fwFail("The firmware isn't signed."); return false;
     case FWT_NO_KEY: fwFail(FW_NO_KEY_MSG); return false;
-    case FWT_BAD_SIG: fwFail("The signature doesn't check out. This Nomad only takes firmware signed by " NOMAD_UPDATE_SOURCE "."); return false;
+    case FWT_BAD_SIG: fwFail("The signature doesn't check out. This " NOMAD_APP_NAME " only takes firmware signed by " NOMAD_UPDATE_SOURCE "."); return false;
     case FWT_META_LEN:
     case FWT_META_JSON:
     default: fwFail("The firmware's description is unreadable."); return false;
@@ -590,7 +590,7 @@ static void nomadFirmwareRegister(AsyncWebServer &server) {
     // online for it
     if (FW_KEY_COUNT == 0) { r->send(409, "application/json", String("{\"error\":\"") + FW_NO_KEY_MSG + "\"}"); return; }
     if (!(NOMAD_FW_PULL_ANY_MODE || (g_staMode && WiFi.status() == WL_CONNECTED))) {
-      r->send(409, "application/json", "{\"error\":\"Nomad needs to be in WiFi Mode, on a network with internet, to fetch firmware itself.\"}");
+      r->send(409, "application/json", "{\"error\":\"" NOMAD_APP_NAME " needs to be in WiFi Mode, on a network with internet, to fetch firmware itself.\"}");
       return;
     }
     if (g_fw.state == FW_PULLING || g_fw.state == FW_CHECKING || g_fw.state == FW_RECEIVING) { r->send(409, "application/json", "{\"error\":\"An update is already going\"}"); return; }

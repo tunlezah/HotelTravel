@@ -13,6 +13,7 @@
 #ifndef NOMAD_UPDATE_CONFIG_H
 #define NOMAD_UPDATE_CONFIG_H
 #include <stddef.h>
+#include "NomadBrand.h"   // NOMAD_APP_NAME, the product's name: this fork's too
 
 // The firmware version, the only place it is written. Releases are tagged v<this>, and
 // tools/build.sh --release checks the tag against it. Numbers only (5.0.1, 5.0.2, ...):

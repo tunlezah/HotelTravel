@@ -9,10 +9,10 @@
 <title>Nomad • Movies</title>
 <link rel="stylesheet" href="/assets/plyr.css" />
 <link rel="stylesheet" href="/master.css">
-<script src="/theme-boot.js?v=9"></script>
+<script src="/theme-boot.js?v=10"></script>
 <script src="/nomad-icons.js?v=1"></script>
 <script src="/assets/nomad-marks.js?v=2"></script>
-<script src="/nomad-utils.js?v=54"></script>
+<script src="/nomad-utils.js?v=55"></script>
 <script>document.addEventListener('DOMContentLoaded', () => NomadPlyr.ready());</script>
 <script src="/assets/plyr.min.js"></script>
 <script src="/theme-manager.js?v=7"></script>
@@ -873,7 +873,7 @@ function setMediaSession(movie){
   if(!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
   try {
     navigator.mediaSession.metadata = movie ? new MediaMetadata({
-      title: movie.name || '', artist: 'Nomad',
+      title: movie.name || '', artist: NOMAD_NAME,
       artwork: movie.cover ? [{ src: movie.cover }] : []
     }) : null;
   } catch(e){ console.warn('mediaSession', e); }

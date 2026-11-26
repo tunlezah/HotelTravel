@@ -1,6 +1,7 @@
 // NomadDLNA.cpp - see NomadDLNA.h for the overview.
 
 #include "NomadDLNA.h"
+#include "NomadBrand.h"   // NOMAD_APP_NAME: what TVs list this server as
 #include <WiFi.h>
 #include <AsyncUDP.h>
 #include <ArduinoJson.h>
@@ -31,7 +32,9 @@ static char s_uuid[48] = "";
 static const char *ST_ROOT = "upnp:rootdevice";
 static const char *ST_MS   = "urn:schemas-upnp-org:device:MediaServer:1";
 static const char *ST_CDS  = "urn:schemas-upnp-org:service:ContentDirectory:1";
-static const char *SSDP_SERVER = "FreeRTOS/10 UPnP/1.0 JcorpNomad/4.8";
+// the product token is the name with no spaces in it (spaces end a token here): set one
+// in NomadBrand.h with spaces and TVs read only its first word
+static const char *SSDP_SERVER = "FreeRTOS/10 UPnP/1.0 " NOMAD_APP_NAME "/5";
 
 // one flags string everywhere. OP=01 = byte seek, and the LG-required
 // realTimeInfo header is added by handleRangeRequest on the stream itself.
@@ -197,10 +200,9 @@ static void sendDeviceXml(AsyncWebServerRequest *request) {
     "<specVersion><major>1</major><minor>0</minor></specVersion>"
     "<device>"
     "<deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>"
-    "<friendlyName>Nomad</friendlyName>"
-    "<manufacturer>Jcorp</manufacturer>"
-    "<manufacturerURL>http://jcorp.local</manufacturerURL>"
-    "<modelName>Nomad Media Server</modelName>"
+    "<friendlyName>" NOMAD_APP_NAME "</friendlyName>"
+    "<manufacturer>" NOMAD_APP_NAME "</manufacturer>"
+    "<modelName>" NOMAD_APP_NAME " Media Server</modelName>"
     "<modelDescription>Offline SD card media server</modelDescription>"
     "<modelNumber>Mk4</modelNumber>"
     "<UDN>" + String(deviceUUID()) + "</UDN>"
@@ -606,7 +608,7 @@ static void handleBrowse(AsyncWebServerRequest *request, const String &body) {
   if (objectId == "0" || objectId == "") {
     if (metadata) {
       didl += "<container id=\"0\" parentID=\"-1\" restricted=\"1\" searchable=\"0\">"
-              "<dc:title>Nomad</dc:title><upnp:class>object.container.storageFolder</upnp:class></container>";
+              "<dc:title>" NOMAD_APP_NAME "</dc:title><upnp:class>object.container.storageFolder</upnp:class></container>";
       returned = 1; total = 1;
     } else {
       for (int i = 0; i < NBUCKETS; i++) {

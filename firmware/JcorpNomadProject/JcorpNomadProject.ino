@@ -10,6 +10,7 @@
 // NomadScreen.cpp, so a USB-C board would get GPIO 48 and a dark screen. Edit the line
 // in NomadScreen.h or build with -DBOARD_USB_C=1 (tools/flash-nomad.sh --usbc).
 #include <Arduino.h>
+#include "NomadBrand.h"   // NOMAD_APP_NAME: the name people see, in one place
 #include <WiFi.h>
 #include <esp_netif.h>
 #include <esp_heap_caps.h>
@@ -123,8 +124,8 @@ static void nomadBusyReply(AsyncWebServerRequest *request, const char *type, con
   if (opening) {
     r = request->beginResponse(503, "text/html",
         "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">"
-        "<meta http-equiv=refresh content=2><title>Nomad</title>"
-        "<p style=\"font:16px system-ui,sans-serif;margin:40px 16px;text-align:center\">Nomad is busy. Trying again\u2026</p>");
+        "<meta http-equiv=refresh content=2><title>" NOMAD_APP_NAME "</title>"
+        "<p style=\"font:16px system-ui,sans-serif;margin:40px 16px;text-align:center\">" NOMAD_APP_NAME " is busy. Trying again\u2026</p>");
     if (r) r->addHeader("Cache-Control", "no-store");
   } else {
     r = request->beginResponse(503, type, body);
@@ -902,9 +903,10 @@ static_assert(sizeof(NOMAD_DEFAULT_AP_PASSWORD) - 1 >= 8 && sizeof(NOMAD_DEFAULT
 
 // The hotspot's default name, the one a new or reset card starts with. The admin can change
 // it; this is what the settings default, the load-time fallback and the fallback hotspot
-// use. Override in NomadLocal.h or with -DNOMAD_DEFAULT_AP_SSID='"Name"' (1 to 32 bytes).
+// use. It is the product's name (NomadBrand.h) unless overridden in NomadLocal.h or with
+// -DNOMAD_DEFAULT_AP_SSID='"Name"' (1 to 32 bytes).
 #ifndef NOMAD_DEFAULT_AP_SSID
-#define NOMAD_DEFAULT_AP_SSID "Nomad"
+#define NOMAD_DEFAULT_AP_SSID NOMAD_APP_NAME
 #endif
 static_assert(sizeof(NOMAD_DEFAULT_AP_SSID) - 1 >= 1 && sizeof(NOMAD_DEFAULT_AP_SSID) - 1 <= 32,
               "NOMAD_DEFAULT_AP_SSID must be 1 to 32 bytes (the radio refuses anything else)");
@@ -2202,10 +2204,10 @@ bool loadSettings() {
   // included.
   if (settings.wifiPassword.length() && (settings.wifiPassword.length() < 8 || settings.wifiPassword.length() > 63)) {
     g_apPwReplace = true;
-    g_settingsBootNote = "The hotspot password in the settings file was not 8 to 63 characters. Nomad's own password is in use: it is on the screen.";
+    g_settingsBootNote = "The hotspot password in the settings file was not 8 to 63 characters. " NOMAD_APP_NAME "'s own password is in use: it is on the screen.";
   } else if (!hasApPw || settings.wifiPassword == "password" || settings.wifiPassword == NOMAD_AP_PW_PLACEHOLDER) {
     g_apPwReplace = true;
-    if (hasApPw) g_settingsBootNote = "The hotspot password was a published default. Nomad now uses its own: it is on the screen.";
+    if (hasApPw) g_settingsBootNote = "The hotspot password was a published default. " NOMAD_APP_NAME " now uses its own: it is on the screen.";
   }
   settings.brightness = doc["brightness"] | 100;
   // brightness is 0-100 (screenBacklight ignores >100). old builds defaulted to 230, clamp it
@@ -2510,13 +2512,13 @@ static int pageIndexForFile(const String &path) {
 static void sendPageOff(AsyncWebServerRequest *request, int idx) {
   const char *name = kMenuPageNames[idx];
   String html = F("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Nomad &bull; ");
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" NOMAD_APP_NAME " &bull; ");
   html += name;
-  html += F(" is turned off</title><link rel=\"stylesheet\" href=\"/master.css\"><script src=\"/theme-boot.js?v=5\"></script><script src=\"/theme-manager.js?v=5\"></script>"
+  html += F(" is turned off</title><link rel=\"stylesheet\" href=\"/master.css\"><script src=\"/theme-boot.js?v=10\"></script><script src=\"/theme-manager.js?v=7\"></script>"
     "<style>body{min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);margin:0;padding:20px;box-sizing:border-box}"
     ".off{max-width:420px;text-align:center;background:var(--card-bg,var(--card));border:1px solid var(--card-border);border-radius:16px;padding:28px 22px}"
     ".off h1{font-size:1.25rem;margin:0 0 8px;color:var(--text)}.off p{color:var(--muted);margin:0 0 18px;line-height:1.5}"
-    ".off a.go{display:inline-block;padding:10px 18px;border-radius:11px;background:var(--primary);color:#fff;text-decoration:none;font-weight:700}"
+    ".off a.go{display:inline-block;padding:10px 18px;border-radius:11px;background:var(--primary);color:var(--color-on-primary,#fff);text-decoration:none;font-weight:700}"
     ".off small{display:block;margin-top:16px}.off small a{color:var(--muted);font-weight:600}</style></head><body><div class=\"off\"><h1>");
   html += name;
   html += F(" is turned off</h1><p>Everything else on the menu still works.</p>"
@@ -2791,7 +2793,7 @@ static void nomadCardTick() {
   // gone. The card lock is kept from here until the restart.
   g_cardLost = true;
   Serial.println("[SD] The card stopped answering");
-  webLog("The SD card stopped answering. Nomad restarts when a card is back.", "error");
+  webLog("The SD card stopped answering. " NOMAD_APP_NAME " restarts when a card is back.", "error");
   lvglSendStatus(SI_CARD, ST_WARN, "No SD card", "Put the card back in");
   if (streamingFilesMutex && xSemaphoreTake(streamingFilesMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
     for (auto &kv : streamingFiles) kv.second.file.close();
@@ -3055,9 +3057,9 @@ void handleOPDSRoot(AsyncWebServerRequest *request) {
                    "xmlns:opds=\"http://opds-spec.org/2010/catalog\">\n");
 
     opdsWrite(res, "  <id>urn:uuid:nomad-opds-root</id>\n"
-                   "  <title>Nomad OPDS Catalog</title>\n"
+                   "  <title>" NOMAD_APP_NAME " OPDS Catalog</title>\n"
                    "  <updated>2025-07-12T12:00:00Z</updated>\n"
-                   "  <author><name>Nomad Server</name></author>\n");
+                   "  <author><name>" NOMAD_APP_NAME " Server</name></author>\n");
 
     // Add required navigation links
     opdsWrite(res, "  <link rel=\"self\" href=\"" + absURL("/opds/root.xml") + "\" "
@@ -3477,7 +3479,7 @@ void handleRangeRequest(AsyncWebServerRequest *request) {
   const bool wholeRest = rangeHeader.length() == 0 || resumingDownload || download;
   // fetching new firmware takes the memory replies use, players retry shortly
   if (g_fwPausingMedia) {
-    AsyncWebServerResponse *busy = request->beginResponse(503, "text/plain", "Nomad is updating its firmware");
+    AsyncWebServerResponse *busy = request->beginResponse(503, "text/plain", NOMAD_APP_NAME " is updating its firmware");
     if (busy) { busy->addHeader("Retry-After", "30"); request->send(busy); } else request->send(503);
     return;
   }
@@ -5634,7 +5636,7 @@ static const uint32_t HOTSPOT_ONCE_MAGIC = 0x4075B07Eu;
 RTC_NOINIT_ATTR static uint32_t g_hotspotOnce;
 static void nomadHotspotThisPowerCycle(const char *why, const char *title, const char *detail) {
   g_hotspotOnce = HOTSPOT_ONCE_MAGIC;
-  webLogf("warning", "WiFi Mode: %s. Restarting into the hotspot until Nomad is unplugged.", why);
+  webLogf("warning", "WiFi Mode: %s. Restarting into the hotspot until " NOMAD_APP_NAME " is unplugged.", why);
   lvglSendStatus(SI_WIFI_OFF, ST_WARN, title, detail, -1, SF_SPIN);
   nomadRequestPower(NOMAD_PWR_RESTART, 2000);
 }
@@ -6783,7 +6785,7 @@ void setup() {
     delay(200);
 
 
-    webLog("[SYSTEM] Nomad System Captive Portal & SDMMC Online", "info");
+    webLog("[SYSTEM] " NOMAD_APP_NAME " System Captive Portal & SDMMC Online", "info");
 
     // WiFi (hotspot OR joining a home network) starts in startNetwork() after
     // loadSettings(): the WiFi Mode choice lives in settings.json on the card,
@@ -8027,7 +8029,7 @@ server.on("/api/wifi-mode", HTTP_POST, [](AsyncWebServerRequest *request){
     // power cycle clears. never leave both active or "disable by unplugging" lies.
     if (settings.staPersist) clear_sta_once_flag(); else set_sta_once_flag();
     if (!nomadStaSave()) {   // in Nomad's NVS, never on the card (NomadSecrets.h)
-      request->send(500, "application/json", "{\"error\":\"Couldn't save the network on Nomad\"}");
+      request->send(500, "application/json", "{\"error\":\"Couldn't save the network on " NOMAD_APP_NAME "\"}");
       return;
     }
     g_wifiModeRestartAt = millis() + 2500;
@@ -8040,7 +8042,7 @@ server.on("/api/wifi-mode", HTTP_POST, [](AsyncWebServerRequest *request){
     settings.staPersist = false;
     clear_sta_once_flag();
     if (!(action == "forget" ? nomadStaForget() : nomadStaSave())) {
-      request->send(500, "application/json", "{\"error\":\"Couldn't save the network on Nomad\"}");
+      request->send(500, "application/json", "{\"error\":\"Couldn't save the network on " NOMAD_APP_NAME "\"}");
       return;
     }
     if (wasSta) g_wifiModeRestartAt = millis() + 2500;
@@ -8940,7 +8942,7 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
   webLog("[SYSTEM] System initialization complete - ready for use", "success");
   nomadSafeLog();
   if (g_settingsBootNote) webLogf("error", "%s", g_settingsBootNote);
-  if (g_prevRunDiedWriting) nomadNoteCardFull("Nomad restarted while saving an upload");
+  if (g_prevRunDiedWriting) nomadNoteCardFull(NOMAD_APP_NAME " restarted while saving an upload");
   if (g_prevRunHung) webLogf("error", "Restarted itself: %s had stopped.", g_prevRunHung == 1 ? "the main loop" : "the screen task");
   if (g_partsRemovedAtBoot) webLogf("info", "Removed %d unfinished upload%s.", g_partsRemovedAtBoot, g_partsRemovedAtBoot == 1 ? "" : "s");
   // re-print reset reason here since USB-CDC reconnects after the early print and misses it.
