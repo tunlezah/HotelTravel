@@ -34,8 +34,9 @@ static const uint32_t CLOCK_RESYNC_MS = 6UL * 60 * 60 * 1000;   // agreeing phon
 
 static inline int64_t clockMonoMs() { return esp_timer_get_time() / 1000; }
 
-// When this firmware was built, from __DATE__ and __TIME__ (the build machine's local time,
-// so hours off UTC: good enough for a floor and a sanity window).
+// When this firmware was built, from __DATE__ and __TIME__. tools/build.sh sets
+// SOURCE_DATE_EPOCH, so they are the commit's time in UTC; an Arduino IDE build gives the build
+// machine's local time, hours off UTC at worst: good enough for a floor and a sanity window.
 static int64_t nomadBuildMs() {
   static int64_t cached = 0;
   if (cached) return cached;

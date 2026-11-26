@@ -44,12 +44,30 @@
 #else
 #include "NomadFirmwareKey.h"
 #endif
-// the key list fwParseTrailer takes: one key here (a list of several comes with U's
-// NomadReleaseKeys.h). A zero-length array is ill-formed C++, so a build with no key keeps a
-// one-entry array and a count of 0
+// the key list fwParseTrailer takes. A list of several (primary first) comes from U's
+// NomadReleaseKeys.h; a one-key header (NomadFirmwareKey.h, the bench key) becomes a list of
+// one. A zero-length array is ill-formed C++, so a build with no key keeps a one-entry array
+// and a count of 0.
+#if defined(NOMAD_FW_KEY_COUNT)
+#define FW_KEYS NOMAD_FW_KEYS
+static const size_t FW_KEYS_LISTED = NOMAD_FW_KEY_COUNT;
+#else
 struct FwKey1 { const unsigned char *der; size_t len; };
 static const FwKey1 FW_KEYS[1] = { { NOMAD_FW_PUBKEY, NOMAD_FW_PUBKEY_LEN } };
-static const size_t FW_KEY_COUNT = NOMAD_FW_PUBKEY_LEN > 0 ? 1 : 0;
+static const size_t FW_KEYS_LISTED = NOMAD_FW_PUBKEY_LEN > 0 ? 1 : 0;
+#endif
+// how many keys this build takes firmware from. 0: every over-the-air file is refused before a
+// byte is written (tools/build.sh --no-ota, or no release keys made yet). USB always works.
+#if NOMAD_FW_NO_OTA
+static const size_t FW_KEY_COUNT = 0;
+#else
+static const size_t FW_KEY_COUNT = FW_KEYS_LISTED;
+#endif
+// a release build (tools/build.sh --release) can't carry anything meant for the bench. Checked
+// here, before the bench switches below get their defaults
+#if NOMAD_RELEASE && (NOMAD_FW_DEVKEY || defined(NOMAD_FW_BENCH) || defined(NOMAD_FW_BENCH_FAIL) || NOMAD_FW_NO_OTA)
+#error "a release build can't trust the bench key, carry bench hooks or drop OTA"
+#endif
 
 // which board this firmware drives: an image for another one is refused (a USB-C image
 // on a USB-A board runs fine with a dark screen, which no self-test can see)
@@ -144,7 +162,13 @@ static void fwFail(const String &why) {
   webLogf("error", "Firmware update stopped: %s", why.c_str());
 }
 
+// what a build with no key says, at the start of an upload or a pull and at the end
+static const char *const FW_NO_KEY_MSG = "This firmware build has no update key, so it can't check what it is given. Update it over USB.";
+
 static bool fwBegin(uint32_t total, bool older) {
+  // no key: nothing could ever pass the signature check, so refuse now, before the slot is
+  // erased and up to 3 MB written for nothing
+  if (FW_KEY_COUNT == 0) { g_fw.error = FW_NO_KEY_MSG; g_fw.state = FW_FAILED; return false; }
   if (total <= FW_TRAILER + 4096) { g_fw.error = "That file is too small to be firmware."; g_fw.state = FW_FAILED; return false; }
   if (g_fw.ota) { esp_ota_abort(g_fw.ota); g_fw.ota = 0; }
   g_fw.part = esp_ota_get_next_update_partition(nullptr);
@@ -178,7 +202,7 @@ static bool fwCheckTrailer(const uint8_t imageSha[32]) {
     case FWT_SIZE: fwFail("The file is cut short or padded."); return false;
     case FWT_IMAGE_SHA: fwFail("The firmware doesn't match its own checksum. It was damaged on the way."); return false;
     case FWT_SIG_LEN: fwFail("The firmware isn't signed."); return false;
-    case FWT_NO_KEY: fwFail("This firmware build has no update key, so it can't check what it is given. Update it over USB."); return false;
+    case FWT_NO_KEY: fwFail(FW_NO_KEY_MSG); return false;
     case FWT_BAD_SIG: fwFail("The signature doesn't check out. Only firmware from nomadflash can go on over the air."); return false;
     case FWT_META_LEN:
     case FWT_META_JSON:
@@ -459,7 +483,7 @@ static void nomadFirmwareRegister(AsyncWebServer &server) {
     d["spare"] = esp_ota_get_next_update_partition(nullptr) != nullptr;
     d["signed"] = FW_KEY_COUNT > 0;
     d["wifiMode"] = g_staMode && WiFi.status() == WL_CONNECTED;
-    d["canPull"] = NOMAD_FW_PULL_ANY_MODE || (g_staMode && WiFi.status() == WL_CONNECTED);
+    d["canPull"] = FW_KEY_COUNT > 0 && (NOMAD_FW_PULL_ANY_MODE || (g_staMode && WiFi.status() == WL_CONNECTED));
     d["proving"] = g_fwProving;
     d["state"] = FW_STATE_NAMES[g_fw.state];
     d["total"] = g_fw.total;
@@ -533,6 +557,9 @@ static void nomadFirmwareRegister(AsyncWebServer &server) {
 
   server.on("/api/firmware/pull", HTTP_POST, [](AsyncWebServerRequest *r) {
     if (!checkAdminAuth(r)) { r->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
+    // no key: whatever came down would be refused at the end, so don't pause media and go
+    // online for it
+    if (FW_KEY_COUNT == 0) { r->send(409, "application/json", String("{\"error\":\"") + FW_NO_KEY_MSG + "\"}"); return; }
     if (!(NOMAD_FW_PULL_ANY_MODE || (g_staMode && WiFi.status() == WL_CONNECTED))) {
       r->send(409, "application/json", "{\"error\":\"Nomad needs to be in WiFi Mode, on a network with internet, to fetch firmware itself.\"}");
       return;
