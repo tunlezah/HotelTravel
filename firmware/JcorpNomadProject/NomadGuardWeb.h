@@ -126,6 +126,11 @@ static inline bool nomadHostRefused(AsyncWebServerRequest *r) {
   return !nomadHostIsOurs(r->host().c_str(), r->host().length(), self);
 }
 
+// Play on TV (NomadCast.h) answers the Chromecast player's preflight for the film it is casting,
+// and only that (docs/play-on-tv.md, C8). Empty until NomadCast.h sets it: no other preflight
+// gets anything but Allow.
+static void (*g_nomadPreflightHook)(AsyncWebServerRequest *, AsyncWebServerResponse *) = nullptr;
+
 class NomadFrontHandler : public AsyncWebHandler {
  public:
   bool canHandle(AsyncWebServerRequest *r) const override {
@@ -156,6 +161,7 @@ class NomadFrontHandler : public AsyncWebHandler {
       AsyncWebServerResponse *res = r->beginResponse(204);
       if (!res) { r->send(204); return; }
       res->addHeader("Allow", "GET, HEAD, POST, OPTIONS");
+      if (g_nomadPreflightHook) g_nomadPreflightHook(r, res);
       r->send(res);
       return;
     }

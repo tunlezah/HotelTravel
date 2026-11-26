@@ -992,9 +992,17 @@ struct AdminSettings {
   // off = only answer for Nomad, so phones keep using mobile data for the internet
   bool dnsCatchAll = false;
   bool wifiPwNotice = false;       // Nomad picked the hotspot password: the screen shows it until an admin has seen it
+  // Play on TV (NomadCast.h, docs/play-on-tv.md): off until the admin turns it on; castHost is
+  // a Chromecast's address for when it isn't found on the network (optional)
+  bool castEnabled = false;
+  String castHost = "";
 };
 
 AdminSettings settings;
+bool nomadCastHostOk(const String &h);   // NomadCast.h: empty, or one IPv4 address a Chromecast could have
+// NomadCast.h: Access-Control-Allow-Origin for the Chromecast's player, on the film (or subtitle)
+// it is casting and nothing else (docs/play-on-tv.md, C8)
+void nomadCastCors(AsyncWebServerRequest *request, AsyncWebServerResponse *response, const String &path);
 // Set by the /settings handler, picked up by the task that owns LVGL flushes.
 // MADCTL must never be written mid-flush from another task.
 volatile bool lcdRotatePending = false;
@@ -2225,6 +2233,9 @@ bool loadSettings() {
   // network keeps what it did (TVs there found it), a new setup starts with it off
   settings.dlnaSta = doc.containsKey("dlnaSta") ? (doc["dlnaSta"] | false)
                                                 : (settings.dlnaEnabled && ((const char *)(doc["staSSID"] | ""))[0] != 0);
+  settings.castEnabled = doc["castEnabled"] | false;
+  settings.castHost = (const char *)(doc["castHost"] | "");
+  if (!nomadCastHostOk(settings.castHost)) settings.castHost = "";
   // WiFi Mode's network lives in Nomad's NVS (NomadSecrets.h). What an older version left on
   // the card is handed to nomadStaBoot() once, and the file is rewritten without it.
   g_cardStaSsid = doc["staSSID"] | "";
@@ -2610,6 +2621,8 @@ bool saveSettings(bool createOnly) {
   sdoc["dlnaSta"] = settings.dlnaSta;
   sdoc["dnsCatchAll"] = settings.dnsCatchAll;
   sdoc["wifiPwNotice"] = settings.wifiPwNotice;
+  sdoc["castEnabled"] = settings.castEnabled;
+  sdoc["castHost"] = settings.castHost;
   String json;
   serializeJson(sdoc, json);
 
@@ -2644,6 +2657,8 @@ bool saveSettings(bool createOnly) {
   doc["dlnaSta"] = settings.dlnaSta;
   doc["dnsCatchAll"] = settings.dnsCatchAll;
   doc["wifiPwNotice"] = settings.wifiPwNotice;
+  doc["castEnabled"] = settings.castEnabled;
+  doc["castHost"] = settings.castHost;
 
   bool success = serializeJson(doc, file) > 0;
   file.close();
@@ -3457,6 +3472,7 @@ void handleRangeRequest(AsyncWebServerRequest *request) {
     headResponse->addHeader("Pragma", "no-cache");
     // DLNA players often probe with HEAD before playing
     headResponse->addHeader("transferMode.dlna.org", "Streaming");
+    nomadCastCors(request, headResponse, filePath);
     headResponse->addHeader("contentFeatures.dlna.org", "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000");
     request->send(headResponse);
     return;
@@ -3545,6 +3561,7 @@ void handleRangeRequest(AsyncWebServerRequest *request) {
     // RFC 9110: a start beyond EOF gets a 416
     AsyncWebServerResponse *r416 = request->beginResponse(416, "text/plain", "Range not satisfiable");
     r416->addHeader("Content-Range", "bytes */" + String(fileSize));
+    nomadCastCors(request, r416, filePath);
     request->send(r416);
     return;
   }
@@ -3883,6 +3900,7 @@ void handleRangeRequest(AsyncWebServerRequest *request) {
     response->addHeader("contentFeatures.dlna.org", "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000");
     response->addHeader("realTimeInfo.dlna.org", "DLNA.ORG_TLAG=*");
   }
+  nomadCastCors(request, response, filePath);
   // Hand the media slot to onDisconnect. With Connection: close one disconnect is one
   // response. After release() the guard's destructor does nothing.
   // films, songs and downloads show in the admin Activity section, with this reply's read
@@ -6538,6 +6556,7 @@ void serveProtectedFile(AsyncWebServerRequest *request, const String& filePath) 
 #include "NomadParty.h"      // watch together: a host, a code, everyone at the same moment, and voting
 #include "NomadZimServe.h"  // archive pages served from the ZIM by Nomad, for phones without a service worker
 #include "NomadChat.h"      // the chat page's messages: numbered as they arrive, kept in PSRAM, logged to /.chat
+#include "NomadCast.h"      // Play on TV: Travel tells a Chromecast to play a film from the card (docs/play-on-tv.md)
 
 // Uploads.
 // A file is written into a hidden part file next to where it goes and renamed into place
@@ -7851,6 +7870,8 @@ server.on("/settings", HTTP_GET, [](AsyncWebServerRequest *request){
   doc["dlnaEnabled"] = settings.dlnaEnabled;
   doc["dlnaSta"] = settings.dlnaSta;
   doc["dnsCatchAll"] = settings.dnsCatchAll;
+  doc["castEnabled"] = settings.castEnabled;
+  doc["castHost"] = settings.castHost;
 
   String json;
   serializeJson(doc, json);
@@ -7878,6 +7899,11 @@ server.on("/settings", HTTP_POST, [](AsyncWebServerRequest *request){
   if ((doc.containsKey("adminPassword") || doc.containsKey("wifiSSID") || doc.containsKey("wifiPassword") ||
        doc.containsKey("wifiOpen")) && !checkAdminConfirmed(request)) {
     nomadSendConfirm(request);
+    return;
+  }
+  // Play on TV's saved address: an IPv4 address or nothing, refused before anything is applied
+  if (doc.containsKey("castHost") && !nomadCastHostOk(String((const char *)(doc["castHost"] | "")))) {
+    request->send(400, "application/json", "{\"error\":\"The TV's address must be an IP address like 192.168.8.20, or empty\"}");
     return;
   }
   // a new hotspot password that is published or the network's own name is refused before
@@ -7926,6 +7952,13 @@ server.on("/settings", HTTP_POST, [](AsyncWebServerRequest *request){
   if (doc.containsKey("dnsCatchAll")) {
     settings.dnsCatchAll = doc["dnsCatchAll"].as<bool>();
     nomadDnsSetCatchAll(settings.dnsCatchAll);  // applies live, no restart
+  }
+  // Play on TV: the switch, and a Chromecast's address for when it isn't found (an IPv4
+  // address or nothing). Turning it off ends a cast connection (NomadCast.h)
+  if (doc.containsKey("castHost")) settings.castHost = doc["castHost"] | "";   // checked above
+  if (doc.containsKey("castEnabled")) {
+    settings.castEnabled = doc["castEnabled"].as<bool>();
+    if (!settings.castEnabled) nomadCastOff();
   }
   if (doc.containsKey("screenQr")) {
     settings.screenQr = doc["screenQr"].as<bool>();
@@ -8749,6 +8782,7 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
   if (!g_safeDeep) nomadZimRegister(server);   // safe mode level 2: no archive arena
 #endif
   nomadChatRegister(server);
+  nomadCastRegister(server);   // Play on TV: /api/cast/*, off until the admin turns it on
   // the chat page's own time, once a visit; anyone may send it, NomadClock.h decides
   server.on("/api/clock", HTTP_POST, [](AsyncWebServerRequest *request) {
     const String t = nomadParamValue(request, "t");
