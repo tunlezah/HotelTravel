@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Version 4 -->
+<!-- Version 5 -->
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -851,6 +851,8 @@ function closeZimDoc(){
   releaseDocBlobs();
   const mv = document.getElementById('media-view');
   mv.innerHTML = ''; mv.style.display = 'none';
+  // a document opened from a full-mode page: back to that page
+  if (_fullReturn) { const h = _fullReturn; _fullReturn = null; openFull(h); return; }
   // return to whatever was underneath: the app/article frame if one is live,
   // else the browse list, else the library
   if (_articleHit) { showArticleFrame(); return; }
@@ -2054,10 +2056,18 @@ function selectSearchResult(i){
    Otherwise the script-less reader below carries on. */
 const FULL_OK = !/[?&]plain=1/.test(location.search);
 const SW_OK = ('serviceWorker' in navigator) && window.isSecureContext;
-let _fullP = null, _fullOn = false;
+let _fullP = null, _fullOn = false, _fullIso = false, _fullHit = null, _fullReturn = null;
+// Nomad's own archive server, and whether it isolates archive pages ("iso", plan 6.4 §4.1):
+// full mode runs archive pages' own scripts, so only at an opaque origin. Firmware without
+// iso gets the script-less reader.
 function nomadServesZim(){
   return fetch('/api/zimserve', { cache: 'no-store' }).then((r) => r.ok ? r.json() : null)
-    .then((j) => !!(j && j.v >= 1)).catch(() => false);
+    .then((j) => !!(j && j.v >= 1 && j.iso >= 1)).catch(() => false);
+}
+// the online demo: a website, where a service worker of its own plays the device
+function onDemo(){
+  const c = SW_OK && navigator.serviceWorker.controller;
+  return !!(c && /\/sw\.js$/.test(c.scriptURL));
 }
 function zimWorker(){
   if (!SW_OK) return Promise.resolve(false);
@@ -2076,7 +2086,7 @@ function zimWorker(){
 }
 function fullMode(){
   if (!FULL_OK) return Promise.resolve(false);
-  if (!_fullP) _fullP = nomadServesZim().then((ok) => ok || zimWorker());
+  if (!_fullP) _fullP = nomadServesZim().then((iso) => { _fullIso = iso; return iso || (onDemo() && zimWorker()); });
   return _fullP;
 }
 // documents keep their own viewers (pdf.js, the book reader, the video player)
@@ -2102,79 +2112,63 @@ async function openFull(hit){
   showArticleFrame();
   releaseArticleImages(); _articleHit = null;
   const frame = document.getElementById('article-frame');
-  frame.onload = onFullLoad;
-  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads');
+  // a cross-origin frame can't be looked into: the page says when it is ready (zim-frame.js)
+  frame.onload = hideOverlay;
+  // No allow-same-origin on Nomad: the page is a stranger to this one (Nomad also sends it a
+  // CSP sandbox). The online demo is a website, same-origin through its service worker.
+  frame.setAttribute('sandbox', _fullIso ? 'allow-scripts allow-forms allow-popups allow-modals allow-downloads'
+                                         : 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads');
+  // a cross-origin frame otherwise loses fullscreen (TED, YouTube copies)
+  frame.setAttribute('allow', 'fullscreen; autoplay; picture-in-picture');
+  frame.setAttribute('allowfullscreen', '');
   frame.removeAttribute('srcdoc');
   frame.src = viewUrl(hit);
   _fullOn = true;
+  _fullHit = hit;
   updateHistoryButtons();
   return true;
 }
-// the page's own script hook (assets/zim-frame.js, put in by Nomad or zim-sw.js) calls these
-window.nomadZimFrame = {
-  external(){ readerNote('That link is on the live web, not in this archive.'); },
-  ready(w){ if (_fullOn && w === document.getElementById('article-frame').contentWindow) fullPageReady(w); },
-};
-function fullPageReady(w){
-  const d = w.document;
-  hideOverlay();
-  document.getElementById('article-title').textContent = (d.title || '').trim() || document.getElementById('article-title').textContent;
-  // a site built for a desktop screen: if it comes out wider than the phone, the widest
-  // blocks scroll sideways on their own instead of dragging the whole page (the same pass
-  // the reader uses). a page that already fits is left exactly as it was made
-  const fit = () => { try {
-    if (d.documentElement.scrollWidth <= w.innerWidth + 4) return;
-    if (!d.getElementById('nomad-fit-full')) {
-      const st = d.createElement('style'); st.id = 'nomad-fit-full';
-      st.textContent = 'img,video{max-width:100%!important;height:auto}';
-      (d.head || d.documentElement).appendChild(st);
-    }
-    // a dropdown menu parked past the right edge: bring it back inside the screen,
-    // which is also where it should open on a phone
-    const cw = d.documentElement.clientWidth, all = d.body.querySelectorAll('*');
-    for (let i = 0; i < Math.min(all.length, FIT_SCAN_MAX); i++) {
-      const el = all[i], r = el.getBoundingClientRect();
-      if (r.right <= cw + 4 || !r.width || r.width > cw) continue;
-      const cs = w.getComputedStyle(el), left = parseFloat(cs.left);
-      if (cs.position === 'absolute' && !isNaN(left)) { el.style.left = (left - (r.right - cw)) + 'px'; el.style.right = 'auto'; continue; }
-      // a button or box pushed out of a parent that itself fits gets the room that is left
-      const pr = el.parentElement && el.parentElement.getBoundingClientRect();
-      if (cs.position !== 'fixed' && pr && pr.right <= cw + 4 && r.left < cw - 40) el.style.maxWidth = (cw - r.left) + 'px';
-    }
-    fitFrameWidth(d);
-    // what still sticks out after that is a parked dropdown menu or a stray button, not
-    // something to read: cut it off at the edge (clip, unlike hidden, keeps sticky headers)
-    if (d.documentElement.scrollWidth > w.innerWidth + 4 && !d.getElementById('nomad-clip-full')) {
-      const st = d.createElement('style'); st.id = 'nomad-clip-full';
-      st.textContent = 'html,body{overflow-x:clip!important}';
-      (d.head || d.documentElement).appendChild(st);
-    }
-  } catch(e){} };
-  // not straight away: until its stylesheets land, any page measures wide
-  if (!d._nomadFit) { d._nomadFit = true; setTimeout(fit, 1500); setTimeout(fit, 5000); w.addEventListener('load', fit); }
-  updateHistoryButtons();
+// Archive pages run at an opaque origin (NomadZimServe zimHeaders), so they and this page talk
+// only by message (assets/zim-frame.js). Trust only the frame made here, only plain fields,
+// and only as text.
+window.addEventListener('message', (e) => {
+  const f = document.getElementById('article-frame');
+  if (!_fullOn || !f || e.source !== f.contentWindow) return;
+  if (e.origin !== 'null' && e.origin !== location.origin) return;   // location.origin: the demo only
+  const d = e.data;
+  if (!d || d.nomadZim !== 1 || typeof d.type !== 'string') return;
+  if (d.type === 'ready') {
+    hideOverlay();
+    const t = String(d.title || '').trim().slice(0, 200);
+    if (t) document.getElementById('article-title').textContent = t;
+    frameSay({ type: 'fit' });
+    updateHistoryButtons();
+  } else if (d.type === 'external') readerNote('That link is on the live web, not in this archive.');
+  else if (d.type === 'toc' && Array.isArray(d.items)) renderToc(d.items.slice(0, 500));
+  else if (d.type === 'open-doc' && /^\/zimview\/\d+\/[^?#]*$/.test(String(d.path))) openFullDoc(String(d.path));
+});
+// an opaque frame can't be named as a target origin; nothing sent to it is private
+function frameSay(m){ try { m.nomadZim = 1; document.getElementById('article-frame').contentWindow.postMessage(m, '*'); } catch(e){} }
+// a PDF or EPUB a full-mode page links to: fetched here (same origin, no CORS) and shown in
+// Nomad's own viewers; closing it goes back to the page
+async function openFullDoc(path){
+  try {
+    const r = await fetch(path, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = new Uint8Array(await r.arrayBuffer());
+    const name = decodeURIComponent(path.split('/').pop() || 'Document');
+    const mimeType = mimeFromName(path) || String(r.headers.get('content-type') || '').split(';')[0];
+    _fullReturn = _fullHit;
+    openZimDoc({ title: name, url: path }, { data, mimeType });
+  } catch (e) { readerNote("Couldn't open that document."); }
 }
-function onFullLoad(){
-  const frame = document.getElementById('article-frame');
-  let d = null, w = frame.contentWindow;
-  try { d = frame.contentDocument; } catch(e){}
-  hideOverlay();
-  if (!d || !w || !String(w.location.pathname).startsWith('/zimview/')) {
-    // a link out to the live web got through: nothing there offline, so back to the page
-    readerNote('That link is on the live web, not in this archive.');
-    try { w.history.back(); } catch(e){}
-    return;
-  }
-  fullPageReady(w);
-}
-
 /* history / ui */
 function historyBack(){
-  if (_fullOn) { try { document.getElementById('article-frame').contentWindow.history.back(); } catch(e){} return; }
+  if (_fullOn) { frameSay({ type: 'back' }); return; }
   if(historyIndex>0){ historyIndex--; navigatingHistory=true; openArticle(history[historyIndex]); }
 }
 function historyForward(){
-  if (_fullOn) { try { document.getElementById('article-frame').contentWindow.history.forward(); } catch(e){} return; }
+  if (_fullOn) { frameSay({ type: 'forward' }); return; }
   if(historyIndex<history.length-1){ historyIndex++; navigatingHistory=true; openArticle(history[historyIndex]); }
 }
 function updateHistoryButtons(){
@@ -2186,6 +2180,8 @@ function updateHistoryButtons(){
 function toggleSidebar(){ const sb=document.getElementById('sidebar'); sb.classList.toggle('open'); if(sb.classList.contains('open')) buildToc(); }
 function buildToc(){
   const body=document.getElementById('sidebar-body');
+  // a full-mode page answers with its headings (renderToc)
+  if (_fullOn) { body.innerHTML='<div class="sidebar-item" style="color:var(--muted)">Loading…</div>'; frameSay({ type: 'toc' }); return; }
   try{
     const doc=document.getElementById('article-frame').contentDocument;
     const hs=doc.querySelectorAll('h1,h2,h3,h4');
@@ -2193,7 +2189,18 @@ function buildToc(){
     body.innerHTML=Array.from(hs).map((h,i)=>{const lv=parseInt(h.tagName[1]);return `<div class="sidebar-item" style="padding-left:${16+(lv-1)*14}px" onclick="scrollToHeading(${i})">${escapeHtml(h.textContent)}</div>`;}).join('');
   }catch(e){ body.innerHTML='<div class="sidebar-item" style="color:var(--muted)">Unavailable</div>'; }
 }
-function scrollToHeading(i){ try{ const doc=document.getElementById('article-frame').contentDocument; const h=doc.querySelectorAll('h1,h2,h3,h4')[i]; if(h)h.scrollIntoView({behavior:'smooth'}); document.getElementById('sidebar').classList.remove('open'); }catch(e){} }
+// a full-mode page's headings, as it sent them: text only, levels kept to 1-4
+function renderToc(items){
+  const body=document.getElementById('sidebar-body');
+  if(!items.length){ body.innerHTML='<div class="sidebar-item" style="color:var(--muted)">No headings</div>'; return; }
+  body.innerHTML=items.map((it,i)=>{
+    const lv=Math.min(4,Math.max(1,Number(it&&it.level)||1));
+    return `<div class="sidebar-item" style="padding-left:${16+(lv-1)*14}px" onclick="scrollToHeading(${i})">${escapeHtml(String((it&&it.text)||''))}</div>`;
+  }).join('');
+}
+function scrollToHeading(i){
+  if (_fullOn) { frameSay({ type: 'scroll-to', i: i|0 }); document.getElementById('sidebar').classList.remove('open'); return; }
+  try{ const doc=document.getElementById('article-frame').contentDocument; const h=doc.querySelectorAll('h1,h2,h3,h4')[i]; if(h)h.scrollIntoView({behavior:'smooth'}); document.getElementById('sidebar').classList.remove('open'); }catch(e){} }
 
 // close search dropdown on outside click
 // (the search button opens the panel itself, so a click on it isn't an outside click)
