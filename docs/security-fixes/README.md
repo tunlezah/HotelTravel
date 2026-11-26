@@ -2,7 +2,7 @@
 
 This pack turns the security and reliability review of Jcorp Nomad (this fork, `tunlezah/nomad`, reviewed 2026-11-25) into work a coding agent can implement. It covers the seven "Before you use it" steps from section 6 of that review, plus moving all updates to this repo and the owner's UI redesign spec (R). Each step becomes a code fix, so the device is safe without the owner having to remember the advice. Everything else the review found is listed under [Future fixes](#future-fixes).
 
-**Status (2026-11-26): Phases 0 and 1 implemented; Phase 2 in progress.** Both boards compile with the pinned toolchain after every commit. Nothing has run on a device yet: each workstream's §7 on-device script is still the acceptance gate.
+**Status (2026-11-26): Phases 0, 1 and 2 implemented.** Both boards compile with the pinned toolchain after every commit. Nothing has run on a device yet: each workstream's §7 on-device script is still the acceptance gate.
 - **Phase 0:**
   - 6.7 steps 1–7: the pinned toolchain, `tools/build.sh`, `tools/nomadfw.py`, `NomadFwTrailer.h` with `tools/fwtest`, the build stamp, CI and the docs
   - U step 1 / 6.6 step 1: `NomadUpdateConfig.h`, channel `stable`, placeholder keys
@@ -14,6 +14,7 @@ This pack turns the security and reliability review of Jcorp Nomad (this fork, `
 - **Phase 2:**
   - 6.1 steps 1–8: the per-board hotspot password, the screen code and `/setup`, "no password, nobody is admin", the BOOT reset, the admin page and README
   - 6.2 steps 2–6: the visitor write allowlist, `/save` caps, uploads off by default with the v2 migration, the pages and docs
+  - 6.3 steps 6–9: the HttpOnly cookie session with lifetimes and address binding, the password re-check (`/auth/confirm`) and its gates, `NomadAdmin` in the pages, the `/setup` page on cookies (D7), notices and README
 
 Implementation notes, where the docs left a choice:
 - **`toolchain.lock`** also pins the five tools arduino-cli installs by itself (ctags among them).
@@ -24,6 +25,10 @@ Implementation notes, where the docs left a choice:
 - **Cards still named `Jcorp_Nomad`** are renamed to `Nomad` in memory at boot, as the old published password is.
 - **6.2 with 6.1 in place:** no password means nobody is admin, so `NW_SET_PASSWORD` can't be reached from the web. It stays in the pure rule and its tests, for a caller that ever passes "admin" without "signed in".
 - **6.2's `.system-ui.json` template** change ships in the pages commit (step 5), with the firmware's default already off from step 4.
+- **Kept sign-ins from pages before cookies:** `sessions.json` v2 marks them `"c":false`, so after a restart they still aren't asked for the password again. The plan restores every entry as a cookie session, which would leave an old admin page unable to install the update.
+- **Pages can't see the HttpOnly cookie,** so `NomadAdmin.hinted()` reads a non-secret `nomad_admin_hint` (localStorage when kept, else sessionStorage) to decide whether to show admin-only buttons. The firmware still decides every request.
+- **`nomadWriteNeedsConfirm`** is written out directly (interface, active content, 8.3 look-alikes, root entries, never `/.system-*`). The plan's one-liner leaned on the old 3-argument verdict, which after 6.2 would also have asked before every media change.
+- **The authtest `String` stand-in** wasn't needed: `NomadAuthCore.h` works on `const char *` only, so `tools/guardtest`'s stand-in stays where it is.
 
 **Original status: design only.** When this pack was written, nothing had been implemented. No firmware was compiled or run on a device while writing it: there was no ESP32 toolchain. Pure logic was prototyped and host-tested where the docs say so. Every workstream ends with an on-device test script, and those tests are the real acceptance gate.
 
