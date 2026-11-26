@@ -873,15 +873,26 @@ async function loadNotes(m) {
   } catch (e) {}
 }
 
+/* nomad-test: safeLink */
+// Readme links: web addresses, mail, places on this page, and paths on Nomad. A control
+// character or space anywhere refuses the link: browsers strip them before reading the
+// scheme, so "\x01javascript:" would pass a check on the first letters (the old filter did).
+function safeLink(u) {
+  if (/[\x00-\x20\x7f]/.test(u)) return null;
+  if (/^(https?:\/\/|mailto:|#)/i.test(u)) return u;
+  return /^[^/?#]*:/.test(u) ? null : u;          // another scheme: javascript:, data:, ...
+}
+/* end nomad-test */
+
 /* A small, safe Markdown: headings, lists, bold, italics, code, links and paragraphs.
    Everything is escaped first, so HTML in a note shows as text and never runs. Links
-   only go to web pages or other places on Nomad. */
+   only go to web pages or other places on Nomad (safeLink). */
 function renderMarkdown(src) {
   const inline = (t) => escapeHtml(t)
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (all, text, url) => {
-      const u = url.replace(/&amp;/g, '&');
-      if (!/^(https?:\/\/|\/|#|mailto:)/i.test(u) && /^[a-z][a-z0-9+.-]*:/i.test(u)) return text;
+      const u = safeLink(url.replace(/&amp;/g, '&'));
+      if (!u) return text;
       return `<a href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
     })
     .replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, (a, x, y) => '<strong>' + (x || y) + '</strong>')

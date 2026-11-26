@@ -174,13 +174,17 @@ Formatting is the one step it cannot do, because a web page has no access to dri
 
 ## Software Requirements
 
-- Arduino IDE, with the **esp32 board package 3.3.3**
-- Arduino libraries, exact versions. These are what the shipped build compiles against, and mismatches here are the single most common build failure:
-  - `ArduinoJson` by Benoit Blanchon **7.3.0**
-  - `Async TCP` by ESP32Async **3.6.0**
-  - `LVGL` by kisvegabor **8.3.10**
-  - `SdFat` by Bill Greiman **2.3.0** - this one is required for exFAT, it is not optional
-- ESP Async WebServer 3.12.1 is now included in the firmware (`firmware/JcorpNomadProject/src/AsyncWebServer`), adding a limit on how much one request can ask for. Its a small patch to fix some bugs I had in testing. 
+The firmware builds with one script, from a pinned toolchain:
+
+```bash
+tools/build.sh                     # both boards, into dist/
+```
+
+`tools/build.sh` downloads arduino-cli 1.5.1, the **esp32 board package 3.3.3** and the exact libraries (`ArduinoJson` 7.3.0, `Async TCP` 3.6.0 by ESP32Async, `LVGL` 8.3.10, `SdFat` 2.3.0), checks every archive against the SHA-256 in `tools/build/toolchain.lock`, and builds both boards (`--board s3-usba` or `--board s3-usbc` for one). It needs Linux (or macOS/Windows with `--docker`), bash, python3 and curl, and keeps its downloads (about 1.5 GB) in `~/.cache/nomad-toolchain`. `tools/flash-nomad.sh` builds with it and flashes a board over USB. ESP Async WebServer 3.12.1 is carried in the firmware (`firmware/JcorpNomadProject/src/AsyncWebServer`), with a limit on how much one request can ask for.
+
+`tools/build.sh --reproducible` builds the committed source in a way anyone can repeat byte for byte; `--docker` does it in a pinned container. [docs/building-and-verifying.md](docs/building-and-verifying.md) explains how to check that a published build matches this source, how to build without over-the-air updates or with your own signing key, and how to decode a crash.
+
+The Arduino IDE still works (esp32 board package 3.3.3 and the library versions above, exactly: mismatches are the most common build failure), but its builds are not byte-identical to the script's.
 
 If you would rather not deal with the library alignment and scary software, use the browser flasher above its very cool. 
 
@@ -192,7 +196,7 @@ If you would rather not deal with the library alignment and scary software, use 
 2. Copy `/SD_Card_Template/` files onto the card. Any exFAT or FAT32 card works as-is, you only need to format if the card is brand new or broken.
 3. Place media in `/Movies`, `/Shows`, `/Books`, `/Music`, `/Gallery`, `/Files`, `/Games`, `/Cookbook`, `/Workshop`. (ZIMs, Maps and Translate packs get prepped with Nomad Tools, see below.)
 4. Insert the SD card and plug Nomad into a USB port.
-5. Connect to Wi-Fi `Jcorp_Nomad` with the hotspot password you set before compiling. In this fork the source ships with the placeholder `CHANGEBEFORECOMPILE`. Set your own in `firmware/JcorpNomadProject/NomadLocal.h` (git ignores it) as `#define NOMAD_DEFAULT_AP_PASSWORD "your-password"`, 8 to 63 characters. Builds from the original project's browser flasher still use `password`.
+5. Connect to Wi-Fi `Nomad` (older builds called it `Jcorp_Nomad`) with the hotspot password you set before compiling. In this fork the source ships with the placeholder `CHANGEBEFORECOMPILE`. Set your own in `firmware/JcorpNomadProject/NomadLocal.h` (git ignores it) as `#define NOMAD_DEFAULT_AP_PASSWORD "your-password"`, 8 to 63 characters. Builds from the original project's browser flasher still use `password`.
 6. Open the browser interface.
 7. Open the admin panel (gear icon) → **Library index** → **Start scan**.
 8. The first scan may take a few minutes on a big card.

@@ -237,6 +237,23 @@ static void nomadSafeTick() {
   if (g_supportCrashAt && (int32_t)(now - g_supportCrashAt) >= 0) { volatile uint32_t *p = nullptr; *p = 0xDEAD; }
 }
 
+// the git commit this was built from: tools/build.sh writes nomad_build_info.h into its build
+// folder (never into the sketch). An Arduino IDE build has none and says "unknown".
+#if defined(__has_include)
+#if __has_include("nomad_build_info.h")
+#include "nomad_build_info.h"
+#endif
+#endif
+#ifndef NOMAD_FW_COMMIT
+#define NOMAD_FW_COMMIT "unknown"
+#endif
+// What this build is, in one string a PC can find in the .bin: tools/nomadfw.py reads it back,
+// so a USB-A image can't be signed as a USB-C one by mistake, and the release tag is checked
+// against it. channel is the default a new unit starts on. The support file shows it, which
+// also keeps the linker from dropping it.
+static const char NOMAD_BUILD_STAMP[] = "NOMADBUILD1;board=" NOMAD_BOARD_ID ";version=" NOMAD_FW_VERSION
+                                        ";channel=" NOMAD_UPDATE_CHANNEL ";commit=" NOMAD_FW_COMMIT ";";
+
 static String supportJson() {
   JsonDocument d;
   d["v"] = 1;
@@ -249,7 +266,11 @@ static String supportJson() {
   char elf[65];
   for (int i = 0; i < 32; i++) snprintf(elf + i * 2, 3, "%02x", app->app_elf_sha256[i]);
   d["elf"] = elf;
-  d["built"] = __DATE__ " " __TIME__;   // the app description's date is the core library's, not this build's
+  d["commit"] = NOMAD_FW_COMMIT;
+  d["build"] = NOMAD_BUILD_STAMP;
+  // the app description's date is the core library's, not this build's. With tools/build.sh
+  // this is the commit's time in UTC (SOURCE_DATE_EPOCH), so two builds of a commit match
+  d["built"] = __DATE__ " " __TIME__;
   d["idf"] = app->idf_ver;
   const esp_partition_t *run = esp_ota_get_running_partition();
   d["slot"] = run ? run->label : "?";

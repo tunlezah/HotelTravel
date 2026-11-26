@@ -1,0 +1,151 @@
+# Build and test Nomad on every push (plan 6.7 §4.7).
+#
+# - host-tests: the PC-side suites (path rules, the firmware's own trailer check against
+#   nomadfw.py, the build script's rules, shellcheck) and a check that no private key is in git.
+# - build: both boards with tools/build.sh --reproducible (--release on v* tags), from the
+#   pinned toolchain; sizes and SHA-256s in the job summary, the outputs kept as an artifact
+#   on tags and manual runs.
+# - reproduce (tags and manual runs): rebuilds in the container at other paths and requires
+#   identical bytes.
+# - draft-release (tags): puts the outputs in a DRAFT release. Nothing here signs: the owner
+#   rebuilds and signs on their own machine (decision log, custody A), so no job reads a
+#   secret, and the only write permission is the draft-release job's.
+#
+# Every action is pinned to a full commit SHA (resolved 2026-11-26; the tag is in the comment).
+name: firmware
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']                     # path filters are not applied to tags
+    paths-ignore: ['docs/**', '**/*.md', 'case/**', '*.png', '*.jpg', '*.gif']
+  pull_request:
+    paths: ['firmware/**', 'tools/**', 'SD_Card_Template/**', '.github/workflows/firmware.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libssl-dev openssl shellcheck
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tools/requirements-release.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Path rules (guardtest)
+        run: bash tools/guardtest/run.sh
+      - name: Firmware trailer check vs nomadfw.py (fwtest)
+        run: bash tools/fwtest/run.sh
+      - name: nomadfw.py
+        run: python3 -I tools/test_nomadfw.py
+      - name: build.sh rules
+        run: bash tools/build/test-plan.sh
+      - name: shellcheck
+        run: shellcheck tools/*.sh tools/build/*.sh tools/*/run.sh
+      - name: Suites other workstreams add (each runs once it exists)
+        run: |
+          for t in tools/zimtest/run.sh tools/pagetest/run.sh tools/authtest/run.sh tools/uitest/run.sh tools/updatecfg/check.sh; do
+            if [ -e "$t" ]; then echo "== $t"; bash "$t"; fi
+          done
+      - name: No private key in git
+        run: |
+          if git grep -lE -- '-----BEGIN ((EC|ENCRYPTED) )?PRIVATE KEY-----'; then
+            echo "::error::a private key is committed"; exit 1
+          fi
+
+  build:
+    needs: host-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Toolchain downloads (checked against tools/build/toolchain.lock either way)
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+        with:
+          path: ~/.cache/nomad-toolchain/data/staging
+          key: nomad-staging-${{ hashFiles('tools/build/toolchain.lock') }}
+      - name: Build both boards
+        env:
+          # tags: a release build; main and tags: the default channel must be stable (D4)
+          MODE: ${{ startsWith(github.ref, 'refs/tags/v') && '--release' || '--reproducible' }}
+          CHANNEL: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && '--expect-channel stable' || '' }}
+        run: |
+          # shellcheck disable=SC2086  # MODE and CHANNEL are option words
+          tools/build.sh --board all --out dist $MODE $CHANNEL
+          {
+            echo '### Firmware'
+            echo '```'
+            grep -h "Sketch uses" build/nomad-*/compile-*.log || true
+            cat dist/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Kept only where a later job needs it (reproduce, draft-release): the outputs are about
+      # 90 MB (two 30 MB ELFs), and uploading them on every push filled the account's artifact
+      # storage. Ordinary pushes have the sizes and every SHA-256 in the job summary above.
+      - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+        with:
+          name: firmware
+          path: dist/
+          if-no-files-found: error
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 90 || 3 }}
+
+  reproduce:
+    # a second build in the container, at other paths, as another user: same bytes or fail
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+          path: elsewhere/nomad
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+        with:
+          path: ~/.cache/nomad-toolchain/data/staging
+          key: nomad-staging-${{ hashFiles('elsewhere/nomad/tools/build/toolchain.lock') }}
+      - name: Rebuild in the container
+        env:
+          MODE: ${{ startsWith(github.ref, 'refs/tags/v') && '--release' || '--reproducible' }}
+        run: elsewhere/nomad/tools/build.sh --docker --board all --out "$PWD/rebuilt" "$MODE"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: firmware
+          path: first
+      - name: Compare
+        run: elsewhere/nomad/tools/build/compare-dists.sh first rebuilt
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, reproduce]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write                # the only job that may write: a DRAFT release
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: firmware
+          path: dist
+      # 6.6 adds the unsigned interface manifest (ui-manifest-<version>.txt, decision D3) here.
+      - name: Draft release (unsigned; the owner signs and publishes it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Nomad ${GITHUB_REF_NAME#v}" dist/*

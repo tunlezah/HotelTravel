@@ -18,8 +18,10 @@
 #ifndef NOMAD_ZIM_CORE_H
 #define NOMAD_ZIM_CORE_H
 
+#include <ctype.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #include <string>
 #include <vector>
@@ -160,6 +162,7 @@ public:
   }
 
   int direntByIndex(uint32_t i, Dirent &d) {
+    if (i >= entryCount) return BAD;   // past the list: it would read whatever follows it
     uint8_t p[8];
     if (!read(urlPtrPos + (uint64_t)i * 8, p, 8)) return IO_ERROR;
     return direntAt(u64(p), d);
@@ -216,8 +219,10 @@ public:
     if (!read(clusterPtrPos + (uint64_t)c * 8, p, last ? 8 : 16)) return IO_ERROR;
     off = u64(p);
     uint64_t next = last ? (checksumPos ? checksumPos : total) : u64(p + 8);
-    if (next < off) return BAD;
+    if (off >= total || next < off) return BAD;
+    if (next > total) next = total;
     size = next - off;
+    if (size == 0) return BAD;          // not even the info byte: the next cluster's would be read
     if (!read(off, &info, 1)) return IO_ERROR;
     return OK;
   }
@@ -230,11 +235,15 @@ public:
     if (r != OK) return r;
     int comp = info & 0x0F;
     if (comp != 0 && comp != 1) return NOT_FOUND;
-    size_t os = (info & 0x10) ? 8 : 4;
+    const uint64_t os = (info & 0x10) ? 8 : 4;
+    // the blob's offset pair has to be inside the cluster. All in 64 bits: no card read is
+    // added, only arithmetic
+    if (csize < 1 || 1 + ((uint64_t)b + 2) * os > csize) return BAD;
     uint8_t t[16];
-    if (!read(coff + 1 + (uint64_t)b * os, t, os * 2)) return IO_ERROR;
+    if (!read(coff + 1 + (uint64_t)b * os, t, (size_t)os * 2)) return IO_ERROR;
     uint64_t s = os == 8 ? u64(t) : u32(t), e = os == 8 ? u64(t + 8) : u32(t + os);
-    if (e < s || 1 + e > csize) return BAD;
+    // no wrap (1 + e did, for e = UINT64_MAX), inside the cluster, and a length a reply can carry
+    if (e < s || e > csize - 1 || e - s > 0xFFFFFFFEull) return BAD;
     off = coff + 1 + s; size = e - s;
     return OK;
   }
@@ -301,6 +310,8 @@ public:
     size_t os = 4;
     uint32_t used = 0;                          // for least-recently-used
     int pins = 0;                               // responses still sending from buf
+    bool orphan = false;                        // its archive closed while it was pinned: it
+                                                // never matches again and goes at its last unpin
   };
 
   static const size_t IN_CHUNK = 16384;
@@ -314,6 +325,7 @@ public:
   // where the time goes (with hooks.nowUs): bytes unpacked, card bytes read, and the
   // microseconds spent in each. evictions: clusters dropped to make room
   uint64_t outBytes = 0, cardBytes = 0, zstdUs = 0, readUs = 0, evictions = 0;
+  uint32_t orphans = 0;                         // slots whose archive closed while they were pinned
 
   explicit Clusters(int slots) : _slots(slots) {}
   ~Clusters() { release(true); }
@@ -329,8 +341,18 @@ public:
   // take the arena now (at boot, while PSRAM is in one piece) rather than on first use
   bool claim() { return ensureArena(); }
 
+  // no libzim cluster is anywhere near this; it was xz's old cap. A cluster or a blob that says
+  // it is bigger is refused before any buffer is placed for it
+  static const uint64_t MAX_CLUSTER = 32ull << 20;
+
   // blob b of cluster c: data points into a slot, valid while the slot is pinned (it
   // is, on OK. unpin() when the last byte is out)
+  //
+  // Every number here comes from the archive, so every test is in 64 bits and against the
+  // bytes actually unpacked (ob.pos), never against the buffer's size: past ob.pos the buffer
+  // holds whatever an earlier cluster, or another archive, left there. libzim's own rules:
+  // the first offset is aligned and at least two entries long, it says how many blobs there
+  // are, and the offsets never go down.
   int blob(Archive &a, uint32_t c, uint32_t b, const uint8_t *&data, size_t &len, Slot *&slot) {
     slot = nullptr;
     Slot *s = find(a, c);
@@ -341,26 +363,36 @@ public:
         if (r != OK) return r;
       }
       s->used = ++_tick;
-      // the offset table first, then as far as this blob ends
-      int r = unpackTo(*s, (size_t)(b + 2) * s->os);
-      if (r == TOO_BIG && !s->pins) { need = s->cap * 2; drop(*s); s = nullptr; continue; }
-      if (r != OK) { drop(*s); return r; }
+      const uint64_t os = s->os;
+      // 1. the first offset, which says how long the offset table is
+      int r = unpackTo(*s, (size_t)os);
+      if (r != OK || s->ob.pos < os) { drop(*s); return r == OK ? BAD : r; }
       const uint8_t *t = s->buf;
-      uint64_t first = s->os == 8 ? u64(t) : u32(t);
-      if (first % s->os || (uint64_t)(b + 2) * s->os > first) { drop(*s); return BAD; }
-      uint64_t st = s->os == 8 ? u64(t + (size_t)b * 8) : u32(t + (size_t)b * 4);
-      uint64_t en = s->os == 8 ? u64(t + (size_t)(b + 1) * 8) : u32(t + (size_t)(b + 1) * 4);
-      if (en < st) { drop(*s); return BAD; }
-      if (en > s->cap) {
-        // past the buffer (one big script in an unprepared archive): again, with room for it
+      const uint64_t first = os == 8 ? u64(t) : u32(t);
+      if (first % os || first < 2 * os || (uint64_t)b + 2 > first / os) { drop(*s); return BAD; }
+      // 2. the table as far as this blob's pair
+      const uint64_t tableEnd = ((uint64_t)b + 2) * os;          // <= first: blob b is in the table
+      if (tableEnd > s->cap) {                                   // a table longer than the buffer
+        if (tableEnd > MAX_CLUSTER) { drop(*s); return BAD; }
         if (s->pins) return BUSY;
-        need = (size_t)en + 4096;
-        drop(*s); s = nullptr;
-        continue;
+        need = (size_t)tableEnd + 4096; drop(*s); s = nullptr; continue;
+      }
+      r = unpackTo(*s, (size_t)tableEnd);
+      if (r == TOO_BIG && !s->pins) { need = s->cap * 2; drop(*s); s = nullptr; continue; }
+      if (r != OK || s->ob.pos < tableEnd) { drop(*s); return r == OK ? BAD : r; }   // ended inside its own table
+      const size_t at = (size_t)((uint64_t)b * os);              // < tableEnd <= cap: fits any size_t
+      const uint64_t st = os == 8 ? u64(t + at) : u32(t + at);
+      const uint64_t en = os == 8 ? u64(t + at + 8) : u32(t + at + 4);
+      if (en < st || st < first) { drop(*s); return BAD; }       // backwards, or inside the table
+      // 3. the blob itself
+      if (en > s->cap) {                                         // one big script in an unprepared archive
+        if (en > MAX_CLUSTER) { drop(*s); return BAD; }
+        if (s->pins) return BUSY;
+        need = (size_t)en + 4096; drop(*s); s = nullptr; continue;
       }
       r = unpackTo(*s, (size_t)en);
-      if (r != OK) { drop(*s); return r; }
-      data = s->buf + st; len = (size_t)(en - st);
+      if (r != OK || s->ob.pos < en) { drop(*s); return r == OK ? BAD : r; }   // past the cluster's end
+      data = s->buf + (size_t)st; len = (size_t)(en - st);
       s->pins++;
       slot = s;
       return OK;
@@ -368,7 +400,22 @@ public:
     return TOO_BIG;
   }
 
-  void unpin(Slot *s) { if (s && s->pins > 0) s->pins--; }
+  void unpin(Slot *s) {
+    if (!s || s->pins <= 0) return;
+    s->pins--;
+    if (s->orphan && s->pins == 0) drop(*s);    // the last response from a closed archive is out
+  }
+
+  // a slot's place in the list, and back: the server counts unpins per slot (see
+  // NomadZimServe.h). The list never reallocates after the constructor
+  int slotIndex(const Slot *s) const {
+    return (!_slots.empty() && s >= &_slots[0] && s < &_slots[0] + _slots.size()) ? (int)(s - &_slots[0]) : -1;
+  }
+  Slot *slotAt(int i) { return (i >= 0 && (size_t)i < _slots.size()) ? &_slots[i] : nullptr; }
+
+  // the arena back, if it was given up for an oversize cluster that has gone since. One
+  // largest-free-block query, and only while the arena is missing
+  bool reclaim() { return _arena || (bigSize() == 0 && ensureArena()); }
 
   bool pinned() const { for (auto &s : _slots) if (s.pins) return true; return false; }
 
@@ -392,8 +439,19 @@ public:
   // let go of every cluster nothing is sending from
   void trim() { for (auto &s : _slots) drop(s); }
 
-  // forget an archive's clusters (the card went away, the archive closed)
-  void forget(Archive *a) { for (auto &s : _slots) if (s.a == a) drop(s); }
+  // forget an archive's clusters (the card went away, the archive closed). A slot still
+  // sending can't be freed yet; it becomes an orphan: find() never matches it (a new Archive
+  // can be made at the same address), its decoder is taken away so nothing unpacks into it
+  // through the old Archive again, and unpin() drops it when its last response is out.
+  // The old Archive* is never used again
+  void forget(Archive *a) {
+    for (auto &s : _slots) {
+      if (s.a != a) continue;
+      if (!s.pins) { drop(s); continue; }
+      if (!s.orphan) { s.orphan = true; orphans++; }
+      if (s.ctx) { s.ctx->owner = nullptr; s.ctx = nullptr; }
+    }
+  }
 
 private:
   std::vector<Slot> _slots;
@@ -446,9 +504,11 @@ private:
   }
 
   Slot *find(Archive &a, uint32_t c) {
-    for (auto &s : _slots) if (s.a == &a && s.c == c) return &s;
+    for (auto &s : _slots) if (s.a == &a && s.c == c && !s.orphan) return &s;
     return nullptr;
   }
+
+  static size_t satAdd(size_t a, size_t b) { return a > (size_t)-1 - b ? (size_t)-1 : a + b; }
 
   // the least recently used cluster nothing is sending from (and not `keep`)
   Slot *victim(Slot *keep) {
@@ -487,6 +547,13 @@ private:
     // its own buffer, the arena goes first if there's no room beside it
     size_t want = need + 4096;
     if (room(leaveBig) < want) {
+      // Would giving everything back even make room? The largest free block, plus the arena,
+      // plus every other own buffer nothing is sending from, is the most there could be. If
+      // even that is short, keep the arena: once given up it is rarely whole again (a 9 MB
+      // retry on an 8 MB unit used to cost it for nothing)
+      size_t could = satAdd(room(leaveBig), arenaSize());
+      for (auto &o : _slots) if (&o != &s && o.a && !o.pins && o.page0 < 0) could = satAdd(could, o.cap);
+      if (want > could) return TOO_BIG;
       for (auto &o : _slots) if (o.pins && &o != &s) return BUSY;
       for (auto &o : _slots) if (&o != &s) drop(o);
       // the arena goes too, as a last resort: getting it back may not be possible later
@@ -553,7 +620,12 @@ private:
       size_t hn = size - 1 < sizeof(hdr) ? (size_t)(size - 1) : sizeof(hdr);
       if (!a.read(off + 1, hdr, hn)) { drop(*s); return IO_ERROR; }
       unsigned long long fcs = ZSTD_getFrameContentSize(hdr, hn);
-      if (fcs != ZSTD_CONTENTSIZE_UNKNOWN && fcs != ZSTD_CONTENTSIZE_ERROR) known = (size_t)fcs;
+      if (fcs != ZSTD_CONTENTSIZE_UNKNOWN && fcs != ZSTD_CONTENTSIZE_ERROR) {
+        // a frame that says it is bigger than any real cluster: refuse it before place()
+        // gives up the arena, and everything in it, for a buffer that could never fit
+        if (fcs > MAX_CLUSTER) { drop(*s); return BAD; }
+        known = (size_t)fcs;
+      }
     }
     size_t want = need ? need : known ? known : LEGACY;
     if (known && want < known) want = known;
@@ -636,7 +708,7 @@ private:
       }
     }
     if (s.ob.pos >= need) return OK;
-    return s.done ? OK : BAD;                   // asked past the end: the caller checks offsets
+    return s.done ? OK : BAD;                   // asked past the end: OK with ob.pos short; blob() checks ob.pos
   }
 };
 
@@ -664,10 +736,50 @@ inline std::string urlEncodePath(const std::string &s) {
   return o;
 }
 
+// ---------------------------------------------------------------- mime types
+
+// A mime type from the archive, made safe to put in a header. It goes out as Content-Type, and
+// the web library writes header values as they are, so a crafted archive's "text/html\r\nX: y"
+// would add headers of its own (or, with a blank line, start the body early). Kept only if it
+// is 1..127 printable ASCII bytes with a '/' in the type; the type (before ';') is lower-cased,
+// parameters are left as they are. Anything else goes out as plain bytes.
+inline std::string cleanMime(const char *m) {
+  static const char *const OCTET = "application/octet-stream";
+  if (!m) return OCTET;
+  const size_t n = strlen(m);
+  if (n == 0 || n > 127) return OCTET;
+  std::string o(m, n);
+  bool inType = true, slash = false;
+  for (auto &c : o) {
+    const unsigned char u = (unsigned char)c;
+    if (u < 0x20 || u > 0x7E) return OCTET;
+    if (c == ';') inType = false;
+    if (inType) { c = (char)tolower(u); if (c == '/') slash = true; }
+  }
+  return slash ? o : OCTET;
+}
+
+// what a (cleaned) mime type is, from the part before ';', trimmed. Pages get the frame script
+// and the page policy; documents that can carry script when opened on their own (SVG, XML) and
+// PDFs are told apart for the reader's isolation work.
+enum MimeKind { MK_PAGE, MK_DOC, MK_PDF, MK_OTHER };
+inline MimeKind mimeKind(const std::string &clean) {
+  size_t e = clean.find(';');
+  if (e == std::string::npos) e = clean.size();
+  size_t b = 0;
+  while (b < e && clean[b] == ' ') b++;
+  while (e > b && clean[e - 1] == ' ') e--;
+  const std::string t = clean.substr(b, e - b);
+  if (t == "text/html" || t == "application/xhtml+xml") return MK_PAGE;
+  if (t == "image/svg+xml" || t == "text/xml" || t == "application/xml") return MK_DOC;
+  if (t == "application/pdf") return MK_PDF;
+  return MK_OTHER;
+}
+
 struct Answer {
   enum Kind { NOT_FOUND, REDIRECT, RAW, PACKED, ERROR } kind = NOT_FOUND;
   std::string location;           // REDIRECT: full /zimview/... address
-  std::string mime;
+  std::string mime;               // cleaned (cleanMime): safe to put in a header
   Dirent entry;                   // RAW / PACKED
   uint64_t rawOff = 0, rawSize = 0;
   std::string why;
@@ -728,12 +840,123 @@ inline Answer resolve(Archive &a, int archiveIdx, const std::string &path, const
     return ans;
   }
   ans.entry = d;
-  ans.mime = a.mimeOf(d);
+  ans.mime = cleanMime(a.mimeOf(d));
   r = a.rawBlob(d.cluster, d.blob, ans.rawOff, ans.rawSize);
   if (r == OK) ans.kind = Answer::RAW;
   else if (r == NOT_FOUND) ans.kind = Answer::PACKED;
   else { ans.kind = Answer::ERROR; ans.why = "card read failed"; }
   return ans;
+}
+
+// ---------------------------------------------------------------- the archive list
+
+// /Archive/.nomad-zim/manifest.json, which the card tools write, names each archive's part
+// files. It is a file on the card, so it is read as untrusted text: every search stays inside
+// [s, s+n) and never relies on a terminating NUL, a cut-short file (a power cut while
+// indexing) gives "no parts" rather than a crash, and a value that isn't what the tools write
+// spoils the answer. Which paths may then be opened is NomadGuard.h's nomadZimPartsOk.
+
+static const size_t MANIFEST_MAX_PARTS = 64;     // NomadGuard.h's NOMAD_ZIM_MAX_PARTS
+static const size_t MANIFEST_MAX_PATH = 255;
+static const size_t NPOS = (size_t)-1;
+
+// where needle starts in [from, to), or NPOS
+inline size_t findIn(const char *s, size_t from, size_t to, const char *needle) {
+  const size_t k = strlen(needle);
+  for (size_t i = from; i < to && to - i >= k; i++)
+    if (s[i] == needle[0] && memcmp(s + i, needle, k) == 0) return i;
+  return NPOS;
+}
+
+// the JSON string whose opening quote is at s[i], decoded, with i left on its closing quote.
+// false if it doesn't end before n or has a broken escape. \u0000 decodes to a NUL, which the
+// caller refuses
+inline bool jsonStr(const char *s, size_t &i, size_t n, std::string &o) {
+  o.clear();
+  for (i++; i < n; i++) {
+    const char c = s[i];
+    if (c == '"') return true;
+    if (c != '\\') { o += c; continue; }
+    if (++i >= n) return false;
+    const char e = s[i];
+    if (e == 'u') {
+      if (n - i < 5) return false;
+      unsigned v = 0;
+      for (int k = 1; k <= 4; k++) {
+        const char h = s[i + k];
+        if (!isxdigit((unsigned char)h)) return false;
+        v = v * 16 + (unsigned)(isdigit((unsigned char)h) ? h - '0' : (tolower((unsigned char)h) - 'a' + 10));
+      }
+      i += 4;
+      if (v < 0x80) o += (char)v;
+      else if (v < 0x800) { o += (char)(0xC0 | (v >> 6)); o += (char)(0x80 | (v & 63)); }
+      else { o += (char)(0xE0 | (v >> 12)); o += (char)(0x80 | ((v >> 6) & 63)); o += (char)(0x80 | (v & 63)); }
+    } else {
+      o += e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e == 'b' ? '\b' : e == 'f' ? '\f' : e;
+    }
+  }
+  return false;
+}
+
+// archive idx's part paths, in the order listed. Empty when the archive isn't there, the text
+// is cut short, or anything about its parts isn't what the card tools write.
+inline std::vector<std::string> manifestParts(const char *s, size_t n, int idx) {
+  std::vector<std::string> out;
+  auto ws = [&](size_t i, size_t to) { while (i < to && isspace((unsigned char)s[i])) i++; return i; };
+  const size_t arr = findIn(s, 0, n, "\"archives\"");
+  if (arr == NPOS) return out;
+  for (size_t at = findIn(s, arr, n, "\"idx\""); at != NPOS;) {
+    const size_t next = findIn(s, at + 5, n, "\"idx\"");
+    const size_t limit = next == NPOS ? n : next;      // this archive's text ends where the next begins
+    // "idx", optional space, ':', optional space, a whole number ending in , } or space
+    size_t p = ws(at + 5, limit);
+    long v = -1;
+    if (p < limit && s[p] == ':') {
+      p = ws(p + 1, limit);
+      size_t d = p;
+      long num = 0;
+      while (d < limit && d - p < 9 && isdigit((unsigned char)s[d])) num = num * 10 + (s[d++] - '0');
+      if (d > p && (d == limit || s[d] == ',' || s[d] == '}' || isspace((unsigned char)s[d]))) v = num;
+    }
+    if (v != idx) { at = next; continue; }
+    // its "parts": ':' then an array, read token by token so a ']' or '"path"' inside a
+    // string can't end it early
+    const size_t parts = findIn(s, p, limit, "\"parts\"");
+    if (parts == NPOS) return out;
+    size_t i = ws(parts + 7, limit);
+    if (i >= limit || s[i] != ':') return out;
+    i = ws(i + 1, limit);
+    if (i >= limit || s[i] != '[') return out;
+    int depth = 0;
+    std::string str;
+    while (i < limit) {
+      const char c = s[i];
+      if (c == '"') {
+        if (!jsonStr(s, i, limit, str)) { out.clear(); return out; }
+        i++;
+        if (depth == 2 && str == "path") {               // a key in one of the part objects
+          i = ws(i, limit);
+          if (i >= limit || s[i] != ':') { out.clear(); return out; }
+          i = ws(i + 1, limit);
+          if (i >= limit || s[i] != '"' || !jsonStr(s, i, limit, str)) { out.clear(); return out; }
+          i++;
+          if (str.empty() || str.size() > MANIFEST_MAX_PATH || strlen(str.c_str()) != str.size() ||
+              out.size() >= MANIFEST_MAX_PARTS) { out.clear(); return out; }
+          out.push_back(str);
+        }
+        continue;
+      }
+      if (c == '[' || c == '{') depth++;
+      else if (c == ']' || c == '}') {
+        if (--depth == 0) return out;                    // the end of the parts array
+        if (depth < 0) { out.clear(); return out; }
+      }
+      i++;
+    }
+    out.clear();                                         // cut short inside the array
+    return out;
+  }
+  return out;
 }
 
 // where zim-frame.js goes into a page: after <head>, else <html>, else the doctype, else
@@ -743,7 +966,7 @@ inline size_t frameScriptAt(const uint8_t *p, size_t n) {
   if (n > 16384) n = 16384;
   auto findTag = [&](const char *tag) -> size_t {
     size_t tl = strlen(tag);
-    for (size_t i = 0; i + tl < n; i++) {
+    for (size_t i = 0; i + 1 + tl < n; i++) {   // so p[i + 1 + tl] below always exists
       if (p[i] != '<') continue;
       size_t k = 0;
       while (k < tl && tolower(p[i + 1 + k]) == tag[k]) k++;

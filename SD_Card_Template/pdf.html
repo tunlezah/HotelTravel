@@ -551,8 +551,12 @@
                         else setLoadingProgress(pct, `Opening… ${mb(got)} MB read`);
                     }).catch((e) => console.error('PDF read', begin, e));
                 };
+                // isEvalSupported: false. PDF.js would otherwise turn a font's numbers into
+                // JavaScript and run it (CVE-2024-4367: a crafted font ran any script on Nomad's
+                // address). Off, it draws the same glyphs without compiling them, a little
+                // slower on unusual PDFs only. It also turns off the PostScript function compiler.
                 pdfDoc = await pdfjsLib.getDocument({ range: transport, length: total, rangeChunkSize: CHUNK,
-                    disableAutoFetch: true, disableStream: true }).promise;
+                    disableAutoFetch: true, disableStream: true, isEvalSupported: false }).promise;
                 totalPages = pdfDoc.numPages;
                 const progress = loadProgress(path);
                 // a PDF you finished starts again from the top
@@ -567,7 +571,11 @@
             } catch (err) {
                 console.error('PDF load error', err);
                 loadingOverlay.classList.add('hidden');
-                pdfContainer.innerHTML = '<p class="error-message">' + failMessage(err) + '</p>';
+                // as text: the message can carry words from inside the file (pdf.js and worker errors)
+                const p = document.createElement('p');
+                p.className = 'error-message';
+                p.textContent = failMessage(err);
+                pdfContainer.replaceChildren(p);
             }
         }
 

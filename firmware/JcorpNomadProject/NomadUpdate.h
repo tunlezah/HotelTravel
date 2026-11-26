@@ -16,7 +16,7 @@
 // interface (root files with an extension, /assets, /EmulatorJS). Media, /config and the
 // dotfiles are out of reach whatever the request says.
 //
-// The manifest and the files live as static files on the flasher site.
+// The manifest and the files live as static files on the update site (NomadUpdateConfig.h).
 
 #ifndef NOMAD_UPDATE_H
 #define NOMAD_UPDATE_H
@@ -30,7 +30,10 @@
 #include <vector>
 #include "NomadSD.h"
 #include "NomadGuard.h"
+#include "NomadUpdateConfig.h"   // this fork's version, update site, channel and keys: wins over the defaults below
 
+// Upstream's defaults, kept so its version and URL bumps merge cleanly. NomadUpdateConfig.h
+// above defines all three first, so none of these apply (plan decision D4).
 #ifndef NOMAD_FW_VERSION
 #define NOMAD_FW_VERSION "5.0"
 #endif
@@ -314,6 +317,13 @@ static void nomadUpdateRecover() {
   Serial.printf("[Update] an interface update was cut short: %d file(s) checked, %d finished\n", n, put);
 }
 
+// Where the phone fetches the signed interface manifest: <base><channel>/ui-manifest.txt (plan
+// decision D3). A function rather than a macro because the channel becomes an admin setting
+// (U); until then it is the build's default.
+static String nomadUiManifestUrl() {
+  return String(NOMAD_UPDATE_BASE NOMAD_UPDATE_CHANNEL "/ui-manifest.txt");
+}
+
 // routes
 
 // Needs escapeJsonString, webLogf, g_staMode and checkAdminAuth from the sketch, so it is
@@ -322,7 +332,7 @@ static void nomadUpdateRegister(AsyncWebServer &server) {
   server.on("/api/update/env", HTTP_GET, [](AsyncWebServerRequest *r) {
     String j = "{\"mode\":\"" + String(g_staMode ? "station" : "hotspot") + "\"";
     j += ",\"firmware\":\"" NOMAD_FW_VERSION "\",\"channel\":\"" NOMAD_UPDATE_CHANNEL "\"";
-    j += ",\"manifest\":\"" NOMAD_UPDATE_BASE NOMAD_UPDATE_CHANNEL "/manifest.json\"";
+    j += ",\"manifest\":\"" + nomadUiManifestUrl() + "\"";
 #if NOMAD_BENCH
     j += ",\"testMode\":true";
 #endif

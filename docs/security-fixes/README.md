@@ -2,7 +2,25 @@
 
 This pack turns the security and reliability review of Jcorp Nomad (this fork, `tunlezah/nomad`, reviewed 2026-11-25) into work a coding agent can implement. It covers the seven "Before you use it" steps from section 6 of that review, plus moving all updates to this repo and the owner's UI redesign spec (R). Each step becomes a code fix, so the device is safe without the owner having to remember the advice. Everything else the review found is listed under [Future fixes](#future-fixes).
 
-**Status: design only.** Nothing here has been implemented. No firmware was compiled or run on a device while writing it: there was no ESP32 toolchain. Pure logic was prototyped and host-tested where the docs say so. Every workstream ends with an on-device test script, and those tests are the real acceptance gate.
+**Status (2026-11-26): Phases 0 and 1 implemented.** Both boards compile with the pinned toolchain after every commit. Nothing has run on a device yet: each workstream's §7 on-device script is still the acceptance gate.
+- **Phase 0:**
+  - 6.7 steps 1–7: the pinned toolchain, `tools/build.sh`, `tools/nomadfw.py`, `NomadFwTrailer.h` with `tools/fwtest`, the build stamp, CI and the docs
+  - U step 1 / 6.6 step 1: `NomadUpdateConfig.h`, channel `stable`, placeholder keys
+  - the hotspot's default name is now `Nomad`
+- **Phase 1:**
+  - 6.2 step 1
+  - 6.3 steps 1, 2 and the EPUB guard from step 4. The page CSPs and the move to external reader scripts are left for Phase 3.
+  - 6.4 steps 1–5
+
+Implementation notes, where the docs left a choice:
+- **`toolchain.lock`** also pins the five tools arduino-cli installs by itself (ctags among them).
+- **`--docker`** mounts the toolchain at `/work/toolchain`. An identity prefix map changed the ELF.
+- **`build.sh`'s leak check** ignores `$HOME`. Espressif's precompiled libraries carry `/home/runner/...`.
+- **`/api/update/env`** points at `<base>stable/ui-manifest.txt` (D3). Today's admin page hides its update card on that 404 or non-JSON reply.
+- **The EPUB guard** is a shared `assets/nomad-epub-guard.js`, not code inside a moved reader script. It also covers `archive.html`'s two EPUB paths, and `archive.html`'s pdf.js call gets `isEvalSupported: false`; 6.4 assigns those settings to 6.3.
+- **Cards still named `Jcorp_Nomad`** are renamed to `Nomad` in memory at boot, as the old published password is.
+
+**Original status: design only.** When this pack was written, nothing had been implemented. No firmware was compiled or run on a device while writing it: there was no ESP32 toolchain. Pure logic was prototyped and host-tested where the docs say so. Every workstream ends with an on-device test script, and those tests are the real acceptance gate.
 
 ## Contents
 
@@ -328,12 +346,17 @@ Everything the review found that is not one of the section-6 steps, plus everyth
 - **A per-file hash cache, a card build marker, clearing orphan `.nomad-new` files at boot, and delta updates.** [6.6]
 - **Manifest expiry** (needs trusted time) and multi-signature thresholds. [6.6]
 - **A custom domain for the update site, hardware-token signing, an owner-run map-pack mirror, and a full card-setup web flasher.** [U]
-- **SLSA or GitHub artifact attestations, Dependabot for the pinned actions, and an on-device check of the build stamp.** [6.7]
+- **SLSA or GitHub artifact attestations, Dependabot for the pinned actions, and an on-device check of the build stamp.** [6.7] Newer majors of the four pinned actions already exist (checkout v7, cache v6, upload-artifact v7, download-artifact v8; seen 2026-11-26). [phase 0]
+- **The .nomadfw trailer's zero padding after the signature is neither signed nor checked.** A copy of a signed file with changed padding bytes still installs, but has a different file SHA-256, which muddles "same file" checks by hash (`firmware.json` `sha256`, `SHA256SUMS`). Require zeros in `fwParseTrailer` and `nomadfw.py verify`, together. Found by fwtest's mutation vectors. [phase 0]
 - **Byte-identical builds on macOS and Windows; building the toolchain from source.** [6.7]
 - **Not planned:** eFuse anti-rollback, Secure Boot and flash encryption. They are irreversible, and they conflict with `LICENSING.md`. [6.7, U]
 
 ### Usability
 - **Claiming a unit with a broken screen** (the serial console already prints the code), and a saved "admin password was reset" notice. [6.1]
+
+### Found while implementing phases 0–1
+- **The EPUB guard's browser test runs only where Playwright is installed.** CI skips it. Add a pinned Playwright with Chromium to CI, and a WebKit run, which is the engine that matters for iPhones. [phase 1]
+- **A request for an archive whose manifest was refused re-reads the part list each time.** The verdict isn't cached until the manifest changes. This is as cheap as a missing archive today, but a cache would be cheaper. [phase 1]
 
 ### Archives and card tools
 - **Continuous fuzzing** (OSS-Fuzz style) of `NomadZimCore.h` and XZ Embedded. 6.4 adds a host harness, and this would run it continuously. [6.4]

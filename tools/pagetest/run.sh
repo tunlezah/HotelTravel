@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# The card template's page tests (plan 6.3 §7): the link and URL filters, the static checks
+# on every PDF/EPUB entry point, and, where Playwright is installed, the EPUB guard in a real
+# browser against the shipped epub.js. Needs node and python3.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+node "$here/links_test.mjs"
+[ -e "$here/check_pages.py" ] && python3 -I "$here/check_pages.py"
+[ -e "$here/epub_guard_test.mjs" ] && node "$here/epub_guard_test.mjs"   # says SKIP without Playwright
+exit 0

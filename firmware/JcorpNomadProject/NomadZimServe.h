@@ -22,6 +22,7 @@
 #include <atomic>
 #include <map>
 #include "NomadZimCore.h"
+#include "NomadGuard.h"      // nomadZimPartsOk: which files a manifest may name as an archive's parts
 #define XZ_INTERNAL_CRC32 0      // as src/xz/xz_nomad.c builds it (CRC32 from the ROM)
 #include "src/xz/xz.h"
 
@@ -51,7 +52,8 @@ static size_t g_manLen = 0;
 static uint32_t g_gen = 0, g_tick = 0, g_lastCheck = 0;
 static uint64_t g_manifestSize = (uint64_t)-1;
 
-// zim task: 0 JobP*. unzip task: 0 JobP* to unpack, 1 Clusters::Slot* to unpin, 2 Arc* to close
+// zim task: 0 JobP*. unzip task: 0 JobP* to unpack, 1 Clusters::Slot* to unpin, 2 Arc* to close,
+// 3 nothing (wake up and apply the counted unpins)
 struct Msg { uint8_t kind; void *p; };
 
 // bytes of small files copied out of big clusters (see unpack)
@@ -60,6 +62,8 @@ static const int32_t COPY_BUDGET = 1536 << 10, COPY_MAX = 1 << 20;
 
 // counters for /api/zimserve
 static std::atomic<uint32_t> s_jobs{0}, s_packed{0}, s_raw{0}, s_redirects{0}, s_missing{0}, s_busy{0};
+static std::atomic<uint32_t> s_badParts{0};   // archives refused because the manifest named files it may not
+static std::atomic<uint32_t> s_unpinDeferred{0}, s_closeRetries{0};   // see "unpins and closes"
 static std::atomic<uint64_t> s_lookupUs{0}, s_packedUs{0};
 static uint64_t nowUs() { return (uint64_t)esp_timer_get_time(); }
 
@@ -99,6 +103,7 @@ static int lockedRead(NomadFile64 *f, uint64_t off, uint8_t *buf, size_t n, uint
     uint64_t pos = off & ~(uint64_t)511, end = off + n;
     uint64_t fsize = f->size();
     while (pos < end && ok) {
+      if (pos >= fsize) { ok = false; break; }              // past the file: fsize - pos would wrap
       size_t k = (size_t)((end - pos + 511) & ~(uint64_t)511);
       if (k > DMA_BUF) k = DMA_BUF;
       if (pos + k > fsize) k = (size_t)(fsize - pos);       // the file's last part sector
@@ -150,23 +155,6 @@ static int partsRead(Arc *arc, uint64_t off, uint8_t *buf, size_t n, uint32_t wa
 
 // the archive list
 
-static std::string jsonStr(const char *s, size_t &i, size_t n) {   // at the opening quote
-  std::string o;
-  for (i++; i < n && s[i] != '"'; i++) {
-    if (s[i] == '\\' && i + 1 < n) {
-      char c = s[++i];
-      if (c == 'u' && i + 4 < n) {
-        unsigned v = strtoul(std::string(s + i + 1, 4).c_str(), nullptr, 16);
-        i += 4;
-        if (v < 0x80) o += (char)v;
-        else if (v < 0x800) { o += (char)(0xC0 | (v >> 6)); o += (char)(0x80 | (v & 63)); }
-        else { o += (char)(0xE0 | (v >> 12)); o += (char)(0x80 | ((v >> 6) & 63)); o += (char)(0x80 | (v & 63)); }
-      } else o += c == 'n' ? '\n' : c == 't' ? '\t' : c;
-    } else o += s[i];
-  }
-  return o;
-}
-
 // idx -> part paths, from the manifest the admin panel's indexer writes. Read again
 // when its size changes (the card was re-indexed). Open archives from before are let go
 static void checkManifest() {
@@ -192,34 +180,16 @@ static void checkManifest() {
   g_gen++;
 }
 
-// archive idx's part paths, from the manifest text
+// archive idx's part paths, from the manifest text (NomadZimCore.h: bounded, host-tested)
 static std::vector<std::string> partsOf(int idx) {
-  std::vector<std::string> out;
-  if (!g_manBuf) return out;
-  const char *s = g_manBuf; size_t n = g_manLen;
-  const char *arr = strstr(s, "\"archives\"");
-  for (const char *at = arr ? strstr(arr, "\"idx\"") : nullptr; at; ) {
-    const char *next = strstr(at + 5, "\"idx\"");
-    if (atoi(strchr(at, ':') + 1) == idx) {
-      const char *parts = strstr(at, "\"parts\"");
-      if (parts && (!next || parts < next)) {
-        const char *end = strchr(parts, ']');
-        for (const char *p = strstr(parts, "\"path\""); p && end && p < end; p = strstr(p + 6, "\"path\"")) {
-          const char *q = strchr(p + 6, '"');
-          if (!q || q > end) break;
-          size_t i = q - s;
-          out.push_back(jsonStr(s, i, n));
-        }
-      }
-      break;
-    }
-    at = next;
-  }
-  return out;
+  if (!g_manBuf) return {};
+  return nzim::manifestParts(g_manBuf, g_manLen, idx);
 }
 
 // on the unzip task, which owns the unpacked clusters that may point into it
+static void drainUnpins();
 static void closeArcNow(Arc *arc) {
+  drainUnpins();                     // unpins already asked for: fewer slots left as orphans
   if (g_clusters) g_clusters->forget(&arc->a);
   // closing has to happen, so wait as long as it takes: giving back a lock this task
   // doesn't hold would free it under whoever does
@@ -228,12 +198,27 @@ static void closeArcNow(Arc *arc) {
   if (sdMutex) xSemaphoreGive(sdMutex);
   delete arc;
 }
+// Closes go to the unzip task, which owns the clusters that may point into the archive. When
+// its line is full the close used to be dropped ("close lost"): the Arc, its file handles
+// (internal RAM) and 66 KB of PSRAM leaked for good. Now it waits here and is sent again at
+// the zim task's next wakeup (a request, or its 10 s timeout): no new timer. Zim task only.
+static std::vector<Arc *> g_closeLater;
 static void closeArc(Arc *arc) {
   Msg m = {2, arc};
-  if (xQueueSend(g_uq, &m, pdMS_TO_TICKS(1000)) != pdTRUE) Serial.println("[zim] close lost");
+  if (xQueueSend(g_uq, &m, 0) != pdTRUE) { g_closeLater.push_back(arc); s_closeRetries++; }
+}
+static void retryCloses() {
+  while (!g_closeLater.empty()) {
+    Msg m = {2, g_closeLater.back()};
+    if (xQueueSend(g_uq, &m, 0) != pdTRUE) return;      // still full: next time
+    g_closeLater.pop_back();
+  }
+  std::vector<Arc *>().swap(g_closeLater);              // and its memory back
 }
 
-static Arc *getArc(int idx) {
+// *bad: set when the manifest names files that aren't this archive's (see below)
+static Arc *getArc(int idx, bool *bad = nullptr) {
+  if (bad) *bad = false;
   checkManifest();
   for (size_t i = 0; i < g_open.size(); i++) {
     Arc *a = g_open[i];
@@ -253,6 +238,26 @@ static Arc *getArc(int idx) {
   }
   std::vector<std::string> paths = partsOf(idx);
   if (paths.empty()) return nullptr;
+  // The manifest is a file on the card, and these are opened here, on the zim task, where no
+  // request names them and the guard never sees them: one archive's ZIM files directly under
+  // /Archive only (NomadGuard.h). Checked at the point of use, because the card can be edited
+  // on a PC or in USB mode, not only through the web routes.
+  NomadZimPartCheck chk;
+  for (auto &p : paths) {
+    if (strlen(p.c_str()) != p.size()) { chk.ok = false; break; }   // a \u0000 inside a name
+    nomadZimPartAdd(chk, String(p.c_str()));
+  }
+  if (!nomadZimPartsOk(chk)) {
+    s_badParts++;
+    if (bad) *bad = true;
+    static int loggedIdx = -1;
+    static uint32_t loggedGen = 0;
+    if (loggedIdx != idx || loggedGen != g_gen) {   // once per archive and manifest, not per request
+      loggedIdx = idx; loggedGen = g_gen;
+      Serial.printf("[zim] archive %d: the manifest names files that aren't one archive under /Archive; refused\n", idx);
+    }
+    return nullptr;
+  }
   Arc *arc = new Arc();
   arc->idx = idx; arc->gen = g_gen; arc->used = ++g_tick;
   bool ok = true;
@@ -295,6 +300,8 @@ static String notePage(const char *title, const String &text) {
          title + "</h2><p>" + text + "</p></body>";
 }
 
+// the Content-Type for an entry. mime is already cleanMime'd (resolve() does it, on the zim
+// task), so it has no CR/LF or other bytes that could add headers
 static String typeOf(const std::string &mime) {
   String t = mime.empty() ? String("application/octet-stream") : String(mime.c_str());
   if ((t.startsWith("text/") || t.indexOf("javascript") >= 0 || t.indexOf("json") >= 0 || t.indexOf("xml") >= 0 || t.indexOf("svg") >= 0) &&
@@ -312,6 +319,53 @@ static void pageHeaders(AsyncWebServerResponse *r, const String &host, bool isPa
   } else {
     // an archive's files never change under the same address while it is on the card
     r->addHeader("Cache-Control", "private, max-age=600");
+  }
+}
+
+// Unpins and closes that can't be lost.
+//
+// A response holds its cluster's slot pinned until its last byte is out. Unpinning has to
+// happen on the unzip task (it owns the clusters), so ~Job on any other task used to send it a
+// message with a 100 ms wait, on the network task, and dropped it ("unpin lost") when the
+// 192-deep line was full: the 2.3 MB slot stayed pinned until a reboot, and with two of them
+// every unprepared archive answered "busy". Now ~Job adds one to the slot's counter, which
+// never blocks and never fails, and the unzip task applies the counted unpins at the top of
+// every pass. Only plain loads and stores touch PSRAM inside the critical section.
+static uint16_t *g_unpins = nullptr;                     // [g_slots], in PSRAM
+static portMUX_TYPE g_unpinMux = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool s_unpinAny = false;
+static std::atomic<bool> s_wakeSent{false};              // one nudge in the line at a time
+static void requestUnpin(nzim::Clusters::Slot *slot) {
+  const int i = g_clusters ? g_clusters->slotIndex(slot) : -1;
+  if (i < 0 || !g_unpins) {                              // no counters (never expected): the old way
+    Msg m = {1, slot};
+    if (xQueueSend(g_uq, &m, pdMS_TO_TICKS(100)) != pdTRUE) Serial.println("[zim] unpin lost");
+    return;
+  }
+  portENTER_CRITICAL(&g_unpinMux);
+  g_unpins[i] = (uint16_t)(g_unpins[i] + 1);
+  s_unpinAny = true;
+  portEXIT_CRITICAL(&g_unpinMux);
+  s_unpinDeferred++;
+  // wake the unzip task so the slot is free soon; if the line is full it is busy anyway and
+  // applies the counts at its next pass. Never waits
+  if (!s_wakeSent.exchange(true)) {
+    Msg wake = {3, nullptr};
+    if (xQueueSend(g_uq, &wake, 0) != pdTRUE) s_wakeSent = false;
+  }
+}
+// unzip task only
+static void drainUnpins() {
+  if (!s_unpinAny || !g_unpins) return;
+  portENTER_CRITICAL(&g_unpinMux);
+  s_unpinAny = false;
+  portEXIT_CRITICAL(&g_unpinMux);
+  for (int i = 0; i < g_slots; i++) {
+    portENTER_CRITICAL(&g_unpinMux);
+    uint16_t n = g_unpins[i];
+    g_unpins[i] = 0;
+    portEXIT_CRITICAL(&g_unpinMux);
+    while (n--) g_clusters->unpin(g_clusters->slotAt(i));
   }
 }
 
@@ -342,7 +396,7 @@ struct Job {
   ~Job() {
     if (slot) {
       if (xTaskGetCurrentTaskHandle() == g_utask) g_clusters->unpin(slot);
-      else { Msg m = {1, slot}; if (xQueueSend(g_uq, &m, pdMS_TO_TICKS(100)) != pdTRUE) Serial.println("[zim] unpin lost"); }
+      else requestUnpin(slot);       // counted, applied by the unzip task: never waits, never lost
     }
     if (copy) { heap_caps_free(copy); s_copyBytes -= len; }
     if (arc) arc->refs--;
@@ -429,7 +483,7 @@ static AsyncWebServerResponse *build(AsyncWebServerRequest *req, const JobP &j) 
     }
     case Job::PACKED: {
       String type = typeOf(j->ans.mime);
-      bool isPage = type.startsWith("text/html") || type.indexOf("xhtml") >= 0;
+      const bool isPage = nzim::mimeKind(j->ans.mime) == nzim::MK_PAGE;   // TEXT/HTML counts too
       size_t at = isPage ? nzim::frameScriptAt(j->data, j->len) : (size_t)-1;
       size_t tag = at == (size_t)-1 ? 0 : sizeof(FRAME_TAG) - 1;
       JobP keep = j;
@@ -501,8 +555,14 @@ static bool lookUp(const JobP &j) {
   s_jobs++;
   j->stage = 1;
   uint64_t t0 = nowUs();
-  Arc *arc = getArc(j->idx);
-  if (!arc) { s_missing++; j->note(404, "Not in this archive", "That archive isn't on this card."); return false; }
+  bool bad = false;
+  Arc *arc = getArc(j->idx, &bad);
+  if (!arc) {
+    s_missing++;
+    if (bad) j->note(404, "Not in this archive", "This archive's index on the card is damaged. Rebuild it with Nomad-Card-Tools.");
+    else j->note(404, "Not in this archive", "That archive isn't on this card.");
+    return false;
+  }
   nzim::Answer ans = nzim::resolve(arc->a, j->idx, j->path, j->q, j->rawQuery);
   if (ans.kind == nzim::Answer::NOT_FOUND && j->path.find(' ') != std::string::npos) {
     // the web server reads "+" in a path as a space, but "C++" is a page name
@@ -544,6 +604,7 @@ static bool lookUp(const JobP &j) {
 static void task(void *) {
   uint32_t last = 0;
   for (;;) {
+    retryCloses();
     Msg m;
     if (xQueueReceive(g_q, &m, pdMS_TO_TICKS(10000)) != pdTRUE) {
       // a quiet minute: let go of the open archives. Their file handles and bits sit in
@@ -614,6 +675,7 @@ static bool unpack(const JobP &j) {
 static void unzipTask(void *) {
   uint32_t lastJob = 0;
   for (;;) {
+    drainUnpins();
     Msg m;
     if (xQueueReceive(g_uq, &m, pdMS_TO_TICKS(10000)) != pdTRUE) {
       continue;   // the arena stays: once given back, PSRAM fills in around where it was
@@ -621,12 +683,16 @@ static void unzipTask(void *) {
     }
     if (m.kind == 1) { g_clusters->unpin((nzim::Clusters::Slot *)m.p); continue; }
     if (m.kind == 2) { closeArcNow((Arc *)m.p); continue; }
+    if (m.kind == 3) { s_wakeSent = false; continue; }   // a nudge: drainUnpins() at the top does the work
     lastJob = millis();
     JobP *jp = (JobP *)m.p;
     bool requeued = false;
     if (jp->use_count() > 1) requeued = unpack(*jp);
     if (!requeued) (*jp)->done();
     delete jp;
+    // the arena back, if an oversize cluster took it and is gone now (only does anything
+    // while it is missing: one largest-free-block query)
+    g_clusters->reclaim();
     // core 0's idle task is on the task watchdog: let it run between clusters
     vTaskDelay(1);
   }
@@ -703,6 +769,8 @@ static void nomadZimRegister(AsyncWebServer &server) {
   // media handler under its floor
   zimsrv::g_clusters = new (heap_caps_malloc(sizeof(nzim::Clusters), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) nzim::Clusters(zimsrv::g_slots);
   if (big) zimsrv::g_clusters->arenaBytes = 3 * zimsrv::g_clusters->arenaBytes;
+  // one unpin counter per slot (2 bytes each, PSRAM)
+  zimsrv::g_unpins = (uint16_t *)heap_caps_calloc(zimsrv::g_slots, sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   // claimed now, while PSRAM is in one piece, and kept: an S3 keeps ~3.7 MB for the rest
   if (!zimsrv::g_clusters->claim()) Serial.println("[zim] no room for the archive arena");
   // long enough for 16 connections' worth of requests each waiting its turn (PSRAM: cheap)
@@ -720,6 +788,9 @@ static void nomadZimRegister(AsyncWebServer &server) {
                ",\"jobs\":" + String((unsigned)s_jobs) + ",\"packed\":" + String((unsigned)s_packed) +
                ",\"raw\":" + String((unsigned)s_raw) + ",\"redirects\":" + String((unsigned)s_redirects) +
                ",\"missing\":" + String((unsigned)s_missing) + ",\"busy\":" + String((unsigned)s_busy) +
+               ",\"badParts\":" + String((unsigned)s_badParts) +
+               ",\"unpinDeferred\":" + String((unsigned)s_unpinDeferred) + ",\"closeRetries\":" + String((unsigned)s_closeRetries) +
+               ",\"orphans\":" + String((unsigned)c->orphans) +
                ",\"lookupMs\":" + String((unsigned)(s_lookupUs / 1000)) + ",\"packedMs\":" + String((unsigned)(s_packedUs / 1000)) +
                ",\"zstdMs\":" + String((unsigned)(c->zstdUs / 1000)) + ",\"readMs\":" + String((unsigned)(c->readUs / 1000)) +
                ",\"arenaKB\":" + String((unsigned)(c->arenaSize() / 1024)) + ",\"bigKB\":" + String((unsigned)(c->bigSize() / 1024)) +

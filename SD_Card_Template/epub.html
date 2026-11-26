@@ -16,6 +16,7 @@
         }
     </script>
     <script src="/assets/epub.min.js"></script>
+    <script src="/assets/nomad-epub-guard.js?v=1"></script>
     <style>
         *, *::before, *::after {
             box-sizing: border-box;
@@ -622,6 +623,9 @@
                         }
                     }
                 });
+
+                // chapters are someone else's pages: no script from them runs (nomad-epub-guard.js)
+                NomadEpubGuard.protect(epubBook);
 
                 if (loadingText) loadingText.textContent = 'Opening the book…';
 

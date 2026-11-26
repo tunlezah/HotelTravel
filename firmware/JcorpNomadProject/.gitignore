@@ -2,3 +2,5 @@
 NomadFirmwareKeyDev.h
 # your own build settings (the real hotspot password and similar): never committed
 NomadLocal.h
+# written into tools/build.sh's build folder, never the sketch; ignored in case a build points here
+nomad_build_info.h

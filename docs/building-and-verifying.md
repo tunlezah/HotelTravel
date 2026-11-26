@@ -1,0 +1,107 @@
+# Building and verifying Nomad's firmware
+
+Everything that goes into a firmware build is pinned in the repository, so anyone can rebuild a release and get the same bytes. This page covers:
+- building
+- checking that a published build matches this source
+- building without over-the-air updates, or with your own signing key
+- decoding a crash
+
+## Building
+
+```bash
+tools/build.sh
+```
+
+This builds both boards (USB-A `s3-usba` and USB-C `s3-usbc`) into `dist/`. `--board s3-usba` or `--board s3-usbc` builds one.
+
+The first run downloads arduino-cli, the esp32 core and the libraries (about 1.5 GB) into `~/.cache/nomad-toolchain` (or `$NOMAD_TOOLCHAIN`). Every archive must match the SHA-256 in `tools/build/toolchain.lock` before anything runs, and the build fails if anything the lock doesn't name is downloaded.
+
+| Mode | What it does |
+|---|---|
+| (default) | Builds your working tree, incrementally. It includes your git-ignored `NomadLocal.h` (your own hotspot password), so **never publish one of these**. |
+| `--reproducible` | Builds the committed source (`git archive HEAD`) from scratch. It refuses uncommitted changes and fails unless the output is free of build-machine paths, carries the commit's date, and has a correct build stamp. CI runs this on every push. |
+| `--release` | `--reproducible`, plus: no `--define` or `--no-ota`, a numeric version that matches the `v*` tag, and no placeholder hotspot password in the image. |
+| `--docker` | The same, inside `tools/build/Dockerfile` (Debian, pinned by digest). Use it on macOS or Windows, or as a second, independent build. |
+
+The outputs, named `nomad-<version>-<board>…`:
+
+| File | What it is |
+|---|---|
+| `.bin` | The app image (the OTA slot, at 0x10000) |
+| `-bootloader.bin`, `-partitions.bin`, `boot_app0.bin` | The other parts a USB flash writes |
+| `.elf` | For decoding crashes. Its SHA-256 equals the `elf` that `/api/support` reports. |
+| `-merged.bin` | All four parts in one file, for a **fresh install at 0x0. It erases the settings** (it fills 0x9000–0xDFFF). |
+| `-merged.hex` | All four parts in one file that `esptool write-flash` writes **without touching the settings** |
+| `.flash_args` | `esptool --chip esp32s3 write-flash @nomad-<v>-<board>.flash_args`, run from `dist/` |
+| `.nomadfw.unsigned` | The over-the-air file before signing. The owner signs it (below). A device refuses it as "isn't signed". |
+| `build-info.json`, `SHA256SUMS` | What was built, from which commit and toolchain, and the hash of every file |
+
+`tools/flash-nomad.sh [--usbc] firmware/JcorpNomadProject` builds one board this way and flashes it over USB. It writes the four parts and leaves the settings and the card alone.
+
+## Checking a published build against this source
+
+1. `git checkout v5.0.1`
+2. `tools/build.sh --release --docker --out /tmp/rebuild`
+3. In `/tmp/rebuild`, run `sha256sum -c <the release's SHA256SUMS> --ignore-missing`. Every file it names must match. The signed `.nomadfw` files aren't build outputs, so they aren't in your build's sums.
+4. `python3 -I tools/nomadfw.py verify nomad-5.0.1-s3-usba.nomadfw --image /tmp/rebuild/nomad-5.0.1-s3-usba.bin --trust firmware/JcorpNomadProject/NomadReleaseKeys.h` checks that the signed file wraps exactly your build, and that one of the keys in the header signed it.
+5. On the device, the admin page's support file (`/api/support`) shows:
+   - `elf`, which must equal `sha256sum nomad-5.0.1-s3-usba.elf`
+   - `build`, which names the commit
+
+`tools/build/compare-dists.sh A B` compares two output folders. When they differ, it shows where (`cmp -l`) and what `esptool image-info` says about each `.bin`.
+
+**Known differences:**
+- A native macOS or Windows build differs (the host OS string and the toolchain binaries), so use `--docker` there.
+- A different `SOURCE_DATE_EPOCH` changes the date strings.
+
+## Without over-the-air updates
+
+```bash
+tools/build.sh --no-ota
+```
+
+This build refuses every uploaded or downloaded firmware file at once, before writing anything. The admin page says it can only be updated over USB. In the Arduino IDE, put `#define NOMAD_FW_NO_OTA 1` at the top of `NomadFirmware.h` instead.
+
+## With your own signing key
+
+A unit only takes over-the-air firmware signed by a key compiled into it (`NomadReleaseKeys.h`). Until the owner of this fork generates keys, that file is a placeholder with no keys, so every OTA file is refused and USB is the only way to update. To use your own key:
+
+```bash
+pip install --require-hashes -r tools/requirements-release.txt
+```
+
+```bash
+python3 -I tools/nomadfw.py keygen --name me-2026a
+```
+
+```bash
+python3 -I tools/nomadfw.py keygen --name me-2026b
+```
+
+```bash
+python3 -I tools/nomadfw.py header --format fw-release --pub me-2026a=$HOME/.nomad-keys/me-2026a.pub.der --pub me-2026b=$HOME/.nomad-keys/me-2026b.pub.der --out firmware/JcorpNomadProject/NomadReleaseKeys.h
+```
+
+- **Keys.** The second key is your offline backup. Keep its private half somewhere else. `keygen` asks for a passphrase (at least 16 characters; use a random one from a password manager) and never prints the private key.
+- **First flash.** Commit the header, build, and flash once over USB.
+- **Signing.** After that, sign each build for upload in the admin page: `python3 -I tools/nomadfw.py sign dist/nomad-<v>-<board>.nomadfw.unsigned --out nomad-<v>-<board>.nomadfw --key ~/.nomad-keys/me-2026a.key.pem`. The passphrase comes from `$NOMAD_KEY_PASSPHRASE` or a prompt.
+- **Release builds.** `sign --image <your own rebuild>.bin` refuses unless the file's image is byte-identical to the build you made yourself. That way a compromised CI can't get its image signed.
+- **Bench keys.** `keygen --dev fw` makes an unencrypted throwaway key and `NomadFirmwareKeyDev.h` for bench builds (`tools/build.sh --define NOMAD_FW_DEVKEY`). Never commit either.
+
+`nomadfw.py verify` checks a `.nomadfw` exactly as the firmware does, plus the PC-side checks. `nomadfw.py info` shows what an app image says about itself.
+
+## Decoding a crash
+
+```bash
+python3 -I tools/build/decode-crash.py support.json --elf-dir dist/
+```
+
+The support file holds the crashing build's ELF hash, the program counter and the backtrace. This picks the matching `.elf` (every release publishes its own) and prints function names and lines. Paths print as `/nomad/…`. In gdb, `set substitute-path /nomad <your checkout>` maps them back.
+
+## Changing the toolchain
+
+1. Edit `firmware/JcorpNomadProject/sketch.yaml`.
+2. Run `python3 -I tools/build/lock.py`.
+3. Review the lock's diff and commit it with the change. Expect every byte of the output to change.
+
+`lock.py` also pins the five tools arduino-cli installs by itself, per arduino-cli version. Add the new version's list to `BUILTIN_TOOLS` when you move arduino-cli.

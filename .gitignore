@@ -7,8 +7,14 @@
 
 # build output
 build/
+!/tools/build/
+dist/
 *.elf
 *.map
+
+# signing keys: private halves live in ~/.nomad-keys, never in the repo (tools/nomadfw.py keygen)
+*.key.pem
+.nomad-keys/
 
 # OS noise
 .DS_Store
