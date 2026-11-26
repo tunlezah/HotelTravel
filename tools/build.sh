@@ -374,11 +374,19 @@ print(len(s), *(s[0][k] for k in ("board", "version", "channel", "commit")) if s
   fi
   [ "$(python3 -I "$TOOLS/nomadfw.py" info --json "$OUT/$n.bin" | sed -n 's/.*"elfSha256": "\([0-9a-f]*\)".*/\1/p')" \
     = "$(sha256sum < "$OUT/$n.elf" | cut -d' ' -f1)" ] || die "$board: the image's ELF hash isn't the .elf's"
+  # The folders this build controls must not appear in the output. Not $HOME: Espressif's
+  # precompiled IDF libraries carry their own build machine's paths
+  # (/home/runner/.espressif/..., /home/runner/work/esp32-arduino-lib-builder/...), the same
+  # bytes for everyone, and on a GitHub runner $HOME is /home/runner too.
   leaks=0
-  for p in "$TC" "$SRC" "$B" "$REPO" "$HOME"; do
+  for p in "$TC" "$SRC" "$B" "$REPO"; do
     case "$p" in /|/toolchain|/nomad|/build|/tmp) continue ;; esac
     for f in "$OUT/$n.bin" "$OUT/$n.elf"; do
-      if grep -aqF "$p/" "$f"; then echo "build.sh: $board: $(basename "$f") contains the path $p" >&2; leaks=1; fi
+      if grep -aqF "$p/" "$f"; then
+        echo "build.sh: $board: $(basename "$f") contains the path $p, e.g.:" >&2
+        grep -aoF "$p/" "$f" >/dev/null && LC_ALL=C grep -ao "$p/[[:print:]]\{0,60\}" "$f" | sort -u | head -3 >&2
+        leaks=1
+      fi
     done
   done
   d1="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%b %e %Y')" d2="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%H:%M:%S')"
