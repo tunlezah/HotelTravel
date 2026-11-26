@@ -31,6 +31,8 @@
 #include <vector>
 #include "NomadSD.h"
 #include "NomadGuard.h"
+#include "NomadSign.h"         // the one signature check (D5)
+#include "NomadUiManifest.h"   // the signed list of interface files: parser and policy
 #include "NomadUpdateConfig.h"   // this fork's version, update site, channel and keys: wins over the defaults below
 #include <Preferences.h>
 
@@ -67,15 +69,8 @@ static const char *nomadUpdateChannel() {
   return NOMAD_CHANNELS[g_updChan];
 }
 
-static const char *NOMAD_STAGE_SUFFIX = ".nomad-new";
-static const char *NOMAD_OLD_SUFFIX = ".nomad-old";
-static const int NOMAD_UPDATE_MAX_FILES = 400;
-
-static bool nomadUpdatablePath(const String &p) {
-  return p.startsWith("/") && isCleanWritePath(p) && isInterfacePath(p) &&
-         !isConfigPath(p) && !isSystemPath(p) && !hasShortNameAlias(p) &&
-         !p.endsWith(NOMAD_STAGE_SUFFIX) && !p.endsWith(NOMAD_OLD_SUFFIX);
-}
+// NOMAD_STAGE_SUFFIX, NOMAD_OLD_SUFFIX, NOMAD_UPDATE_MAX_FILES and nomadUpdatablePath() are
+// in NomadUiManifest.h, with the signed list's parser (plan 6.6 §4.5)
 
 static String nomadHex(const uint8_t *b, size_t n) {
   static const char *h = "0123456789abcdef";
