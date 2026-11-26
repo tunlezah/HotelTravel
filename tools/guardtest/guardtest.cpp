@@ -282,6 +282,20 @@ int main() {
   T(open_("/Archive/.nomad-zim/manifest.json", NV_SAVE) == NW_SET_PASSWORD);
   T(open_("/Files/notes.txt", NV_DELETE) == NW_SET_PASSWORD);
 
+  // --- visitor uploads in the UI config: off unless a v2 config, or the admin, says on
+  {
+    bool reset = true;
+    T(nomadUiUploadsOff(true, 0, true, false, &reset) && reset);     // the old template: on -> off, tell the admin
+    T(nomadUiUploadsOff(true, 1, true, false, &reset) && reset);     // saved by older firmware
+    T(nomadUiUploadsOff(true, 1, true, true, &reset) && !reset);     // was off: stays off, nothing to say
+    T(nomadUiUploadsOff(true, 0, false, true, &reset) && !reset);    // no key at all
+    T(!nomadUiUploadsOff(true, 2, true, false, &reset) && !reset);   // v2 on means on
+    T(nomadUiUploadsOff(true, 2, false, true, &reset) && !reset);    // v2 with the key missing
+    T(nomadUiUploadsOff(false, 0, false, true, &reset) && !reset);   // the admin's POST, key missing
+    T(!nomadUiUploadsOff(false, 0, true, false, &reset) && !reset);  // the admin's POST: on
+    T(nomadUiUploadsOff(true, 0, true, false, nullptr));             // no reset pointer
+  }
+
   // --- routes are matched the way the library matches them
   T(nomadRouteMatches("/delete", "/delete"));
   T(nomadRouteMatches("/delete/", "/delete"));

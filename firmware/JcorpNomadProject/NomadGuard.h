@@ -409,6 +409,20 @@ static inline const char *nomadWriteMessage(NomadWriteVerdict v) {
   return "Refused";
 }
 
+// Visitor uploads in the admin's UI config (/.system-ui.json), default off (plan 6.2 §4.4).
+// fromFile: read at start-up. Anything before v2 is read as off, because the old template
+// shipped uploads on and older firmware saved whatever the switch showed, so an "on" there
+// almost never was a choice; *reset says it had said on, for a one-time admin notice.
+// From the admin's own POST, a missing key is off.
+static inline bool nomadUiUploadsOff(bool fromFile, int version, bool hasKey, bool saysOff, bool *reset) {
+  if (reset) *reset = false;
+  if (fromFile && version < 2) {
+    if (reset) *reset = hasKey && !saysOff;
+    return true;
+  }
+  return hasKey ? saysOff : true;
+}
+
 // ESPAsyncWebServer's AsyncCallbackWebHandler::canHandle accepts a route itself or
 // anything under it (url.startsWith(route + "/")), so a guard keyed on a route has to
 // match the same set: POST /delete/x reaches the /delete handler.

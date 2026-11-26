@@ -2413,7 +2413,12 @@ bool queueConfigWrite(const String &path, const String &content, bool createOnly
 // Held and served from RAM, saved to /.system-ui.json through the config writer, and
 // only changed through the admin POST /api/ui-config. Pages can still read the file.
 const char *UI_CONFIG_PATH = "/.system-ui.json";
-String g_uiConfigJson = "{}";
+// What a Nomad with no UI config (or an unreadable one) uses: every page on the menu, and
+// visitor uploads off until the admin turns them on (plan 6.2 §4.4).
+static const char UI_CONFIG_DEFAULT[] =
+    "{\"v\":2,\"hiddenPages\":[],\"downloadsDisabled\":false,\"uploadsDisabled\":true,\"watchOff\":false,"
+    "\"marksOff\":false,\"dlOff\":[],\"ulOff\":[],\"motd\":\"\"}";
+String g_uiConfigJson = UI_CONFIG_DEFAULT;
 SemaphoreHandle_t uiCfgMutex = NULL;
 
 // The admin's upload and download switches, read whenever the UI config changes so the
@@ -2421,7 +2426,7 @@ SemaphoreHandle_t uiCfgMutex = NULL;
 // dlOff: page keys, the folder names in lower case). A page's bit is its place in kMenuPages.
 static const char *const kMenuPages[] = { "movies", "shows", "music", "books", "gallery", "files", "games",
                                           "maps", "archive", "translate", "cookbook", "workshop", "chat" };
-volatile bool g_guestWritesOff = false;
+volatile bool g_guestWritesOff = true;   // visitor uploads: off until the config says on
 volatile bool g_downloadsOff = false;
 volatile uint32_t g_ulOffMask = 0, g_dlOffMask = 0;
 // pages taken off the menu: their page files answer with a "turned off" page instead, so
@@ -2456,8 +2461,8 @@ bool visitorPageOn(const char *page) {
 bool downloadsOffFor(const String &path) { return g_downloadsOff || (g_dlOffMask & pageBitForPath(path)); }
 void refreshUiFlags(const String &json) {
   JsonDocument doc;
-  if (deserializeJson(doc, json)) return;
-  g_guestWritesOff = doc["uploadsDisabled"] | false;
+  if (deserializeJson(doc, json)) { g_guestWritesOff = true; return; }
+  g_guestWritesOff = doc["uploadsDisabled"] | true;
   g_downloadsOff = doc["downloadsDisabled"] | false;
   uint32_t ul = 0, dl = 0;
   for (JsonVariant v : doc["ulOff"].as<JsonArray>()) ul |= pageBit(v | "");
@@ -2510,17 +2515,63 @@ static void sendPageOff(AsyncWebServerRequest *request, int idx) {
   request->send(r);
 }
 
+// The UI config from known keys only, for the admin's POST (fromFile false) and the file
+// read at start-up (fromFile true), so junk never builds up and pages always see every key.
+// Visitor uploads follow nomadUiUploadsOff(): a file older than v2 is read as off, and
+// *reset says it had said on. Then "ulReset":true goes into the copy in RAM, for the admin
+// page's one-time notice; the POST never writes it, so it is never saved.
+static void uiConfigBuild(JsonVariantConst in, bool fromFile, JsonDocument &out, bool *reset) {
+  out.clear();
+  out["v"] = 2;
+  JsonArray hp = out["hiddenPages"].to<JsonArray>();
+  for (JsonVariantConst v : in["hiddenPages"].as<JsonArrayConst>()) {
+    const char *s = v.as<const char *>();
+    if (s && strlen(s) < 24) hp.add(s);
+  }
+  out["downloadsDisabled"] = in["downloadsDisabled"] | false;
+  bool wasOn = false;
+  out["uploadsDisabled"] = nomadUiUploadsOff(fromFile, in["v"] | 0, in["uploadsDisabled"].is<bool>(),
+                                             in["uploadsDisabled"] | true, &wasOn);
+  // Movies and Shows: hide Watch Together and the player's bookmarks
+  out["watchOff"] = in["watchOff"] | false;
+  out["marksOff"] = in["marksOff"] | false;
+  // per page, only names the firmware knows
+  for (const char *list : { "dlOff", "ulOff" }) {
+    JsonArray a = out[list].to<JsonArray>();
+    for (JsonVariantConst v : in[list].as<JsonArrayConst>()) { const char *k = v | ""; if (pageBit(k)) a.add(k); }
+  }
+  String motd = String((const char *)(in["motd"] | ""));
+  if (motd.length() > 120) motd = motd.substring(0, 120);
+  out["motd"] = motd;
+  if (wasOn) out["ulReset"] = true;
+  if (reset) *reset = wasOn;
+}
+
+// Read once at start-up. Anything but a file of 1 to 4095 bytes holding a JSON object keeps
+// the default (uploads off). Nothing is written back: a migrated config lives in RAM until
+// the admin next saves the Pages card, which writes v2.
 void loadUiConfigFromSD() {
   if (!SD_MMC.exists(UI_CONFIG_PATH)) return;
   File f = SD_MMC.open(UI_CONFIG_PATH, FILE_READ);
-  if (!f) return;
-  String s = f.readString();
-  f.close();
-  s.trim();
-  if (s.length() > 0 && s.length() < 4096) {
-    g_uiConfigJson = s;
-    refreshUiFlags(s);
+  String s;
+  if (f) {
+    if (f.size() > 0 && f.size() < 4096) s = f.readString();
+    f.close();
   }
+  s.trim();
+  JsonDocument in;
+  if (s.length() == 0 || deserializeJson(in, s) || !in.is<JsonObject>()) {
+    webLogf("warning", "UI config unreadable, visitor uploads stay off");
+    return;
+  }
+  JsonDocument out;
+  bool reset = false;
+  uiConfigBuild(in.as<JsonVariantConst>(), true, out, &reset);
+  String json;
+  serializeJson(out, json);
+  g_uiConfigJson = json;
+  refreshUiFlags(json);
+  if (reset) webLogf("warning", "Visitor uploads were on in an older UI config: turned off until the admin says otherwise");
 }
 
 bool saveSettings(bool createOnly) {
@@ -7709,33 +7760,16 @@ server.on("/api/ui-config", HTTP_POST, [](AsyncWebServerRequest *request){
     request->send(400, "application/json", "{\"error\":\"Too large\"}");
     return;
   }
-  StaticJsonDocument<2048> in;
-  if (deserializeJson(in, body)) {
+  JsonDocument in;
+  if (deserializeJson(in, body) || !in.is<JsonObject>()) {
     request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
     return;
   }
 
-  // rebuild from known keys only, so junk can never accumulate in the file
-  StaticJsonDocument<2048> out;
-  out["v"] = 1;
-  JsonArray hp = out.createNestedArray("hiddenPages");
-  for (JsonVariant v : in["hiddenPages"].as<JsonArray>()) {
-    const char *s = v.as<const char *>();
-    if (s && strlen(s) < 24) hp.add(s);
-  }
-  out["downloadsDisabled"] = in["downloadsDisabled"] | false;
-  out["uploadsDisabled"] = in["uploadsDisabled"] | false;
-  // Movies and Shows: hide Watch Together and the player's bookmarks
-  out["watchOff"] = in["watchOff"] | false;
-  out["marksOff"] = in["marksOff"] | false;
-  // per page, only names the firmware knows
-  for (const char *list : { "dlOff", "ulOff" }) {
-    JsonArray a = out[list].to<JsonArray>();
-    for (JsonVariant v : in[list].as<JsonArray>()) { const char *k = v | ""; if (pageBit(k)) a.add(k); }
-  }
-  String motd = String((const char *)(in["motd"] | ""));
-  if (motd.length() > 120) motd = motd.substring(0, 120);
-  out["motd"] = motd;
+  // rebuild from known keys only, so junk can never accumulate in the file; a missing
+  // uploadsDisabled is off, and ulReset is never written
+  JsonDocument out;
+  uiConfigBuild(in.as<JsonVariantConst>(), false, out, nullptr);
 
   String json;
   serializeJson(out, json);
