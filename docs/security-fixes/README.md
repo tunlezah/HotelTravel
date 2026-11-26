@@ -2,7 +2,7 @@
 
 This pack turns the security and reliability review of Jcorp Nomad (this fork, `tunlezah/nomad`, reviewed 2026-11-25) into work a coding agent can implement. It covers the seven "Before you use it" steps from section 6 of that review, plus moving all updates to this repo and the owner's UI redesign spec (R). Each step becomes a code fix, so the device is safe without the owner having to remember the advice. Everything else the review found is listed under [Future fixes](#future-fixes).
 
-**Status (2026-11-26): Phases 0, 1 and 2 implemented; Phase 3 in progress.** Both boards compile with the pinned toolchain after every commit. Nothing has run on a device yet: each workstream's §7 on-device script is still the acceptance gate.
+**Status (2026-11-26): Phases 0 to 3 implemented; Phase 4 in progress.** Both boards compile with the pinned toolchain after every commit. Nothing has run on a device yet: each workstream's §7 on-device script is still the acceptance gate.
 - **Phase 0:**
   - 6.7 steps 1–7: the pinned toolchain, `tools/build.sh`, `tools/nomadfw.py`, `NomadFwTrailer.h` with `tools/fwtest`, the build stamp, CI and the docs
   - U step 1 / 6.6 step 1: `NomadUpdateConfig.h`, channel `stable`, placeholder keys
@@ -17,6 +17,11 @@ This pack turns the security and reliability review of Jcorp Nomad (this fork, `
   - 6.3 steps 6–9: the HttpOnly cookie session with lifetimes and address binding, the password re-check (`/auth/confirm`) and its gates, `NomadAdmin` in the pages, the `/setup` page on cookies (D7), notices and README
 - **Phase 3:**
   - 6.5 steps 1–7 and D6: `NomadNetGuard.h` (Host allowlist, writes from elsewhere, SSDP gate), the front handler, CORS removed, `NomadSecrets.h` (WiFi Mode network and the admin record in NVS), WiFi Mode prerequisites, SSDP/DLNA, README
+  - 6.4 steps 6, 8–17 (D11): `/zimview/` pages at an opaque origin with the one CORS exception, `zim-frame.js` and `archive.html` talking by message (full and app mode), safe blob types, the demo service worker; the card tools in `tools/card-tools/` with a reproducible zip, a pinned indexer reader, map-pack path confinement (with U's override, D9), pinned translation downloads and a hash-locked pip install. Step 7 wasn't needed (6.5 refuses Origin null writes); optional step 18 was skipped.
+  - 6.3 steps 3–5: strict CSP metas on the PDF and EPUB readers (scripts moved to assets), `CSP: sandbox` for HTML/SVG from people's folders, and a locked-down pdf.js worker
+- **Phase 4 (code; the owner's keys and first release are still to come):**
+  - U steps 2–5: whose key signed a firmware, the runtime channel (D2), this fork's update site in every message, version binding, the admin page's source and channel controls
+  - 6.6 steps 2 and 4–8: `NomadSign.h` (D5), `NomadUiManifest.h` and `tools/uitest`, `tools/ui-manifest.py`, the device-side signed check and stage/commit flow, the admin page's update card, docs. Step 3 (a separate UI key) is replaced by D1.
 
 Implementation notes, where the docs left a choice:
 - **`toolchain.lock`** also pins the five tools arduino-cli installs by itself (ctags among them).
@@ -32,6 +37,12 @@ Implementation notes, where the docs left a choice:
 - **`nomadWriteNeedsConfirm`** is written out directly (interface, active content, 8.3 look-alikes, root entries, never `/.system-*`). The plan's one-liner leaned on the old 3-argument verdict, which after 6.2 would also have asked before every media change.
 - **6.5 with 6.1 in place:** `/auth/password` already refuses removing the password, so 6.5's "turn WiFi Mode off first" refusal has nothing to guard; the WiFi Mode password gates stay as belt and braces.
 - **D6's fallback:** if moving a secret into NVS ever fails, the settings writers keep writing it to the card rather than lose it (a lost admin record would leave the unit unclaimed).
+- **Card tools (6.4 steps 13–17):**
+  - `check-zip` rebuilds with the date stored in the committed zip (a commit can't hold its own time, and cherry-picks change it), and fails on any difference in names, dates, modes or file hashes; a difference only in compressed bytes passes unless `--bytes` (plan 6.7 §4.9's zlib rule). CI runs `tools/card-tools/run.sh`.
+  - The template's `nomad-zim.js` replaced the tools' older copy after indexing four real archives with each gave identical manifests, lists and word files.
+  - Map packs also allow `.tsv` (every live area pack ships `places.tsv`, `near.tsv`, `streets.tsv`), `card_path` refuses paths through links, and packs with a bad id are dropped from the list.
+  - `translate_pins.json` is complete (35 models, 3 runtime files), with each file's size as well as its sha256; the menu takes sizes from the pins.
+- **6.6 with D1–D3:** the parser and generator use D2's `channels` line and D3's `base`; the interface list is checked against `NomadReleaseKeys.h`, and `tools/ui-manifest.py` reuses `nomadfw.py`'s signer and trust check. Stage no longer needs the password again (what it can write is fixed by the signed list); commit still does.
 - **The authtest `String` stand-in** wasn't needed: `NomadAuthCore.h` works on `const char *` only, so `tools/guardtest`'s stand-in stays where it is.
 
 **Original status: design only.** When this pack was written, nothing had been implemented. No firmware was compiled or run on a device while writing it: there was no ESP32 toolchain. Pure logic was prototyped and host-tested where the docs say so. Every workstream ends with an on-device test script, and those tests are the real acceptance gate.
@@ -371,6 +382,15 @@ Everything the review found that is not one of the section-6 steps, plus everyth
 ### Found while implementing phases 0–1
 - **The EPUB guard's browser test runs only where Playwright is installed.** CI skips it. Add a pinned Playwright with Chromium to CI, and a WebKit run, which is the engine that matters for iPhones. [phase 1]
 - **A request for an archive whose manifest was refused re-reads the part list each time.** The verdict isn't cached until the manifest changes. This is as cheap as a missing archive today, but a cache would be cheaper. [phase 1]
+
+### Found while implementing phases 3–4
+- **pip:** when a platform has only a source package, the build tools pip fetches to build it aren't hash-checked; `--only-binary :all:` would close that. [6.4]
+- **Translation models** already on a card aren't re-hashed (only the runtime is); a "check card" command could. [6.4]
+- **`map_catalog.cut_maps`** (the maintainer's catalog builder) writes blocks with its own join; `map_build` checks the same blocks first. [6.4]
+- **`Card.installed()`** follows a linked folder to read a manifest (read-only; deleting through a link is refused). [6.4]
+- **`START-Windows.bat`** has Unix line ends, as shipped; harmless while it has no labels. [6.4]
+- **Plan 6.7 §4.9** names `tools/cardtools/` and a file-list-only check; bring it in line with `tools/card-tools/check-zip.sh`. [6.4]
+- **A pdf.js "fake worker" on Safari:** if a device's Safari ignores the worker's own `default-src 'none'` reply header and falls back, drop that one header line. [6.3]
 
 ### Archives and card tools
 - **Continuous fuzzing** (OSS-Fuzz style) of `NomadZimCore.h` and XZ Embedded. 6.4 adds a host harness, and this would run it continuously. [6.4]
