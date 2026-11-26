@@ -38,24 +38,16 @@
 #include <mbedtls/pk.h>
 #include "NomadFwTrailer.h"   // the trailer check itself, kept host-testable (tools/fwtest)
 
-// the public half of the update key. Bench builds trust a throwaway key instead
-#if NOMAD_FW_DEVKEY
-#include "NomadFirmwareKeyDev.h"
-#else
-#include "NomadFirmwareKey.h"
+// where updates come from, the version, the board, and the public keys (NomadReleaseKeys.h,
+// or the bench key in bench builds): all in the fork's one config header
+#include "NomadUpdateConfig.h"
+#if !defined(NOMAD_UPDATE_CONFIG_H) || !defined(NOMAD_FW_KEY_COUNT)
+#error "NomadUpdateConfig.h must provide NOMAD_FW_KEYS and NOMAD_FW_KEY_COUNT"
 #endif
-// the key list fwParseTrailer takes. A list of several (primary first) comes from U's
-// NomadReleaseKeys.h; a one-key header (NomadFirmwareKey.h, the bench key) becomes a list of
-// one. A zero-length array is ill-formed C++, so a build with no key keeps a one-entry array
-// and a count of 0.
-#if defined(NOMAD_FW_KEY_COUNT)
+// the key list fwParseTrailer takes, primary first. The placeholder NomadReleaseKeys.h has a
+// one-entry dummy array and a count of 0 (a zero-length array is ill-formed C++).
 #define FW_KEYS NOMAD_FW_KEYS
 static const size_t FW_KEYS_LISTED = NOMAD_FW_KEY_COUNT;
-#else
-struct FwKey1 { const unsigned char *der; size_t len; };
-static const FwKey1 FW_KEYS[1] = { { NOMAD_FW_PUBKEY, NOMAD_FW_PUBKEY_LEN } };
-static const size_t FW_KEYS_LISTED = NOMAD_FW_PUBKEY_LEN > 0 ? 1 : 0;
-#endif
 // how many keys this build takes firmware from. 0: every over-the-air file is refused before a
 // byte is written (tools/build.sh --no-ota, or no release keys made yet). USB always works.
 #if NOMAD_FW_NO_OTA
@@ -69,19 +61,7 @@ static const size_t FW_KEY_COUNT = FW_KEYS_LISTED;
 #error "a release build can't trust the bench key, carry bench hooks or drop OTA"
 #endif
 
-// which board this firmware drives: an image for another one is refused (a USB-C image
-// on a USB-A board runs fine with a dark screen, which no self-test can see)
-#ifndef NOMAD_BOARD_ID
-#if defined(NOMAD_BOARD_P4_NANO)
-#define NOMAD_BOARD_ID "p4-nano"
-#elif defined(CONFIG_IDF_TARGET_ESP32P4)
-#define NOMAD_BOARD_ID "p4-wifi6"
-#elif BOARD_USB_C
-#define NOMAD_BOARD_ID "s3-usbc"
-#else
-#define NOMAD_BOARD_ID "s3-usba"
-#endif
-#endif
+// NOMAD_BOARD_ID (which board this firmware drives) is in NomadUpdateConfig.h
 // Test builds only: NOMAD_FW_BENCH=1 pulls from a test machine on the hotspot, and
 // NOMAD_FW_BENCH_FAIL=1/2/3 makes the new image crash, hang, or fail its self-test, to test
 // each rollback path
