@@ -1178,6 +1178,18 @@
           <label class="toggle-switch"><input type="checkbox" id="dlna-sta"><span class="slider"></span></label>
         </div>
         <div id="dlna-msg" class="adm-msg"></div>
+        <div class="adm-row" id="cast-row" hidden>
+          <span title="Movies and Shows get a TV button: Travel plays the film on a Chromecast on the same network. WiFi Mode only." data-brand-attr="title">Play on TV (Chromecast)</span>
+          <label class="toggle-switch"><input type="checkbox" id="cast-enabled"><span class="slider"></span></label>
+        </div>
+        <div class="adm-row" id="cast-host-row" hidden>
+          <span title="Only needed if the TV isn't found: its address on the network, from the router's list of devices">TV's address, if it isn't found</span>
+          <div class="adm-inline">
+            <input type="text" id="cast-host" class="form-control" maxlength="15" inputmode="decimal" placeholder="192.168.8.20" autocomplete="off">
+            <button type="button" id="cast-host-save" class="btn btn-primary">Save</button>
+          </div>
+        </div>
+        <div id="cast-msg" class="adm-msg"></div>
         <div class="adm-row">
           <span title="Movies, Shows and the Games page">Watch Together</span>
           <label class="toggle-switch"><input type="checkbox" id="ui-watch" checked><span class="slider"></span></label>
@@ -1386,7 +1398,7 @@
   <script src="/nomad-utils.js?v=55"></script>
   <script src="/assets/nomad-files.js?v=8"></script>
   <script src="/assets/nomad-crypto.js?v=1"></script>
-  <script src="admin.js?v=67"></script>
+  <script src="admin.js?v=68"></script>
 </body>
 </html>
 

@@ -461,6 +461,15 @@ async function loadSettings(attempt = 0) {
     // ...and on the home network in WiFi Mode: off unless asked for (older firmware: no row)
     const dlnaStaEl = document.getElementById('dlna-sta');
     if (dlnaStaEl) { dlnaStaEl.checked = !!s.dlnaSta; dlnaStaEl.closest('.adm-row').hidden = s.dlnaSta === undefined; }
+    // Play on TV (docs/play-on-tv.md): rows only on firmware that has it
+    const castEl = document.getElementById('cast-enabled'), castHostEl = document.getElementById('cast-host');
+    if (castEl) {
+      const has = s.castEnabled !== undefined;
+      document.getElementById('cast-row').hidden = !has;
+      document.getElementById('cast-host-row').hidden = !has || !s.castEnabled;
+      castEl.checked = !!s.castEnabled;
+      if (castHostEl && document.activeElement !== castHostEl) castHostEl.value = s.castHost || '';
+    }
 
     // captive DNS mode (WiFi Mode popup checkbox), default targeted
     const dnsEl = document.getElementById('wifi-dns-catchall');
@@ -1403,6 +1412,42 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (wifiOverlay) wifiOverlay.addEventListener('click', (e) => {
     if (e.target === wifiOverlay) closeWifiModal();
   });
+  // Play on TV: the switch and the saved address save at once
+  const castToggle = document.getElementById('cast-enabled');
+  const castMsg = document.getElementById('cast-msg');
+  const saveCast = async (patch, what) => {
+    try {
+      const r = await adminFetch('/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ body: JSON.stringify(patch) })
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      if (castMsg) castMsg.textContent = '';
+      addConsoleLog(what, 'info');
+      return true;
+    } catch (e) {
+      if (castMsg) castMsg.textContent = e.message;
+      addConsoleLog("Couldn't save Play on TV: " + e.message, 'error');
+      return false;
+    }
+  };
+  if (castToggle) castToggle.addEventListener('change', async () => {
+    const on = castToggle.checked;
+    if (await saveCast({ castEnabled: on }, `Play on TV ${on ? 'on' : 'off'}`)) {
+      document.getElementById('cast-host-row').hidden = !on;
+      if (on && castMsg) castMsg.textContent = `Works in WiFi Mode, with the TV on the same network. Movies and Shows get a TV button.`;
+    } else {
+      castToggle.checked = !on;
+    }
+  });
+  const castHostSave = document.getElementById('cast-host-save');
+  if (castHostSave) castHostSave.addEventListener('click', () => {
+    const v = document.getElementById('cast-host').value.trim();
+    saveCast({ castHost: v }, v ? `TV's address: ${v}` : "TV's address cleared");
+  });
+
   // captive DNS mode saves immediately and applies live, no restart
   const dnsCatchEl = document.getElementById('wifi-dns-catchall');
   if (dnsCatchEl) dnsCatchEl.addEventListener('change', async () => {
@@ -2267,7 +2312,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 /* Backup: settings to a file and back */
 // never WiFi Mode's network or the admin password: those live in Nomad itself (plan 6.5, D6)
-const BACKUP_SETTINGS = ['wifiSSID', 'wifiPassword', 'rgbMode', 'rgbColor', 'brightness', 'autoGenerateMedia', 'flipScreen', 'screenQr', 'dlnaEnabled', 'dlnaSta', 'dnsCatchAll'];
+const BACKUP_SETTINGS = ['wifiSSID', 'wifiPassword', 'rgbMode', 'rgbColor', 'brightness', 'autoGenerateMedia', 'flipScreen', 'screenQr', 'dlnaEnabled', 'dlnaSta', 'dnsCatchAll', 'castEnabled', 'castHost'];
 async function backupDownload() {
   const msg = document.getElementById('bk-msg');
   try {

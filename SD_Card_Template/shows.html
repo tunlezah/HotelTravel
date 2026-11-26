@@ -12,6 +12,7 @@
 <script src="/nomad-icons.js?v=1"></script>
 <script src="/assets/nomad-marks.js?v=2"></script>
 <script src="/nomad-utils.js?v=55"></script>
+<script src="/assets/nomad-cast.js?v=1"></script>
 <script>document.addEventListener('DOMContentLoaded', () => NomadPlyr.ready());</script>
 <script src="/assets/plyr.min.js"></script>
 <script src="/theme-manager.js?v=8"></script>
@@ -203,6 +204,7 @@
       <button id="resumeEpButton" style="display:none">Resume</button>
       <button id="playButton">Play</button>
       <button id="togetherButton" class="secondary" data-watch>Watch together</button>
+      <button id="tvButton" class="secondary" data-cast style="display:none">Play on TV</button>
       <button id="downloadButton" class="cancel" data-dl>Download</button>
       <button id="actionCloseBtn" class="cancel">Cancel</button>
     </div>
@@ -1008,6 +1010,11 @@ function openActionModalForEpisode(ep){
     const title = `${currentShow ? currentShow.name + ' · ' : ''}${ep.name || ''}`.slice(0, 70);
     location.href = '/watch.html?' + new URLSearchParams({ host: '1', path: ep.path, title, cover: (currentShow && currentShow.cover) || '' });
   };
+  // Play on TV (assets/nomad-cast.js): from the saved place, the TV list comes up
+  document.getElementById('tvButton').onclick = ()=>{
+    closeActionModal();
+    NomadCast.open(castItemFor(ep), place ? s.pos : 0, false);
+  };
 
   actionModal.style.display = 'flex';
   NomadBack.open('sheet', closeSheet);
@@ -1089,6 +1096,7 @@ async function openVideo(src, useResume=false, ep=null){
     upNext.attach(window.plyrInstance);
     window.plyrInstance.on('pause', () => { saveNow(); });
     window.plyrInstance.on('seeked', () => { saveNow(); });
+    NomadCast.attach(window.plyrInstance);   // the TV button, when Play on TV is on
   }
 
   // all sidecar subtitles as selectable tracks. srt converted to VTT (browsers
@@ -1270,6 +1278,35 @@ function saveNow(){
   } catch(e){ console.warn('saveNow failed', e); }
 }
 
+
+/* Play on TV (assets/nomad-cast.js): the episode, where the phone is, the TV's place saved as
+   the phone's, and the next episode. Episodes are looked up by their exact path only: the
+   basename fallback elsewhere could take another show's S01E01. */
+function castEpisode(path){
+  const i = pathIndexMap ? pathIndexMap[normalizePath(path)] : undefined;
+  return (i !== undefined && flattenedEpisodes[i]) ? { ep: flattenedEpisodes[i], i } : null;
+}
+function castItemFor(ep){
+  if(!ep || !ep.path) return null;
+  // the same subtitles, in the same order, as the player's tracks (NomadSubs.buildTracks)
+  const subs = (ep.subtitles || []).filter(p => /\.(srt|vtt)$/i.test(p));
+  return { path: ep.path, title: `${currentShow ? currentShow.name + ' \u00b7 ' : ''}${ep.name || ''}`,
+           cover: (currentShow && currentShow.cover) || '',
+           subs: subs.map((p, i) => ({ path: p, label: NomadSubs.labelFor(p, ep.path, i) })) };
+}
+NomadCast.init({
+  item: () => castItemFor(currentEpisode),
+  start: () => {
+    if(window.plyrInstance && currentEpisode && mediaReadyFor === currentEpisode.path) return window.plyrInstance.currentTime || 0;
+    const s = epState(currentEpisode);
+    return hasPlace(s) ? s.pos : 0;
+  },
+  subsOn: () => !!(window.plyrInstance && window.plyrInstance.captions && window.plyrInstance.captions.active),
+  subIndex: () => (window.plyrInstance && window.plyrInstance.captions && window.plyrInstance.captions.active) ? window.plyrInstance.currentTrack : -1,
+  pausePhone: () => { if(videoModal.style.display === 'flex') closeVideo(true); },
+  record: (path, pos, dur) => { const f = castEpisode(path); if(f) recordProgress(f.ep, pos, dur); },
+  next: (path) => { const f = castEpisode(path); return f && flattenedEpisodes[f.i + 1] ? castItemFor(flattenedEpisodes[f.i + 1]) : null; },
+});
 
 /* UI helpers: search, sort, view size */
 const searchInput = document.getElementById('searchInput');

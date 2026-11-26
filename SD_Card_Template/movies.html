@@ -13,6 +13,7 @@
 <script src="/nomad-icons.js?v=1"></script>
 <script src="/assets/nomad-marks.js?v=2"></script>
 <script src="/nomad-utils.js?v=55"></script>
+<script src="/assets/nomad-cast.js?v=1"></script>
 <script>document.addEventListener('DOMContentLoaded', () => NomadPlyr.ready());</script>
 <script src="/assets/plyr.min.js"></script>
 <script src="/theme-manager.js?v=8"></script>
@@ -220,6 +221,7 @@
       <button id="resumeButton" style="display:none">Resume</button>
       <button id="playButton">Play</button>
       <button id="togetherButton" class="secondary" data-watch>Watch together</button>
+      <button id="tvButton" class="secondary" data-cast style="display:none">Play on TV</button>
       <button id="downloadButton" class="cancel" data-dl>Download</button>
       <button onclick="closeModal()" class="cancel">Cancel</button>
     </div>
@@ -653,6 +655,11 @@ function showMovieOptions(movie){
     try { cover = movie.cover ? new URL(movie.cover, location.href).searchParams.get('file') || '' : ''; } catch (e) {}
     location.href = '/watch.html?' + new URLSearchParams({ host: '1', path: movie.path, title: movie.name || '', cover });
   };
+  // Play on TV (assets/nomad-cast.js): from the saved place, the TV list comes up
+  document.getElementById('tvButton').onclick = () => {
+    closeModal();
+    NomadCast.open(castItem(movie), place ? s.pos : 0, false);
+  };
 
   modal.style.display = 'flex';
   NomadBack.open('film', closeFilm);
@@ -768,6 +775,7 @@ async function openVideo(src, useResume=false){
 
     window.plyrInstance.on('pause', () => { saveNow(); });
     window.plyrInstance.on('seeked', () => { saveNow(); });
+    NomadCast.attach(window.plyrInstance);   // the TV button, when Play on TV is on
     window.plyrInstance.on('ended', () => {
       const dur = window.plyrInstance.duration || 0;
       if(currentMovie && mediaReadyFor === currentMovie.path) recordFilm(currentMovie, dur, dur);
@@ -970,6 +978,31 @@ document.addEventListener('keydown', (e) => {
     if(document.getElementById('videoModal').style.display === 'flex') closeVideo();
     if(document.getElementById('modal').style.display === 'flex') closeModal();
   }
+});
+
+/* Play on TV (assets/nomad-cast.js): the film, where the phone is, and the TV's place saved as
+   the phone's, so Resume carries on from where the TV stopped */
+function castItem(movie){
+  if(!movie || !movie.path) return null;
+  let cover = '';
+  try { cover = movie.cover ? new URL(movie.cover, location.href).searchParams.get('file') || '' : ''; } catch (e) {}
+  // the same subtitles, in the same order, as the player's tracks (NomadSubs.buildTracks)
+  const subs = (movie.subtitles || []).filter(x => /\.(srt|vtt)$/i.test(x.path));
+  return { path: movie.path, title: movie.name || movie.rawName || '', cover,
+           subs: subs.map((x, i) => ({ path: x.path, label: NomadSubs.labelFor(x.path, movie.path, i) })) };
+}
+NomadCast.init({
+  item: () => castItem(currentMovie),
+  start: () => {
+    if(window.plyrInstance && currentMovie && mediaReadyFor === currentMovie.path) return window.plyrInstance.currentTime || 0;
+    const s = filmState(currentMovie);
+    return hasPlace(s) ? s.pos : 0;
+  },
+  subsOn: () => !!(window.plyrInstance && window.plyrInstance.captions && window.plyrInstance.captions.active),
+  subIndex: () => (window.plyrInstance && window.plyrInstance.captions && window.plyrInstance.captions.active) ? window.plyrInstance.currentTrack : -1,
+  pausePhone: () => { if(videoModal.style.display === 'flex') closeVideo(); },
+  record: (path, pos, dur) => { const m = movies.find(x => x.path === path); if(m) recordFilm(m, pos, dur); },
+  next: null,
 });
 
 /* bootstrap */
