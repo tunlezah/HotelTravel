@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 
 class String {
@@ -51,6 +52,15 @@ static void check(bool ok, const char *what) {
 #define T(expr) check((expr), #expr)
 
 static NomadWriteVerdict guest(const char *p) { return nomadWriteVerdict(p, false, false); }
+
+// the whole manifest list for one archive, as getArc() checks it
+static bool zimParts(std::initializer_list<String> paths) {
+  NomadZimPartCheck k;
+  for (const String &p : paths) nomadZimPartAdd(k, p);
+  return nomadZimPartsOk(k);
+}
+static bool zimPart(const String &p) { return zimParts({p}); }
+
 static NomadWriteVerdict guestOff(const char *p) { return nomadWriteVerdict(p, false, true); }
 static NomadWriteVerdict admin(const char *p) { return nomadWriteVerdict(p, true, false); }
 
@@ -196,6 +206,59 @@ int main() {
   T(!nomadSecretEquals("abc", "abcd"));
   T(!nomadSecretEquals("", "a"));
   T(nomadSecretEquals("", ""));
+
+  // --- ZIM manifest parts: one archive's files directly under /Archive, nothing else.
+  // The chain this closes: a manifest naming /config/settings.json as a "part" had
+  // /zimview/ serve the hotspot, WiFi and admin secrets.
+  T(zimPart("/Archive/wikipedia_en_all.zim"));
+  T(zimParts({"/Archive/big.zimaa", "/Archive/big.ZIMAB", "/ARCHIVE/BIG.ZimAc"}));   // case folds
+  T(zimPart("/Archive/big.zimaa"));                       // a lone first part
+  T(zimPart("/Archive//x.zim"));                          // SdFat opens /Archive/x.zim
+  T(zimParts({"/Archive/x.zimaa", "/Archive/x.zimac"}));  // a gap is the file's problem, not a risk
+  T(!zimParts({"/Archive/crafted.zim", "/config/settings.json"}));   // the chain
+  T(!zimPart("/config/settings.json"));
+  T(!zimPart("/CONFIG/settings.zim"));
+  T(!zimPart("/Archive/../config/settings.zim"));
+  T(!zimPart("/Archive/sub/x.zim"));                      // a subfolder
+  T(!zimPart("/Archive/.nomad-zim/x.zim"));
+  T(!zimPart("/Archive/.zim"));
+  T(!zimPart("/Archive/x.json"));
+  T(!zimPart("/Archive/x.zimbabwe"));
+  T(!zimPart("/Archive/x.zim1"));
+  T(!zimPart("/Archive/ab.zim1"));
+  T(!zimPart("/Archive/X~1.ZIM"));                        // an 8.3 alias could be anything
+  T(!zimPart("Archive/x.zim"));                           // no leading slash
+  T(!zimPart("/Files/x.zim"));
+  T(!zimPart("/.system-index/x.zim"));
+  T(!zimPart("/Archive"));
+  T(!zimPart(""));
+  T(!zimPart(String("/Archive/x.zim\0/../config/settings.json", 39)));   // an embedded NUL
+  T(!zimPart("/Archive/x.zim\\..\\config"));         // backslashes
+  T(!zimPart("/Archive/%2e%2e/config/settings.zim"));     // decoded forms are checked too
+  T(!zimParts({"/Archive/x.zimab", "/Archive/x.zimaa"}));   // out of order
+  T(!zimParts({"/Archive/x.zimaa", "/Archive/x.zimaa"}));   // the same part twice
+  T(!zimParts({"/Archive/x.zimaa", "/Archive/y.zimab"}));   // two stems
+  T(!zimParts({"/Archive/x.zim", "/Archive/x.zimaa"}));     // .zim mixed with parts
+  T(!zimParts({"/Archive/x.zimaa", "/Archive/x.zim"}));
+  T(!zimParts({"/Archive/x.zim", "/Archive/y.zim"}));       // two archives
+  T(!zimParts({}));                                         // empty
+  {
+    NomadZimPartCheck k;
+    char name[32];
+    for (int i = 0; i < 64; i++) {
+      snprintf(name, sizeof(name), "/Archive/x.zim%c%c", 'a' + i / 26, 'a' + i % 26);
+      nomadZimPartAdd(k, name);
+    }
+    T(nomadZimPartsOk(k));                                  // 64 parts: the limit
+    nomadZimPartAdd(k, "/Archive/x.zimcm");
+    T(!nomadZimPartsOk(k));                                 // 65: too many
+  }
+  {
+    String stem;
+    int suffix = 0;
+    T(nomadZimPartName("/Archive/W.zimzz", stem, suffix) && stem == "w" && suffix == 675);
+    T(nomadZimPartName("/Archive/W.zim", stem, suffix) && stem == "w" && suffix == -1);
+  }
 
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

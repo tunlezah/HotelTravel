@@ -22,6 +22,7 @@
 #include <atomic>
 #include <map>
 #include "NomadZimCore.h"
+#include "NomadGuard.h"      // nomadZimPartsOk: which files a manifest may name as an archive's parts
 #define XZ_INTERNAL_CRC32 0      // as src/xz/xz_nomad.c builds it (CRC32 from the ROM)
 #include "src/xz/xz.h"
 
@@ -60,6 +61,7 @@ static const int32_t COPY_BUDGET = 1536 << 10, COPY_MAX = 1 << 20;
 
 // counters for /api/zimserve
 static std::atomic<uint32_t> s_jobs{0}, s_packed{0}, s_raw{0}, s_redirects{0}, s_missing{0}, s_busy{0};
+static std::atomic<uint32_t> s_badParts{0};   // archives refused because the manifest named files it may not
 static std::atomic<uint64_t> s_lookupUs{0}, s_packedUs{0};
 static uint64_t nowUs() { return (uint64_t)esp_timer_get_time(); }
 
@@ -233,7 +235,9 @@ static void closeArc(Arc *arc) {
   if (xQueueSend(g_uq, &m, pdMS_TO_TICKS(1000)) != pdTRUE) Serial.println("[zim] close lost");
 }
 
-static Arc *getArc(int idx) {
+// *bad: set when the manifest names files that aren't this archive's (see below)
+static Arc *getArc(int idx, bool *bad = nullptr) {
+  if (bad) *bad = false;
   checkManifest();
   for (size_t i = 0; i < g_open.size(); i++) {
     Arc *a = g_open[i];
@@ -253,6 +257,26 @@ static Arc *getArc(int idx) {
   }
   std::vector<std::string> paths = partsOf(idx);
   if (paths.empty()) return nullptr;
+  // The manifest is a file on the card, and these are opened here, on the zim task, where no
+  // request names them and the guard never sees them: one archive's ZIM files directly under
+  // /Archive only (NomadGuard.h). Checked at the point of use, because the card can be edited
+  // on a PC or in USB mode, not only through the web routes.
+  NomadZimPartCheck chk;
+  for (auto &p : paths) {
+    if (strlen(p.c_str()) != p.size()) { chk.ok = false; break; }   // a \u0000 inside a name
+    nomadZimPartAdd(chk, String(p.c_str()));
+  }
+  if (!nomadZimPartsOk(chk)) {
+    s_badParts++;
+    if (bad) *bad = true;
+    static int loggedIdx = -1;
+    static uint32_t loggedGen = 0;
+    if (loggedIdx != idx || loggedGen != g_gen) {   // once per archive and manifest, not per request
+      loggedIdx = idx; loggedGen = g_gen;
+      Serial.printf("[zim] archive %d: the manifest names files that aren't one archive under /Archive; refused\n", idx);
+    }
+    return nullptr;
+  }
   Arc *arc = new Arc();
   arc->idx = idx; arc->gen = g_gen; arc->used = ++g_tick;
   bool ok = true;
@@ -501,8 +525,14 @@ static bool lookUp(const JobP &j) {
   s_jobs++;
   j->stage = 1;
   uint64_t t0 = nowUs();
-  Arc *arc = getArc(j->idx);
-  if (!arc) { s_missing++; j->note(404, "Not in this archive", "That archive isn't on this card."); return false; }
+  bool bad = false;
+  Arc *arc = getArc(j->idx, &bad);
+  if (!arc) {
+    s_missing++;
+    if (bad) j->note(404, "Not in this archive", "This archive's index on the card is damaged. Rebuild it with Nomad-Card-Tools.");
+    else j->note(404, "Not in this archive", "That archive isn't on this card.");
+    return false;
+  }
   nzim::Answer ans = nzim::resolve(arc->a, j->idx, j->path, j->q, j->rawQuery);
   if (ans.kind == nzim::Answer::NOT_FOUND && j->path.find(' ') != std::string::npos) {
     // the web server reads "+" in a path as a space, but "C++" is a page name
@@ -720,6 +750,7 @@ static void nomadZimRegister(AsyncWebServer &server) {
                ",\"jobs\":" + String((unsigned)s_jobs) + ",\"packed\":" + String((unsigned)s_packed) +
                ",\"raw\":" + String((unsigned)s_raw) + ",\"redirects\":" + String((unsigned)s_redirects) +
                ",\"missing\":" + String((unsigned)s_missing) + ",\"busy\":" + String((unsigned)s_busy) +
+               ",\"badParts\":" + String((unsigned)s_badParts) +
                ",\"lookupMs\":" + String((unsigned)(s_lookupUs / 1000)) + ",\"packedMs\":" + String((unsigned)(s_packedUs / 1000)) +
                ",\"zstdMs\":" + String((unsigned)(c->zstdUs / 1000)) + ",\"readMs\":" + String((unsigned)(c->readUs / 1000)) +
                ",\"arenaKB\":" + String((unsigned)(c->arenaSize() / 1024)) + ",\"bigKB\":" + String((unsigned)(c->bigSize() / 1024)) +

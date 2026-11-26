@@ -311,6 +311,65 @@ static inline const char *nomadWriteMessage(NomadWriteVerdict v) {
 // ESPAsyncWebServer's AsyncCallbackWebHandler::canHandle accepts a route itself or
 // anything under it (url.startsWith(route + "/")), so a guard keyed on a route has to
 // match the same set: POST /delete/x reaches the /delete handler.
+// ---------------------------------------------------------------------------------
+// ZIM archive parts.
+//
+// /Archive/.nomad-zim/manifest.json names the files that make up each archive, and the
+// archive server opens them on its own task, where no request URL names them and the rules
+// above never see them. The manifest is just a file on the card (edited on a PC, in USB
+// mode, or through a write route), so without this a manifest listing
+// "/config/settings.json" as a "part" would have the hotspot password, the home WiFi
+// password and the admin key served out under /zimview/. The card tools only ever write
+// "/Archive/<name>.zim" or the split parts "/Archive/<name>.zimaa" ... ".zimzz", so that is
+// all a manifest may name: one archive's files directly under /Archive, nothing else.
+static const int NOMAD_ZIM_MAX_PARTS = 64;   // 26*26 are possible; real split archives use a handful
+
+// One part's name: the stem, and the suffix -1 for name.zim or 0..675 for name.zimaa..zimzz.
+// Decided on the folded path SdFat would open, so "/ARCHIVE/X.ZIMAA" and "/Archive//x.zimaa"
+// count, while "/Archive/sub/x.zim", "X~1.ZIM" and anything under /config don't.
+static inline bool nomadZimPartName(const String &raw, String &stem, int &suffix) {
+  if (raw.length() == 0 || raw.charAt(0) != '/') return false;
+  if (!isCleanWritePath(raw) || nomadReadBlocked(raw) || hasShortNameAlias(raw)) return false;
+  const String c = canonicalPath(raw);
+  if (!c.startsWith("/archive/")) return false;
+  const String name = c.substring(9);
+  const int n = name.length();
+  if (n < 5 || name.indexOf('/') >= 0 || name.charAt(0) == '.') return false;
+  if (name.substring(n - 4) == ".zim") {
+    stem = name.substring(0, n - 4);
+    suffix = -1;
+  } else if (n > 6 && name.substring(n - 6, n - 2) == ".zim") {
+    const char a = name.charAt(n - 2), b = name.charAt(n - 1);
+    if (a < 'a' || a > 'z' || b < 'a' || b > 'z') return false;
+    stem = name.substring(0, n - 6);
+    suffix = (a - 'a') * 26 + (b - 'a');
+  } else {
+    return false;
+  }
+  return stem.length() > 0;
+}
+
+// The whole list: one .zim on its own, or one archive's split parts (same stem) in strictly
+// rising order, 1..NOMAD_ZIM_MAX_PARTS of them. Feed every path to nomadZimPartAdd, then ask
+// nomadZimPartsOk. Any bad name, a second stem, a repeat, a step backwards, or a .zim mixed
+// with split parts spoils the whole list: the archive is then treated as damaged.
+struct NomadZimPartCheck {
+  String stem;
+  int first = -2, last = -2, n = 0;
+  bool ok = true;
+};
+static inline void nomadZimPartAdd(NomadZimPartCheck &k, const String &raw) {
+  if (!k.ok) return;
+  if (++k.n > NOMAD_ZIM_MAX_PARTS) { k.ok = false; return; }
+  String stem;
+  int suffix = -2;
+  if (!nomadZimPartName(raw, stem, suffix)) { k.ok = false; return; }
+  if (k.n == 1) { k.stem = stem; k.first = k.last = suffix; return; }
+  if (suffix < 0 || k.first < 0 || !(stem == k.stem) || suffix <= k.last) { k.ok = false; return; }
+  k.last = suffix;
+}
+static inline bool nomadZimPartsOk(const NomadZimPartCheck &k) { return k.ok && k.n >= 1; }
+
 static inline bool nomadRouteMatches(const String &url, const char *route) {
   if (url == route) return true;
   const int n = (int)strlen(route);
