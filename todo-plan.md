@@ -10,6 +10,14 @@ who can do it, and in what order.
 - **Owner:** it needs you: a decision, a GitHub settings page, a signing key or hardware.
 - **Effort:** S is hours, M is about a day, L is several days or more.
 
+> **Status, 2026-11-27 (later the same day):** step 1 of the recommended order is done and on
+> the `claude/intelligent-cori-nd1uul` branch: the rename; release blockers B1, B8 and B10; §3
+> items 1–4 and the other visible "Nomad" strings; B3 (browser tests in CI, Chromium only);
+> B4, B5 and the Play on TV diagnostics and doc fixes; B6; B7; and future fixes 1, 4, 5, 11, 14,
+> 27 and 39. Every host suite passes, including the new `tools/webtest`, and both boards build.
+> Still yours: B2 (make the repository public), the keys and settings, and everything that needs
+> hardware. todo.md is up to date.
+
 ---
 
 ## The rename: is everything still good?
