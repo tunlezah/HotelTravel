@@ -7,8 +7,10 @@
 //   POST /api/cast/play      body={device, file, title, start, sub, subName, image}
 //   POST /api/cast/control   body={cmd: play|pause|seek|stop|volume|mute|subs, t, level, on}
 //   GET  /api/cast/sub       the cast film's subtitle, as WebVTT (made when the film was cast)
+//   GET  /api/cast/debug     the admin's: what was found and left out, failures, the TV's requests
 // Visitor routes: the front handler already refuses writes from other sites. Off (403) until
-// the admin turns on settings.castEnabled; WiFi Mode only (409).
+// the admin turns on settings.castEnabled; WiFi Mode only (409). /api/cast/status answers 200
+// {"enabled":false} instead, and /api/cast/sub is never 409 (docs/play-on-tv.md, The routes).
 //
 // The rules it keeps (the design rules' exceptions, docs/play-on-tv.md):
 //   - a task only while there is a command or a connection; a connection only while a command
