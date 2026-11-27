@@ -11,15 +11,11 @@
 //   node tools/pagetest/zim_isolation_test.mjs        (prints SKIP without Playwright)
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { dirname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromiumOrSkip } from './browser.mjs';
 
-const require = createRequire(import.meta.url);
-let chromium;
-try { ({ chromium } = require('playwright')); } catch (e) {
-  console.log('SKIP  zim_isolation_test: Playwright is not installed'); process.exit(0);
-}
+const chromium = chromiumOrSkip('zim_isolation_test');
 const tpl = normalize(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'SD_Card_Template'));
 const frameJs = await readFile(join(tpl, 'assets/zim-frame.js'));
 

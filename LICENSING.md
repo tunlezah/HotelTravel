@@ -61,10 +61,11 @@ trademarks of Jcorp Tech.
 If you sell units or share a changed version, give it your own name and swap out the logo
 files. In this fork that is the name in `firmware/JcorpNomadProject/NomadBrand.h` and
 `SD_Card_Template/theme-boot.js`, and the logo: its sources in `brand/`, and the files made from
-them, `SD_Card_Template/Logo.png`, `SD_Card_Template/favicon.ico` and the screen's images in
-`firmware/JcorpNomadProject/nomad_status_icons.c` (`tools/screen/icongen.py` makes those). The
-product photos in this repo (`NomadCoverMK4v2.png`, `NomadMk4Explode.png`, `NomadNewScreen.png`)
-are for this README only.
+them, `SD_Card_Template/Logo.png`, `SD_Card_Template/favicon.ico`, the placeholder poster
+(`SD_Card_Template/placeholder.jpg` and its copies, listed in `brand/README.md`) and the
+screen's images in `firmware/JcorpNomadProject/nomad_status_icons.c` (`tools/screen/icongen.py`
+makes those). The product photos in this repo (`NomadCoverMK4v2.png`, `NomadMk4Explode.png`,
+`NomadNewScreen.png`) are for this README only.
 
 ## Travel's name and logo
 

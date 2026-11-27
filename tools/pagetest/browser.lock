@@ -1,0 +1,8 @@
+# tools/pagetest/browser.lock - the browser the page tests run in, for the Playwright that
+# package-lock.json pins: playwright-core 1.63.0 runs headless Chromium from the folder
+# chromium_headless_shell-1243, Chrome for Testing 153.0.8010.12. Playwright's own install
+# doesn't check what it downloads; install-browser.sh checks this size and SHA-256 every time.
+# After a Playwright update, install-browser.sh refuses until this line names the new build.
+# Linux x86-64 (CI's ubuntu-24.04). Checked 2026-11-27 against the download's MD5 from Google.
+# <sha256> <size> <folder under PLAYWRIGHT_BROWSERS_PATH> <browser version> <url>
+a9da028861a0cf789ff25c2fed45f5f1aaf969ed9247835b6a7821a4f7af9d1d 119809080 chromium_headless_shell-1243 153.0.8010.12 https://cdn.playwright.dev/builds/cft/153.0.8010.12/linux64/chrome-headless-shell-linux64.zip

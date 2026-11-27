@@ -20,3 +20,6 @@ dist/
 .DS_Store
 Thumbs.db
 __pycache__/
+
+# tools/pagetest: `npm ci` puts the pinned Playwright here
+node_modules/

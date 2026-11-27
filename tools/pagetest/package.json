@@ -1,0 +1,9 @@
+{
+  "name": "travel-pagetest",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The browser suites' Playwright, pinned: npm ci --ignore-scripts here, then npx playwright install chromium-headless-shell (see .github/workflows/firmware.yml).",
+  "dependencies": {
+    "playwright": "1.63.0"
+  }
+}

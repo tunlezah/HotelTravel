@@ -5,14 +5,12 @@
 //   node tools/setuptest/setup_flow_test.mjs        (prints SKIP without Playwright)
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { pbkdf2Sync } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromiumOrSkip } from '../pagetest/browser.mjs';
 
-const require = createRequire(import.meta.url);
-let chromium;
-try { ({ chromium } = require('playwright')); } catch (e) { console.log('SKIP  setup_flow_test: Playwright is not installed'); process.exit(0); }
+const chromium = chromiumOrSkip('setup_flow_test');
 const hdr = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../firmware/JcorpNomadProject/NomadSetupPage.h'), 'utf8');
 const html = hdr.slice(hdr.indexOf('R"NOMAD(') + 8, hdr.lastIndexOf(')NOMAD"'));
 

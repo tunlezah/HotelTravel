@@ -12,6 +12,9 @@ quietly miss them:
 - the reader pages' own CSP (plan 6.3 §4.3), on each page listed in CSP_PAGES: the policy
   meta comes right after <meta charset>, every inline script's sha256 is in it, there is no
   'unsafe-eval' and no on...= attribute, and the reader script it loads carries the fixes
+- games.html's CSP, which keeps EmulatorJS from fetching cores off cdn.emulatorjs.org: the
+  same placement and hashes, connect-src only 'self' and blob:, and no host or scheme other
+  than blob: and data: anywhere in it (it does allow eval, which EmulatorJS needs)
 """
 import base64
 import hashlib
@@ -86,25 +89,49 @@ CSP_PAGES = {
     "pdf.html": ("assets/nomad-pdf-reader.js", [r"isEvalSupported\s*:\s*false"]),
     "epub.html": ("assets/nomad-epub-reader.js", [r"NomadEpubGuard\.protect\("]),
 }
-for page, (reader, musts) in CSP_PAGES.items():
+def page_policy(page):
+    """The page's source and its CSP, after checking the policy's place, that every inline
+    script is in it by hash, and that there's no on...= attribute (the policy blocks them)."""
     src = open(os.path.join(root, page), encoding="utf-8").read()
     head = src[src.find("<head>") + 6:]
     tags = re.findall(r"<(?!!--)[^>]+>", head[:head.find("</head>")])
-    check(len(tags) >= 2 and re.match(r'<meta charset="utf-8"\s*/?>', tags[0]) is not None,
+    check(len(tags) >= 2 and re.match(r'<meta charset="utf-8"\s*/?>', tags[0], re.I) is not None,
           "%s: <meta charset> must come first in <head>" % page)
     csp = re.match(r'<meta http-equiv="Content-Security-Policy" content="([^"]+)"', tags[1]) if len(tags) > 1 else None
     check(csp is not None, "%s: the CSP <meta> must come right after <meta charset>" % page)
     policy = csp.group(1) if csp else ""
-    check("'unsafe-eval'" not in policy, "%s: the policy must not allow eval" % page)
     for m in re.finditer(r"<script>(.*?)</script>", src, re.S):
         h = "'sha256-" + base64.b64encode(hashlib.sha256(m.group(1).encode("utf-8")).digest()).decode() + "'"
         check(h in policy, "%s: an inline script's hash %s is not in the policy" % (page, h))
     check(re.search(r"<[a-zA-Z][^>]*\son[a-z]+\s*=", src) is None, "%s: no on...= attributes (the policy blocks them)" % page)
+    return src, policy
+
+
+for page, (reader, musts) in CSP_PAGES.items():
+    src, policy = page_policy(page)
+    check("'unsafe-eval'" not in policy, "%s: the policy must not allow eval" % page)
     check(('src="/%s' % reader) in src, "%s must load %s" % (page, reader))
     rsrc = open(os.path.join(root, reader), encoding="utf-8").read()
     for want in musts:
         check(re.search(want, rsrc) is not None, "%s must contain %s" % (reader, want))
     check(re.search(r"innerHTML\s*[+]?=[^;\n]*failMessage", rsrc) is None, "%s: an error message goes into innerHTML" % reader)
+
+# games.html: EmulatorJS fetches a core that isn't on the card from cdn.emulatorjs.org, and the
+# policy is what stops it. So no source in it may name a host (or any scheme but the blob: and
+# data: URLs the page makes itself), and connect-src is the card and those blob: URLs only.
+_, policy = page_policy("games.html")
+directives = {}
+for d in policy.split(";"):
+    words = d.split()
+    if words:
+        directives[words[0]] = words[1:]
+for name, sources in directives.items():
+    for s in sources:
+        check(s in ("'self'", "'none'", "'unsafe-inline'", "'unsafe-eval'", "blob:", "data:") or
+              re.match(r"^'sha256-[A-Za-z0-9+/]+=*'$", s) is not None,
+              "games.html: %s %s names somewhere other than the card" % (name, s))
+check(directives.get("default-src") == ["'self'"], "games.html: default-src must be 'self'")
+check(directives.get("connect-src") == ["'self'", "blob:"], "games.html: connect-src must be 'self' blob: and nothing else")
 
 for f in fails:
     print("FAIL  " + f)
