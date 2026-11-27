@@ -8673,8 +8673,12 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
     json += "\"mediaInFlight\":" + String((int)inFlightMediaResponses) + ",";
     json += "\"mediaSlots\":" + String((int)MEDIA_SLOTS) + ",";
     json += "\"clients\":" + String(getConnectedUserCount()) + ",";
-    json += "\"heapFree\":" + String((unsigned)ESP.getFreeHeap()) + ",";
+    json += "\"heapFree\":" + String((unsigned)ESP.getFreeHeap()) + ",";   // internal RAM free
     json += "\"dmaFree\":" + String((unsigned)streamDmaFree()) + ",";
+    // the largest block each could give at once: a free total can look fine while it is in
+    // pieces too small for a TLS record or a card transfer (only bench builds had these)
+    json += "\"internalLargest\":" + String((unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)) + ",";
+    json += "\"dmaLargest\":" + String((unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA)) + ",";
     // since this start: what was turned away and why, replies given up on, and what the
     // card driver saw (read without its lock: this route must never wait on the card)
     {
