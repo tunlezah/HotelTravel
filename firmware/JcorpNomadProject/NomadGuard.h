@@ -211,26 +211,39 @@ static inline bool isRootEntry(const String &p) {
   return c.length() > 1 && c.indexOf('/', 1) < 0;
 }
 
-// A path a writer may even attempt: no control characters, no backslashes, and no
-// component made only of dots or spaces ("..", ". ."), which SdFat would fold away or
-// treat as navigation.
-static inline bool isCleanWritePath(const String &raw) {
-  const int n = raw.length();
-  if (n == 0) return false;
+// A component made only of dots or spaces ("..", ".", ". ."). SdFat folds one to an empty
+// name and refuses the whole path, but canonicalPath() just drops it, so the rules above
+// would judge "/Files/../config" as "/files/config". A path holding one is never asked
+// about: whatever opens it next (another file system, a future SdFat) may take ".." as
+// "up a folder".
+static inline bool nomadDotsOnlyComponent(const String &p) {
+  const int n = p.length();
   int compStart = 0;
   bool onlyDots = true;
   for (int i = 0; i <= n; ++i) {
-    const char c = (i < n) ? raw.charAt(i) : '/';
-    if (i < n && ((unsigned char)c < 0x20 || c == 0x7f || c == '\\')) return false;
+    const char c = (i < n) ? p.charAt(i) : '/';
     if (c == '/') {
-      if (i > compStart && onlyDots) return false;
+      if (i > compStart && onlyDots) return true;
       compStart = i + 1;
       onlyDots = true;
     } else if (c != '.' && c != ' ') {
       onlyDots = false;
     }
   }
-  return true;
+  return false;
+}
+
+// A path a writer may even attempt: no control characters, no backslashes, and no
+// component made only of dots or spaces ("..", ". ."), which SdFat would fold away or
+// treat as navigation.
+static inline bool isCleanWritePath(const String &raw) {
+  const int n = raw.length();
+  if (n == 0) return false;
+  for (int i = 0; i < n; ++i) {
+    const char c = raw.charAt(i);
+    if ((unsigned char)c < 0x20 || c == 0x7f || c == '\\') return false;
+  }
+  return !nomadDotsOnlyComponent(raw);
 }
 
 // Coarse check for older callers: config, the system dotfiles, and anything that might
@@ -242,23 +255,29 @@ static inline bool isProtectedWritePath(const String &p) {
 // ---------------------------------------------------------------------------------
 // Decisions.
 
+// One form a read path can take: under /config, or holding a dots-only component that
+// would make canonicalPath() answer for a different path than the one opened.
+static inline bool nomadReadFormBlocked(const String &form) {
+  return isConfigPath(form) || nomadDotsOnlyComponent(form);
+}
+
 // A read is refused if any form the value can take on the way to SD_MMC.open() is
-// under /config: as given, decoded again by the sketch's urlDecode() (twice, to be
-// safe), or decoded strictly. Each is cut at the first NUL the way open() will cut it.
-// A value that already holds a control character is refused outright: no file name a
-// page links to has one.
+// under /config or has a component made only of dots or spaces: as given, decoded again
+// by the sketch's urlDecode() (twice, to be safe), or decoded strictly. Each is cut at
+// the first NUL the way open() will cut it. A value that already holds a control
+// character is refused outright: no file name a page links to has one.
 static inline bool nomadReadBlocked(const String &raw) {
   const int n = raw.length();
   for (int i = 0; i < n; ++i)
     if ((unsigned char)raw.charAt(i) < 0x20 || raw.charAt(i) == 0x7f) return true;
-  if (isConfigPath(raw)) return true;
+  if (nomadReadFormBlocked(raw)) return true;
   String sketch = raw, strict = raw;
   for (int round = 0; round < 2; ++round) {
     sketch = nomadSketchDecode(sketch);
     strict = nomadPctDecode(strict, true);
-    if (isConfigPath(nomadUntilNul(sketch)) || isConfigPath(nomadUntilNul(strict))) return true;
+    if (nomadReadFormBlocked(nomadUntilNul(sketch)) || nomadReadFormBlocked(nomadUntilNul(strict))) return true;
   }
-  return isConfigPath(nomadUntilNul(nomadPctDecode(raw, false)));
+  return nomadReadFormBlocked(nomadUntilNul(nomadPctDecode(raw, false)));
 }
 
 enum NomadWriteVerdict : uint8_t {
