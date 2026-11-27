@@ -16,9 +16,12 @@ Stream movies, music, books, and shows anywhere - no internet required.</p>
 </p>
 
 <p align="center">
+  <a href="docs/INSTALL.md"><b>Compile &amp; Install Guide</b></a> &nbsp;|&nbsp;
   <a href="https://nomad.jcorptech.net"><b>Buy a Prebuilt Nomad</b></a> &nbsp;|&nbsp;
   <a href="https://ko-fi.com/jcorptech"><b>Support on Ko-fi</b></a>
 </p>
+
+> **Building or installing Nomad? Start with the [complete compiling and installing guide](docs/INSTALL.md).** It goes step by step through the parts, compiling on Linux, Windows or macOS (or in the Arduino IDE), flashing the board, setting up the microSD card, the first start, updating, and fixing the usual problems.
 
 ## What is Nomad
 
@@ -36,7 +39,7 @@ This project is compact, easy to modify, and includes optional 3D-printable hard
 
 ### Build It Yourself (Recommended)
 
-I strongly recommend building your own Nomad. It's not a very difficult project, if you can follow instructions and plug in a USB drive, you can do it. The parts are cheap, widely available, and the whole build takes under an hour. See Hardware Requirements and Quick Start below. If nothing else please check out the DIY option before purchasing. 
+I strongly recommend building your own Nomad. It's not a very difficult project, if you can follow instructions and plug in a USB drive, you can do it. The parts are cheap, widely available, and the whole build takes under an hour. See Hardware Requirements and Quick Start below, or follow the step-by-step **[compiling and installing guide](docs/INSTALL.md)**. If nothing else please check out the DIY option before purchasing. 
 
 ### Buy a Prebuilt
 
@@ -194,13 +197,15 @@ The key ids are listed here once the owner has made the keys. A Nomad still on t
 
 ## Software Requirements
 
+**Step by step, for every operating system: [docs/INSTALL.md](docs/INSTALL.md).** The summary:
+
 The firmware builds with one script, from a pinned toolchain:
 
 ```bash
 tools/build.sh                     # both boards, into dist/
 ```
 
-`tools/build.sh` downloads arduino-cli 1.5.1, the **esp32 board package 3.3.3** and the exact libraries (`ArduinoJson` 7.3.0, `Async TCP` 3.6.0 by ESP32Async, `LVGL` 8.3.10, `SdFat` 2.3.0), checks every archive against the SHA-256 in `tools/build/toolchain.lock`, and builds both boards (`--board s3-usba` or `--board s3-usbc` for one). It needs Linux (or macOS/Windows with `--docker`), bash, python3 and curl, and keeps its downloads (about 1.5 GB) in `~/.cache/nomad-toolchain`. `tools/flash-nomad.sh` builds with it and flashes a board over USB. ESP Async WebServer 3.12.1 is carried in the firmware (`firmware/JcorpNomadProject/src/AsyncWebServer`), with a limit on how much one request can ask for.
+`tools/build.sh` downloads arduino-cli 1.5.1, the **esp32 board package 3.3.3** and the exact libraries (`ArduinoJson` 7.3.0, `Async TCP` 3.6.0 by ESP32Async, `LVGL` 8.3.10, `SdFat` 2.3.0), checks every archive against the SHA-256 in `tools/build/toolchain.lock`, and builds both boards (`--board s3-usba` or `--board s3-usbc` for one). It needs Linux (or macOS/Windows with `--docker`), bash, python3 and curl, and keeps its toolchain in `~/.cache/nomad-toolchain` (about 1.5 GB to download, about 7 GB once unpacked). `tools/flash-nomad.sh` builds with it and flashes a board over USB. ESP Async WebServer 3.12.1 is carried in the firmware (`firmware/JcorpNomadProject/src/AsyncWebServer`), with a limit on how much one request can ask for.
 
 `tools/build.sh --reproducible` builds the committed source in a way anyone can repeat byte for byte; `--docker` does it in a pinned container. [docs/building-and-verifying.md](docs/building-and-verifying.md) explains how to check that a published build matches this source, how to build without over-the-air updates or with your own signing key, and how to decode a crash.
 
@@ -212,7 +217,9 @@ If you would rather not deal with the library alignment and scary software, use 
 
 ## Quick Start
 
-1. Flash the ESP32-S3 firmware from `/firmware/` (or use the browser flasher above).
+The short version. Every step is explained in detail, with troubleshooting, in the **[compiling and installing guide](docs/INSTALL.md)**.
+
+1. Flash the ESP32-S3 firmware from `/firmware/` (compile it with `tools/build.sh` or the Arduino IDE, see the [guide](docs/INSTALL.md)), or use the browser flasher above.
 2. Copy `/SD_Card_Template/` files onto the card. Any exFAT or FAT32 card works as-is, you only need to format if the card is brand new or broken.
 3. Place media in `/Movies`, `/Shows`, `/Books`, `/Music`, `/Gallery`, `/Files`, `/Games`, `/Cookbook`, `/Workshop`. (ZIMs, Maps and Translate packs get prepped with Nomad Tools, see below.)
 4. Insert the SD card and plug Nomad into a USB port.
