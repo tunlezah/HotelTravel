@@ -2,8 +2,15 @@
 # The card template's page tests (plan 6.3 §7): the link and URL filters, the static checks
 # on every PDF/EPUB entry point, and, where Playwright is installed, the EPUB guard in a real
 # browser against the shipped epub.js. Needs node and python3.
+#
+# The browser suites get Playwright through browser.mjs (`npm ci` in this folder installs the
+# pinned one). Without it each prints SKIP; with NOMAD_REQUIRE_BROWSER=1 (CI) that is a FAIL.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# a suite that loads Playwright itself would SKIP past NOMAD_REQUIRE_BROWSER, so none may
+if grep -lE "require\\(['\"]playwright['\"]\\)|from ['\"]playwright['\"]" "$here"/*_test.mjs "$here"/../setuptest/*.mjs; then
+  echo "FAIL  the suites above load Playwright themselves: use chromiumOrSkip() from browser.mjs"; exit 1
+fi
 node "$here/links_test.mjs"
 [ -e "$here/check_pages.py" ] && python3 -I "$here/check_pages.py"
 [ -e "$here/epub_guard_test.mjs" ] && node "$here/epub_guard_test.mjs"   # says SKIP without Playwright

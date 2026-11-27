@@ -12,15 +12,11 @@
 // Chromium only. Safari (the WebKit tap/swipe risk in the plan) is an on-device check.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromiumOrSkip } from './browser.mjs';
 
-const require = createRequire(import.meta.url);
-let chromium;
-try { ({ chromium } = require('playwright')); } catch (e) {
-  console.log('SKIP  epub_guard_test: Playwright is not installed'); process.exit(0);
-}
+const chromium = chromiumOrSkip('epub_guard_test');
 const tpl = normalize(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'SD_Card_Template'));
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>clean</title>
