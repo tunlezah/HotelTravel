@@ -7,15 +7,19 @@
 //   POST /api/cast/play      body={device, file, title, start, sub, subName, image}
 //   POST /api/cast/control   body={cmd: play|pause|seek|stop|volume|mute|subs, t, level, on}
 //   GET  /api/cast/sub       the cast film's subtitle, as WebVTT (made when the film was cast)
+//   GET  /api/cast/debug     the admin's: what was found and left out, failures, the TV's requests
 // Visitor routes: the front handler already refuses writes from other sites. Off (403) until
-// the admin turns on settings.castEnabled; WiFi Mode only (409).
+// the admin turns on settings.castEnabled; WiFi Mode only (409). /api/cast/status answers 200
+// {"enabled":false} instead, and /api/cast/sub is never 409 (docs/play-on-tv.md, The routes).
 //
 // The rules it keeps (the design rules' exceptions, docs/play-on-tv.md):
 //   - a task only while there is a command or a connection; a connection only while a command
 //     runs or a remote has asked for the status in the last CAST_REMOTE_MS. With Play on TV off,
 //     nothing here runs.
-//   - it connects only to a Chromecast it found, or the admin's saved address, on port 8009 (or
-//     the port the Chromecast announced): a visitor can't point it anywhere else
+//   - it connects only to a Chromecast it found, or the admin's saved address, and only when
+//     nomadcast::deviceCheck allows it (Travel's own subnet, not Travel, not the router, port
+//     8009), asked again just before each connection: neither a visitor nor anything that
+//     answers mDNS can point it anywhere else
 //   - its TLS memory is in PSRAM (castCalloc): the film the TV fetches can't be paused for it
 //   - never a CLOSE (NomadCastCore.h): dropping the connection leaves the film playing
 //   - CORS only for https://www.gstatic.com, only on the film and subtitle being cast
@@ -27,12 +31,15 @@
 #include <memory>
 #include <new>
 #include <deque>
+#include <stdarg.h>
 #include "NomadCastCore.h"
 
 
 static const uint32_t CAST_REMOTE_MS = 20000;      // a remote that asked within this keeps the connection
 static const uint32_t CAST_LIST_MS = 60000;        // a device list older than this is searched again
 static const int CAST_MAX_DEVICES = 8;
+static const int CAST_MAX_ANSWERS = 32;            // mDNS answers looked at in one search
+static const size_t CAST_NAME_MAX = 64;            // bytes of a TV's name kept (mDNS allows 255)
 static const size_t CAST_SUB_MAX = 1024 * 1024;    // a subtitle file bigger than this isn't cast
 static const char *const CAST_ORIGIN = "https://www.gstatic.com";   // where Google's receiver runs
 
@@ -53,6 +60,27 @@ struct CastDevice {
   uint16_t port = nomadcast::CAST_PORT;
   bool saved = false;   // the admin's address
 };
+
+// An mDNS answer the last search left out, and why: a nomadcast::DeviceVerdict, or one of these.
+// Plain bytes, kept in PSRAM beside the list, for /api/cast/debug.
+enum : uint8_t { CAST_SKIP_NO_ADDRESS = 100, CAST_SKIP_GROUP, CAST_SKIP_NO_VIDEO, CAST_SKIP_DUPLICATE, CAST_SKIP_FULL };
+struct CastSkipped {
+  char name[48];
+  uint8_t ip[4];
+  uint16_t port;
+  uint8_t why;
+};
+
+static const char *castSkipText(uint8_t why) {
+  switch (why) {
+    case CAST_SKIP_NO_ADDRESS: return "no address";
+    case CAST_SKIP_GROUP: return "a speaker group";
+    case CAST_SKIP_NO_VIDEO: return "no video out";
+    case CAST_SKIP_DUPLICATE: return "listed already";
+    case CAST_SKIP_FULL: return "the list is full";
+  }
+  return nomadcast::deviceVerdictText((nomadcast::DeviceVerdict)why);
+}
 
 enum CastKind : uint8_t { CAST_DISCOVER, CAST_PLAY, CAST_CONTROL, CAST_REFRESH, CAST_OFF };
 
@@ -81,6 +109,9 @@ struct CastStatus {
   double volume = 1;
   bool volKnown = false, muted = false, hasSubs = false, subsOn = false;
   bool busy = false;      // a command is running
+  // the last error the TV sent for this film (nomadcast::TvError): its type, code and reason
+  String tvErrType, tvErrReason;
+  long tvErrCode = 0;
 };
 
 static SemaphoreHandle_t s_castLock = nullptr;
@@ -89,19 +120,168 @@ static std::deque<CastCmd *> s_castQueue;
 static CastStatus s_cast;
 static CastDevice *s_castDevices = nullptr;   // CAST_MAX_DEVICES of them, in PSRAM, made at the first search
 static int s_castDeviceCount = 0;
+static CastSkipped *s_castSkipped = nullptr;  // CAST_MAX_DEVICES of them, in PSRAM, made with the list
+static int s_castSkippedCount = 0, s_castAnswers = 0;
 static uint32_t s_castListAt = 0;
-static bool s_castScanning = false;
+static volatile bool s_castScanning = false;
 static volatile uint32_t s_castLastPoll = 0;
 static std::shared_ptr<const std::string> s_castVtt;   // the cast film's subtitle, WebVTT
 static bool s_castAllocInstalled = false;
+static volatile uint32_t s_castLockMiss = 0;   // the lock not taken in time, since boot (/api/cast/debug)
 
+// The lock on everything above that the routes and the cast task share. Nothing shared is read
+// or written without it held (s_castScanning, one word, aside): a route on the network task
+// waits at most CAST_LOCK_NET_MS (that task must never wait long) and answers 503 if it didn't
+// get it; the cast task waits CAST_LOCK_TASK_MS and, on a miss, leaves that update out. Every
+// miss is counted and logged.
+static const uint32_t CAST_LOCK_NET_MS = 500, CAST_LOCK_TASK_MS = 2000;
 struct CastLock {
   bool held;
-  CastLock() : held(s_castLock && xSemaphoreTake(s_castLock, pdMS_TO_TICKS(500)) == pdTRUE) {}
+  explicit CastLock(uint32_t waitMs = CAST_LOCK_NET_MS)
+      : held(s_castLock && xSemaphoreTake(s_castLock, pdMS_TO_TICKS(waitMs)) == pdTRUE) {
+    if (!held && s_castLock) {
+      s_castLockMiss = s_castLockMiss + 1;
+      Serial.printf("[Cast] lock not taken in %u ms (%u times since boot)\n", (unsigned)waitMs, (unsigned)s_castLockMiss);
+    }
+  }
   ~CastLock() { if (held) xSemaphoreGive(s_castLock); }
+  CastLock(const CastLock &) = delete;
+  CastLock &operator=(const CastLock &) = delete;
+};
+// the cast task's own updates
+struct CastTaskLock : CastLock {
+  CastTaskLock() : CastLock(CAST_LOCK_TASK_MS) {}
 };
 
 static bool castOn() { return settings.castEnabled && g_staMode && WiFi.status() == WL_CONNECTED; }
+
+// nomadcast::deviceCheck against Travel's WiFi Mode interface as it is now
+static nomadcast::DeviceVerdict castCheckDevice(const IPAddress &ip, uint16_t port) {
+  if (!g_staMode || WiFi.status() != WL_CONNECTED) return nomadcast::DEVICE_NO_NETWORK;
+  const IPAddress self = WiFi.localIP(), mask = WiFi.subnetMask(), gw = WiFi.gatewayIP();
+  uint8_t a[4], s[4], m[4], g[4];
+  for (int i = 0; i < 4; i++) { a[i] = ip[i]; s[i] = self[i]; m[i] = mask[i]; g[i] = gw[i]; }
+  return nomadcast::deviceCheck(a, port, s, m, g);
+}
+
+// At most `max` bytes of s, cut on a character boundary (an mDNS name can be 255 bytes)
+static String castCut(const String &s, size_t max) {
+  if (s.length() <= max) return s;
+  size_t n = max;
+  while (n > 0 && ((uint8_t)s[n] & 0xc0) == 0x80) n--;
+  return s.substring(0, n);
+}
+
+// ---------------------------------------------------------------- what went wrong
+
+// The serial log says why each failure happened; the last few also stay for /api/cast/debug (the
+// admin's), with the start of the receiver's last message. Plain bytes in one PSRAM block, made
+// the first time it is needed and kept (a few KB); its own lock, so the network task never
+// waits on the cast task's for it.
+static const int CAST_DBG_ERRORS = 8, CAST_DBG_REQUESTS = 12;
+struct CastDbgError {
+  uint32_t at;                                  // millis()
+  char text[224];                               // a TLS failure's line, mbedTLS's words included, fits
+  char raw[nomadcast::Session::LAST_IN + 1];    // what the receiver last said, if anything
+};
+// A request the Chromecast made of Travel (castWatch): what a real receiver asked for, and what
+// it was answered, is most of what can go wrong once the TV has the URL.
+struct CastDbgRequest {
+  uint32_t at, from;                            // millis(); its address
+  uint16_t code;                                // what Travel answered (0: not known yet)
+  char method[8];
+  char path[72];                                // the file asked for, or the route
+  char range[40], origin[40], ua[112];
+};
+struct CastDebug {
+  CastDbgError err[CAST_DBG_ERRORS];
+  uint8_t errNext, errCount;
+  uint32_t errTotal;
+  CastDbgRequest req[CAST_DBG_REQUESTS];
+  uint8_t reqNext, reqCount;
+  uint32_t reqTotal;
+  // the last TLS connection: when, how long the handshake took, and how it ended
+  uint32_t tlsAt, tlsMs;
+  int32_t tlsErr;                               // NetworkClientSecure::lastError, 0 when it connected
+  char tlsText[80];
+  bool tlsTried;
+  // what the sessions refused, since boot (nomadcast::Session)
+  uint32_t jsonRefused, framesSkipped, lastSkipped;
+  uint8_t lastRefusal;                          // nomadcast::JsonRefusal
+};
+static CastDebug *s_castDbg = nullptr;
+static SemaphoreHandle_t s_castDbgLock = nullptr;
+
+// The store, made on first use; nullptr without PSRAM (the serial log still has everything).
+// Call with s_castDbgLock held.
+static CastDebug *castDbg() {
+  if (!s_castDbg) s_castDbg = static_cast<CastDebug *>(heap_caps_calloc(1, sizeof(CastDebug), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  return s_castDbg;
+}
+struct CastDbgLock {
+  bool held;
+  explicit CastDbgLock(uint32_t waitMs) : held(s_castDbgLock && xSemaphoreTake(s_castDbgLock, pdMS_TO_TICKS(waitMs)) == pdTRUE) {}
+  ~CastDbgLock() { if (held) xSemaphoreGive(s_castDbgLock); }
+  CastDbgLock(const CastDbgLock &) = delete;
+  CastDbgLock &operator=(const CastDbgLock &) = delete;
+};
+
+// A failure: to the serial log, and into the store. raw: the receiver's last message, or nullptr.
+static void castFail(const char *raw, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void castFail(const char *raw, const char *fmt, ...) {
+  char text[sizeof(CastDbgError::text)];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(text, sizeof(text), fmt, ap);
+  va_end(ap);
+  Serial.printf("[Cast] %s\n", text);
+  if (raw && *raw) Serial.printf("[Cast]   the TV last said: %s\n", raw);
+  CastDbgLock l(200);
+  CastDebug *d = l.held ? castDbg() : nullptr;
+  if (!d) return;
+  CastDbgError &e = d->err[d->errNext];
+  e.at = millis();
+  strlcpy(e.text, text, sizeof(e.text));
+  strlcpy(e.raw, raw ? raw : "", sizeof(e.raw));
+  d->errNext = (uint8_t)((d->errNext + 1) % CAST_DBG_ERRORS);
+  if (d->errCount < CAST_DBG_ERRORS) d->errCount++;
+  d->errTotal++;
+}
+
+static void castDbgTls(uint32_t ms, int32_t err, const char *text) {
+  CastDbgLock l(200);
+  CastDebug *d = l.held ? castDbg() : nullptr;
+  if (!d) return;
+  d->tlsTried = true;
+  d->tlsAt = millis();
+  d->tlsMs = ms;
+  d->tlsErr = err;
+  strlcpy(d->tlsText, text ? text : "", sizeof(d->tlsText));
+}
+
+// The cast task's stack: the least it has had spare, over every run since boot (bytes;
+// UINT32_MAX until it has run), set by the task itself after each command and as it ends
+static const uint32_t CAST_STACK = 12 * 1024;
+static volatile uint32_t s_castStackLeast = UINT32_MAX;
+static void castNoteStack() {
+  const uint32_t spare = (uint32_t)uxTaskGetStackHighWaterMark(nullptr);   // bytes, on this FreeRTOS
+  if (spare < s_castStackLeast) s_castStackLeast = spare;
+}
+
+// The device being cast to (its address as lwIP keeps it), for castWatch; 0: none yet
+static volatile uint32_t s_castDbgTv = 0;
+
+// What the session refused (counted once, when it ends)
+static void castDbgSession(const nomadcast::Session &ses) {
+  if (!ses.refused() && !ses.skipped()) return;
+  CastDbgLock l(200);
+  CastDebug *d = l.held ? castDbg() : nullptr;
+  if (!d) return;
+  d->jsonRefused += ses.refused();
+  if (ses.refused()) d->lastRefusal = (uint8_t)ses.lastRefusal();
+  d->framesSkipped += ses.skipped();
+  if (ses.skipped()) d->lastSkipped = ses.lastSkipped();
+}
 
 // ---------------------------------------------------------------- TLS memory in PSRAM
 
@@ -121,6 +301,13 @@ static void *castCalloc(size_t n, size_t size) {
   return heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 static void castFree(void *p) { heap_caps_free(p); }
+
+// The Cast channel's buffer and the JSON reader's values (NomadCastCore.h's memAlloc): PSRAM
+// only, whoever asks (only the cast task does). With CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL each
+// small std::string and vector would otherwise come from internal RAM first, and a status every
+// 5 s, or a hostile frame of small values, would be paid for by the films. Short of PSRAM the
+// message is dropped and the TV can't be reached (design rule 5: no fallback to internal RAM).
+static void *castPsramAlloc(size_t n) { return heap_caps_malloc(n ? n : 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 
 // ---------------------------------------------------------------- the socket
 
@@ -157,8 +344,10 @@ static String castJsonStr(const String &s) {
   return String(o.c_str());
 }
 
-static void castStatusJson(String &o) {
+// false: the lock wasn't taken in time (the route answers 503, and the remote asks again)
+static bool castStatusJson(String &o) {
   CastLock l;
+  if (!l.held) return false;
   const CastStatus &c = s_cast;
   double t = c.time;
   if (c.state == "playing" && c.at) t += (millis() - c.at) / 1000.0;
@@ -172,7 +361,12 @@ static void castStatusJson(String &o) {
   n.clear(); nomadcast::jsonNum(n, c.duration); o += ",\"duration\":"; o += n.c_str();
   n.clear(); nomadcast::jsonNum(n, c.volume); o += ",\"volume\":"; o += n.c_str();
   o += String(",\"volKnown\":") + (c.volKnown ? "true" : "false") + ",\"muted\":" + (c.muted ? "true" : "false");
-  o += String(",\"hasSubs\":") + (c.hasSubs ? "true" : "false") + ",\"subs\":" + (c.subsOn ? "true" : "false") + "}";
+  o += String(",\"hasSubs\":") + (c.hasSubs ? "true" : "false") + ",\"subs\":" + (c.subsOn ? "true" : "false");
+  // the TV's own error for this film, as it sent it (ERROR, LOAD_FAILED ...): what to look up
+  if (c.tvErrType.length())
+    o += ",\"tvError\":{\"type\":" + castJsonStr(c.tvErrType) + ",\"code\":" + String(c.tvErrCode) + ",\"reason\":" + castJsonStr(c.tvErrReason) + "}";
+  o += "}";
+  return true;
 }
 
 // ---------------------------------------------------------------- the queue and the task
@@ -204,7 +398,7 @@ static bool castEnqueue(CastCmd *c) {
     // internal stack, like the firmware pull: mbedTLS's hardware AES and SHA may DMA from it.
     // Priority 1 on core 1, below the streaming task.
     TaskHandle_t h = nullptr;
-    if (xTaskCreatePinnedToCore(castTaskMain, "CastTask", 12 * 1024, nullptr, 1, &h, 1) != pdPASS) {
+    if (xTaskCreatePinnedToCore(castTaskMain, "CastTask", CAST_STACK, nullptr, 1, &h, 1) != pdPASS) {
       s_castQueue.pop_back();
       delete c;
       return false;
@@ -217,7 +411,7 @@ static bool castEnqueue(CastCmd *c) {
 }
 
 static CastCmd *castTake() {
-  CastLock l;
+  CastTaskLock l;
   if (!l.held || s_castQueue.empty()) return nullptr;
   CastCmd *c = s_castQueue.front();
   s_castQueue.pop_front();
@@ -225,7 +419,8 @@ static CastCmd *castTake() {
 }
 
 static void castSetState(const char *state, const String &error = String()) {
-  CastLock l;
+  CastTaskLock l;
+  if (!l.held) return;
   s_cast.state = state;
   s_cast.error = error;
 }
@@ -237,14 +432,51 @@ static String castFriendly(const std::string &e) {
   return s;
 }
 
+// Every failure before the device has said anything in Cast (no TLS, no answer, or an address
+// the device rule refused) reads the same to the pages: anything on the network can name a
+// "Chromecast", so the status mustn't tell it which addresses answer. The serial log and
+// /api/cast/debug have the reason.
+static String castReach(const String &name) {
+  return "Couldn't reach " + name + ". Is it on the same WiFi as " NOMAD_APP_NAME "?";
+}
+
+// A TV error in words, with its code (nomadcast::tvErrorText)
+static String castTvText(long code) {
+  return String(nomadcast::tvErrorText(code)) + " (TV error " + String(code) + ")";
+}
+
+// What the pages read when a command failed: "couldn't reach" until the device has spoken Cast;
+// then the TV's own error, if it sent one since `seen`; else the session's words.
+static String castFailText(const nomadcast::Session &ses, const String &name, uint32_t seen) {
+  if (!ses.heard()) return castReach(name);
+  if (ses.tvErr.count != seen && ses.tvErr.code) return castTvText(ses.tvErr.code);
+  return castFriendly(ses.error());
+}
+
+// The TV's errors since the last look: logged, and kept with the film for the status
+static uint32_t s_castTvSeen = 0;
+static void castNoteTv(const nomadcast::Session &ses) {
+  if (ses.tvErr.count == s_castTvSeen) return;
+  s_castTvSeen = ses.tvErr.count;
+  const nomadcast::TvError &e = ses.tvErr;
+  castFail(ses.lastIn().c_str(), "the TV sent %s (detailedErrorCode %ld%s%s)", e.type.c_str(), e.code, e.reason.length() ? ", " : "",
+           e.reason.c_str());
+  CastTaskLock l;
+  if (!l.held) return;
+  s_cast.tvErrType = e.type.c_str();
+  s_cast.tvErrCode = e.code;
+  s_cast.tvErrReason = e.reason.c_str();
+}
+
 // What the session heard, into what the pages read.
 static void castPublish(const nomadcast::Session &ses) {
-  CastLock l;
+  CastTaskLock l;
+  if (!l.held) return;
   CastStatus &c = s_cast;
   const nomadcast::ReceiverStatus &rs = ses.rs;
   const nomadcast::MediaStatus &ms = ses.ms;
   if (rs.volKnown) { c.volume = rs.volume; c.muted = rs.muted; c.volKnown = true; }
-  const bool ours = ms.have && (ms.contentId.empty() || c.url.isEmpty() || String(ms.contentId.c_str()) == c.url);
+  const bool ours = ms.have && (ms.contentId.empty() || c.url.isEmpty() || c.url.equals(ms.contentId.c_str()));
   if (!rs.appRunning || !ms.have || !ours) {
     // the player went (stopped on the TV, another app, the TV's own timeout): nothing to remote
     if (c.state != "idle" && c.state != "error" && c.state != "ended") c.state = "idle";
@@ -257,7 +489,10 @@ static void castPublish(const nomadcast::Session &ses) {
   else if (ps == "BUFFERING" || ps == "LOADING") c.state = "buffering";
   else if (ps == "IDLE") {
     if (ms.idleReason == "FINISHED") c.state = "ended";
-    else if (ms.idleReason == "ERROR") { c.state = "error"; c.error = "The TV couldn't play this film (is it H.264 or VP9 video?)"; }
+    else if (ms.idleReason == "ERROR") {
+      c.state = "error";
+      c.error = c.tvErrCode ? castTvText(c.tvErrCode) : String("The TV couldn't play this film (is it H.264 or VP9 video?)");
+    }
     else c.state = "idle";
   }
   c.time = ms.currentTime;
@@ -289,7 +524,8 @@ static bool castLoadSub(const String &path) {
     lower.toLowerCase();
     vtt = std::make_shared<const std::string>(lower.endsWith(".vtt") ? nomadcast::vttAsIs(raw) : nomadcast::srtToVtt(raw));
   }
-  CastLock l;
+  CastTaskLock l;
+  if (!l.held) return false;
   s_castVtt = vtt;
   return true;
 }
@@ -314,28 +550,50 @@ static const char *castContentType(const String &path) {
 }
 
 static void castDiscover() {
-  {
-    CastLock l;
-    s_castScanning = true;
-  }
+  s_castScanning = true;   // one word, read by the list route under the lock: no lock needed to raise it
   CastDevice found[CAST_MAX_DEVICES];
-  int n = 0;
+  CastSkipped skipped[CAST_MAX_DEVICES];
+  int n = 0, k = 0;
   const int got = MDNS.queryService("googlecast", "tcp");   // 3 s
-  for (int i = 0; i < got && n < CAST_MAX_DEVICES; i++) {
+  for (int i = 0; i < got && i < CAST_MAX_ANSWERS; i++) {
     const IPAddress a = MDNS.address(i);
-    if (a == IPAddress()) continue;
-    const String model = MDNS.txt(i, "md");
-    if (model == "Google Cast Group") continue;                       // speaker groups: no picture
-    const String ca = MDNS.txt(i, "ca");
-    if (ca.length() && !(ca.toInt() & 1)) continue;                   // capability bit 0: video out
-    found[n].name = MDNS.txt(i, "fn");
-    if (!found[n].name.length()) found[n].name = model.length() ? model : "Chromecast";
+    // an answer without its SRV record says no port: the Cast port is the only one allowed anyway
+    const uint16_t port = MDNS.port(i) ? MDNS.port(i) : nomadcast::CAST_PORT;
+    const String model = castCut(MDNS.txt(i, "md"), 48);
+    String name = castCut(MDNS.txt(i, "fn"), CAST_NAME_MAX);
+    if (!name.length()) name = model.length() ? model : "Chromecast";
+    uint8_t why = 0;
+    if (a == IPAddress()) why = CAST_SKIP_NO_ADDRESS;
+    else if (model == "Google Cast Group") why = CAST_SKIP_GROUP;                     // speaker groups: no picture
+    else {
+      const String ca = MDNS.txt(i, "ca");
+      if (ca.length() && !(ca.toInt() & 1)) why = CAST_SKIP_NO_VIDEO;               // capability bit 0: video out
+      else why = (uint8_t)castCheckDevice(a, port);                                  // 0: allowed
+    }
+    for (int j = 0; !why && j < n; j++) if (found[j].ip == a) why = CAST_SKIP_DUPLICATE;
+    if (!why && n >= CAST_MAX_DEVICES) why = CAST_SKIP_FULL;
+    if (why) {
+      Serial.printf("[Cast] left out %s at %s:%u: %s\n", name.c_str(), a.toString().c_str(), port, castSkipText(why));
+      if (k < CAST_MAX_DEVICES) {
+        CastSkipped &s = skipped[k++];
+        strlcpy(s.name, name.c_str(), sizeof(s.name));
+        for (int b = 0; b < 4; b++) s.ip[b] = a[b];
+        s.port = port;
+        s.why = why;
+      }
+      continue;
+    }
+    found[n].name = name;
     found[n].model = model;
     found[n].ip = a;
-    found[n].port = MDNS.port(i) ? MDNS.port(i) : nomadcast::CAST_PORT;
+    found[n].port = port;
     n++;
   }
-  CastLock l;
+  CastTaskLock l;
+  if (!l.held) {   // the old list stays; a search can start again
+    s_castScanning = false;
+    return;
+  }
   if (!s_castDevices) {   // kept from here on: nothing in internal RAM until Play on TV is used
     void *mem = heap_caps_malloc(sizeof(CastDevice) * CAST_MAX_DEVICES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (mem) {
@@ -343,29 +601,42 @@ static void castDiscover() {
       for (int i = 0; i < CAST_MAX_DEVICES; i++) new (&s_castDevices[i]) CastDevice();
     }
   }
+  if (!s_castSkipped)
+    s_castSkipped = static_cast<CastSkipped *>(heap_caps_calloc(CAST_MAX_DEVICES, sizeof(CastSkipped), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!s_castDevices) n = 0;
+  if (!s_castSkipped) k = 0;
   for (int i = 0; i < n; i++) s_castDevices[i] = found[i];
+  for (int i = 0; i < k; i++) s_castSkipped[i] = skipped[i];
   s_castDeviceCount = n;
+  s_castSkippedCount = k;
+  s_castAnswers = got;
   s_castListAt = millis();
   s_castScanning = false;
 }
 
-// The devices a visitor may cast to: what the search found, and the admin's saved address.
-static bool castDeviceFor(const String &ipText, CastDevice &out) {
+// The devices a visitor may cast to: what the search found, and the admin's saved address, each
+// only while nomadcast::deviceCheck allows it on the network Travel is on now. 0, or the HTTP
+// code to answer: 404 not on the list, 409 on it but not on this network, 503 busy.
+static int castDeviceFor(const String &ipText, CastDevice &out) {
   IPAddress ip;
-  if (!ip.fromString(ipText)) return false;
-  CastLock l;
-  for (int i = 0; i < s_castDeviceCount; i++)
-    if (s_castDevices[i].ip == ip) { out = s_castDevices[i]; return true; }
+  if (!ip.fromString(ipText)) return 404;
+  bool listed = false;
+  {
+    CastLock l;
+    if (!l.held) return 503;
+    for (int i = 0; i < s_castDeviceCount; i++)
+      if (s_castDevices[i].ip == ip) { out = s_castDevices[i]; listed = true; break; }
+  }
   IPAddress saved;
-  if (settings.castHost.length() && saved.fromString(settings.castHost) && saved == ip) {
+  if (!listed && settings.castHost.length() && saved.fromString(settings.castHost) && saved == ip) {
     out = CastDevice();
     out.ip = ip;
     out.name = "TV at " + settings.castHost;
     out.saved = true;
-    return true;
+    listed = true;
   }
-  return false;
+  if (!listed) return 404;
+  return castCheckDevice(out.ip, out.port) == nomadcast::DEVICE_OK ? 0 : 409;
 }
 
 // The task's work, in a function of its own so its TLS client is destroyed before the task ends.
@@ -377,6 +648,7 @@ static void castWork() {
   uint32_t lastAsk = 0;
 
   auto drop = [&]() {   // hang up: no CLOSE, the film plays on
+    if (ses) castDbgSession(*ses);
     ses.reset();
     if (tls) tls->c.stop();
     tls.reset();
@@ -386,17 +658,43 @@ static void castWork() {
     if (ses && ses->alive() && sesIp == ip && sesPort == port) return true;
     drop();
     if (!castOn()) return false;
+    // the device rule again, against the network as it is now (Travel may have moved networks
+    // since the search, or since the film was cast and the remote came back)
+    const nomadcast::DeviceVerdict v = castCheckDevice(ip, port);
+    if (v != nomadcast::DEVICE_OK) {
+      castFail(nullptr, "not connecting to %s:%u: %s", ip.toString().c_str(), port, nomadcast::deviceVerdictText(v));
+      return false;
+    }
     const uint32_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const uint32_t t0 = millis();
     tls.reset(new CastTls());
     if (!tls->open(ip, port)) {
+      // what to look at: the mbedTLS error (-1: the socket itself, refused or timed out, which
+      // the time tells apart: about 0 s refused, 5 s no answer, 10 s a handshake that stalled),
+      // and whether memory was short (the TLS buffers are PSRAM; the socket is internal)
+      const uint32_t ms = millis() - t0;
+      char e[80] = "";
+      const int err = tls->c.lastError(e, sizeof(e));
+      castDbgTls(ms, err, e);
+      castFail(nullptr, "TLS to %s:%u failed after %u ms: %d %s; errno %d; internal free %u (largest %u), PSRAM free %u (largest %u)",
+               ip.toString().c_str(), port, (unsigned)ms, err, e, errno, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
       drop();
       return false;
     }
-    Serial.printf("[Cast] connected to %s:%u, internal free %u (was %u), PSRAM free %u\n", ip.toString().c_str(), port,
-                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)before,
+    const uint32_t ms = millis() - t0;
+    castDbgTls(ms, 0, "connected");
+    Serial.printf("[Cast] connected to %s:%u in %u ms, internal free %u (was %u), PSRAM free %u\n", ip.toString().c_str(), port,
+                  (unsigned)ms, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)before,
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     ses.reset(new nomadcast::Session(*tls));
-    if (!ses->open()) { drop(); return false; }
+    s_castTvSeen = 0;   // a new session counts its TV errors from 0
+    if (!ses->open()) {
+      castFail(nullptr, "couldn't send to %s: %s", ip.toString().c_str(), ses->error().c_str());
+      drop();
+      return false;
+    }
     sesIp = ip;
     sesPort = port;
     lastAsk = millis();
@@ -409,35 +707,46 @@ static void castWork() {
       std::unique_ptr<CastCmd> c(raw);
       if (c->kind == CAST_OFF) {
         drop();
-        CastLock l;
-        s_cast = CastStatus();
-        s_castVtt.reset();
+        CastTaskLock l;
+        if (l.held) {
+          s_cast = CastStatus();
+          s_castVtt.reset();
+        }
         continue;
       }
       if (c->kind == CAST_DISCOVER) { castDiscover(); continue; }
       if (!castOn()) continue;
-      { CastLock l; s_cast.busy = true; }
+      { CastTaskLock l; if (l.held) s_cast.busy = true; }
       if (c->kind == CAST_PLAY) {
+        bool started;
         {
-          CastLock l;
-          s_cast = CastStatus();
-          s_cast.state = "connecting";
-          s_cast.busy = true;
-          s_cast.deviceName = c->deviceName;
-          s_cast.ip = c->ip;
-          s_cast.port = c->port;
-          s_cast.file = c->file;          // from now on the receiver may read it (nomadCastCors)
-          s_cast.title = c->title;
-          s_cast.sub = c->sub;
-          s_cast.url = castMediaUrl(c->file);
-          s_castVtt.reset();
+          CastTaskLock l;
+          started = l.held;
+          if (started) {
+            s_cast = CastStatus();
+            s_cast.state = "connecting";
+            s_cast.busy = true;
+            s_cast.deviceName = c->deviceName;
+            s_cast.ip = c->ip;
+            s_cast.port = c->port;
+            s_cast.file = c->file;          // from now on the receiver may read it (nomadCastCors)
+            s_cast.title = c->title;
+            s_cast.sub = c->sub;
+            s_cast.url = castMediaUrl(c->file);
+            s_castVtt.reset();
+          }
         }
-        if (!castFileExists(c->file)) {
+        s_castDbgTv = (uint32_t)c->ip;   // its requests to /media from now on are castWatch's
+        if (!started) {
+          // the film couldn't be recorded as the one being cast: not played (the lock miss is logged)
+        } else if (!castFileExists(c->file)) {
+          castFail(nullptr, "%s isn't on the card", c->file.c_str());
           castSetState("error", "That film isn't on the card any more");
         } else if (c->sub.length() && !castLoadSub(c->sub)) {
+          castFail(nullptr, "couldn't read %s (at most %u KB)", c->sub.c_str(), (unsigned)(CAST_SUB_MAX / 1024));
           castSetState("error", "Couldn't read the subtitles");
         } else if (!connect(c->ip, c->port)) {
-          castSetState("error", "Couldn't reach " + c->deviceName + ". Is it on the same WiFi as " NOMAD_APP_NAME "?");
+          castSetState("error", castReach(c->deviceName));
         } else {
           castSetState("loading");
           nomadcast::LoadRequest r;
@@ -454,29 +763,37 @@ static void castWork() {
           }
           r.subOn = c->subOn;
           r.start = c->start;
-          if (ses->load(r)) {
+          const uint32_t seen = ses->tvErr.count, t0 = millis();
+          const bool loaded = ses->load(r);
+          castNoteTv(*ses);
+          if (loaded) {
             castPublish(*ses);
             webLog("Playing on TV: " + c->title + " on " + c->deviceName, "media");
           } else {
-            castSetState("error", castFriendly(ses->error()));
+            castFail(ses->lastIn().c_str(), "playing %s on %s failed after %u ms: %s%s", c->file.c_str(), c->ip.toString().c_str(),
+                     (unsigned)(millis() - t0), ses->error().c_str(), ses->heard() ? "" : " (nothing heard from it)");
+            castSetState("error", castFailText(*ses, c->deviceName, seen));
             if (!ses->alive()) drop();
           }
         }
       } else {
         IPAddress ip;
-        uint16_t port;
+        uint16_t port = 0;
         String name;
         {
-          CastLock l;
-          ip = s_cast.ip;
-          port = s_cast.port;
-          name = s_cast.deviceName;
+          CastTaskLock l;
+          if (l.held) {   // else: as if nothing had been cast, the command is left out
+            ip = s_cast.ip;
+            port = s_cast.port;
+            name = s_cast.deviceName;
+          }
         }
         if (ip == IPAddress()) {
           // nothing cast since Travel started: nothing to control or ask
         } else if (!connect(ip, port)) {
-          castSetState("error", "Couldn't reach " + name);
+          castSetState("error", castReach(name));
         } else {
+          const uint32_t seen = ses->tvErr.count;
           bool ok = true;
           if (c->kind == CAST_REFRESH) ok = ses->mediaStatus();
           else if (c->cmd == "play") ok = ses->command("PLAY");
@@ -488,43 +805,60 @@ static void castWork() {
           else if (c->cmd == "stop") {
             ok = ses->stopApp();
             if (ok) {
-              CastLock l;
-              s_cast.state = "idle";
-              s_cast.hasSubs = s_cast.subsOn = false;
+              CastTaskLock l;
+              if (l.held) {
+                s_cast.state = "idle";
+                s_cast.hasSubs = s_cast.subsOn = false;
+              }
             }
           }
+          castNoteTv(*ses);
           if (ok) {
             if (c->cmd != "stop") castPublish(*ses);
           } else {
-            const String e = castFriendly(ses->error());
-            if (ses->error() == "nothing is playing on the TV") castSetState("idle");
-            else { CastLock l; s_cast.error = e; }
+            const char *what = c->kind == CAST_REFRESH ? "the status" : c->cmd.c_str();
+            if (ses->error() == "nothing is playing on the TV") {
+              castSetState("idle");
+            } else {
+              castFail(ses->lastIn().c_str(), "%s on %s failed: %s", what, ip.toString().c_str(), ses->error().c_str());
+              const String e = castFailText(*ses, name, seen);
+              CastTaskLock l;
+              if (l.held) s_cast.error = e;
+            }
             if (!ses->alive()) drop();
           }
           lastAsk = millis();
         }
       }
-      { CastLock l; s_cast.busy = false; }
+      { CastTaskLock l; if (l.held) s_cast.busy = false; }
+      castNoteStack();
       continue;
     }
 
     // no command: keep the connection while a remote is asking, otherwise hang up and end
     const bool remote = castOn() && millis() - s_castLastPoll < CAST_REMOTE_MS;
     if (ses && remote) {
-      if (!ses->pump(200)) {
+      bool up = ses->pump(200);
+      if (up && millis() - lastAsk > 5000) {
+        lastAsk = millis();
+        if (!ses->mediaStatus()) {
+          if (!ses->alive()) up = false;
+          else castFail(ses->lastIn().c_str(), "the status from %s: %s", sesIp.toString().c_str(), ses->error().c_str());
+        }
+      }
+      castNoteTv(*ses);
+      if (!up) {
+        castFail(ses->lastIn().c_str(), "the connection to %s ended: %s", sesIp.toString().c_str(), ses->error().c_str());
         drop();
       } else {
-        if (millis() - lastAsk > 5000) {
-          lastAsk = millis();
-          if (!ses->mediaStatus() && !ses->alive()) drop();
-        }
-        if (ses) castPublish(*ses);
+        castPublish(*ses);
       }
       continue;
     }
     drop();
+    castNoteStack();
     {
-      CastLock l;
+      CastTaskLock l;
       if (l.held && s_castQueue.empty()) {
         s_castTask = nullptr;   // castEnqueue makes a new task from here on
         return;
@@ -542,11 +876,13 @@ static void castTaskMain(void *) {
 // Play on TV turned off (POST /settings): the connection goes, CORS stops.
 void nomadCastOff() {
   if (!s_castLock) return;
-  bool running;
+  bool running = true;   // can't tell: send the task the word (it also ends on its own once castOn() is false)
   {
     CastLock l;
-    running = s_castTask != nullptr;
-    if (!running) { s_cast = CastStatus(); s_castVtt.reset(); }
+    if (l.held) {
+      running = s_castTask != nullptr;
+      if (!running) { s_cast = CastStatus(); s_castVtt.reset(); }
+    }
   }
   if (running) castEnqueue(new CastCmd{CAST_OFF});
 }
@@ -595,6 +931,47 @@ static void castPreflight(AsyncWebServerRequest *r, AsyncWebServerResponse *res)
   res->addHeader("Vary", "Origin");
 }
 
+// ---------------------------------------------------------------- what the Chromecast asked for
+
+static void castCopyHeader(AsyncWebServerRequest *r, const char *name, char *out, size_t n) {
+  const AsyncWebHeader *h = r->getHeader(name);
+  strlcpy(out, h ? h->value().c_str() : "", n);
+}
+
+// Every request to /media and /api/cast/sub (preflights included) from the device being cast
+// to, or with the receiver's Origin, goes into the ring /api/cast/debug shows, with what Travel
+// answered. On every request while Play on TV is on, so it is a few compares and nothing else
+// for all the others; for the TV's own, a copy of four headers into PSRAM. Never waits: if the
+// store's lock is busy, that one isn't kept. Run as server middleware, around the handler.
+static void castWatch(AsyncWebServerRequest *r, ArMiddlewareNext next) {
+  if (!settings.castEnabled) { next(); return; }
+  const String &url = r->url();
+  if (url != "/media" && url != "/api/cast/sub") { next(); return; }
+  const uint32_t from = r->client() ? (uint32_t)r->client()->remoteIP() : 0;
+  const AsyncWebHeader *origin = r->getHeader("Origin");
+  if (!((from && from == s_castDbgTv) || (origin && origin->value() == CAST_ORIGIN))) { next(); return; }
+  next();
+  if (!s_castDbgLock || xSemaphoreTake(s_castDbgLock, 0) != pdTRUE) return;
+  CastDebug *d = castDbg();
+  if (d) {
+    CastDbgRequest &q = d->req[d->reqNext];
+    q.at = millis();
+    q.from = from;
+    const AsyncWebServerResponse *res = r->getResponse();
+    q.code = res ? (uint16_t)res->code() : 0;
+    strlcpy(q.method, r->methodToString(), sizeof(q.method));
+    const AsyncWebParameter *f = url == "/media" && r->hasParam("file") ? r->getParam("file") : nullptr;
+    strlcpy(q.path, f ? f->value().c_str() : url.c_str(), sizeof(q.path));
+    castCopyHeader(r, "Range", q.range, sizeof(q.range));
+    strlcpy(q.origin, origin ? origin->value().c_str() : "", sizeof(q.origin));
+    castCopyHeader(r, "User-Agent", q.ua, sizeof(q.ua));
+    d->reqNext = (uint8_t)((d->reqNext + 1) % CAST_DBG_REQUESTS);
+    if (d->reqCount < CAST_DBG_REQUESTS) d->reqCount++;
+    d->reqTotal++;
+  }
+  xSemaphoreGive(s_castDbgLock);
+}
+
 // ---------------------------------------------------------------- routes
 
 static void castSendJson(AsyncWebServerRequest *r, int code, const String &body) {
@@ -602,6 +979,11 @@ static void castSendJson(AsyncWebServerRequest *r, int code, const String &body)
   if (!res) { r->send(503); return; }
   res->addHeader("Cache-Control", "no-store");
   r->send(res);
+}
+
+// The lock wasn't taken in time (CastLock): the page asks again
+static void castBusy(AsyncWebServerRequest *r) {
+  castSendJson(r, 503, "{\"error\":\"" NOMAD_APP_NAME " is busy. Try again.\",\"busy\":true}");
 }
 
 // Off, or not in WiFi Mode: an answer, and false.
@@ -630,13 +1012,115 @@ static bool castPathOk(String &p, const char *const *exts) {
   return false;
 }
 
+static String castAgo(uint32_t at) { return String((unsigned long)(millis() - at)); }
+static String castIp(uint32_t a) { return IPAddress(a).toString(); }
+
+// GET /api/cast/debug (the admin's): what to look at when a check on the TV fails. Answers
+// whether Play on TV is on or not; it only reads.
+static void castDebugJson(String &o) {
+  o.reserve(8192);   // over 4 KB: PSRAM, not the internal heap (only appended to from here, never assigned)
+  const bool sta = g_staMode && WiFi.status() == WL_CONNECTED;
+  o += "{\"enabled\":";
+  o += settings.castEnabled ? "true" : "false";
+  o += ",\"wifiMode\":";
+  o += g_staMode ? "true" : "false";
+  o += ",\"network\":";
+  o += sta ? "{\"self\":\"" + WiFi.localIP().toString() + "\",\"mask\":\"" + WiFi.subnetMask().toString() + "\",\"gateway\":\"" +
+                 WiFi.gatewayIP().toString() + "\"}"
+           : String("null");
+  o += ",\"savedAddress\":" + castJsonStr(settings.castHost);
+  if (settings.castHost.length()) {
+    IPAddress saved;
+    o += ",\"savedAddressOk\":";
+    o += saved.fromString(settings.castHost) ? castJsonStr(nomadcast::deviceVerdictText(castCheckDevice(saved, nomadcast::CAST_PORT))) : String("\"not an address\"");
+  }
+  // the task: its stack now (while it runs) and the least it has had spare since boot
+  {
+    CastLock l;
+    const bool running = l.held && s_castTask;
+    o += String(",\"task\":{\"running\":") + (running ? "true" : "false") + ",\"stackSize\":" + String(CAST_STACK);
+    o += ",\"stackFree\":" + (running ? String((unsigned)uxTaskGetStackHighWaterMark(s_castTask)) : String("null"));
+    o += ",\"stackLeastFree\":" + (s_castStackLeast == UINT32_MAX ? String("null") : String((unsigned)s_castStackLeast));
+    o += ",\"lockMisses\":" + String((unsigned)s_castLockMiss) + ",\"queued\":" + String(l.held ? (unsigned)s_castQueue.size() : 0u) + "}";
+    if (l.held) {
+      // the devices the last search found, and what it left out and why
+      o += ",\"discovery\":{\"ageMs\":" + (s_castListAt ? castAgo(s_castListAt) : String("null")) + ",\"scanning\":" +
+           (s_castScanning ? "true" : "false") + ",\"answers\":" + String(s_castAnswers) + ",\"found\":[";
+      for (int i = 0; i < s_castDeviceCount; i++) {
+        const CastDevice &d = s_castDevices[i];
+        o += String(i ? "," : "") + "{\"name\":" + castJsonStr(d.name) + ",\"model\":" + castJsonStr(d.model) + ",\"ip\":\"" +
+             d.ip.toString() + "\",\"port\":" + String(d.port) + "}";
+      }
+      o += "],\"leftOut\":[";
+      for (int i = 0; i < s_castSkippedCount && s_castSkipped; i++) {
+        const CastSkipped &s = s_castSkipped[i];
+        o += String(i ? "," : "") + "{\"name\":" + castJsonStr(String(s.name)) + ",\"ip\":\"" + IPAddress(s.ip[0], s.ip[1], s.ip[2], s.ip[3]).toString() +
+             "\",\"port\":" + String(s.port) + ",\"why\":" + castJsonStr(castSkipText(s.why)) + "}";
+      }
+      o += "]}";
+    }
+  }
+  String st;
+  o += ",\"status\":";
+  o += castStatusJson(st) ? st : String("null");
+  // the last TLS connection, the sessions' refusals, the last failures, the TV's requests
+  {
+    CastDbgLock l(300);
+    const CastDebug *d = l.held ? s_castDbg : nullptr;
+    if (d && d->tlsTried) {
+      o += ",\"tls\":{\"agoMs\":" + castAgo(d->tlsAt) + ",\"ms\":" + String((unsigned)d->tlsMs) + ",\"error\":" + String((int)d->tlsErr) +
+           ",\"text\":" + castJsonStr(String(d->tlsText)) + "}";
+    } else {
+      o += ",\"tls\":null";
+    }
+    if (d) {
+      o += ",\"refused\":{\"json\":" + String((unsigned)d->jsonRefused) + ",\"lastJson\":" +
+           castJsonStr(nomadcast::jsonRefusalText((nomadcast::JsonRefusal)d->lastRefusal)) + ",\"tooLong\":" +
+           String((unsigned)d->framesSkipped) + ",\"lastTooLongBytes\":" + String((unsigned)d->lastSkipped) + "}";
+      o += ",\"errorsTotal\":" + String((unsigned)d->errTotal) + ",\"errors\":[";
+      for (int i = 0; i < d->errCount; i++) {   // newest first
+        const CastDbgError &e = d->err[(d->errNext + CAST_DBG_ERRORS - 1 - i) % CAST_DBG_ERRORS];
+        o += String(i ? "," : "") + "{\"agoMs\":" + castAgo(e.at) + ",\"text\":" + castJsonStr(String(e.text)) + ",\"tvSaid\":" +
+             castJsonStr(String(e.raw)) + "}";
+      }
+      o += "],\"requestsTotal\":" + String((unsigned)d->reqTotal) + ",\"requests\":[";
+      for (int i = 0; i < d->reqCount; i++) {
+        const CastDbgRequest &q = d->req[(d->reqNext + CAST_DBG_REQUESTS - 1 - i) % CAST_DBG_REQUESTS];
+        o += String(i ? "," : "") + "{\"agoMs\":" + castAgo(q.at) + ",\"from\":\"" + castIp(q.from) + "\",\"method\":" +
+             castJsonStr(String(q.method)) + ",\"path\":" + castJsonStr(String(q.path)) + ",\"range\":" + castJsonStr(String(q.range)) +
+             ",\"origin\":" + castJsonStr(String(q.origin)) + ",\"ua\":" + castJsonStr(String(q.ua)) + ",\"code\":" + String(q.code) + "}";
+      }
+      o += "]";
+    } else {
+      o += ",\"errors\":[],\"requests\":[]";
+    }
+  }
+  o += ",\"mem\":{\"internalFree\":" + String((unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) +
+       ",\"internalLargest\":" + String((unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)) +
+       ",\"dmaLargest\":" + String((unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA)) +
+       ",\"psramFree\":" + String((unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) +
+       ",\"psramLargest\":" + String((unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)) + "}}";
+}
+
 static const char *const kCastFilms[] = {".mp4", ".m4v", ".mov", ".mkv", ".webm", nullptr};
 static const char *const kCastSubs[] = {".srt", ".vtt", nullptr};
 static const char *const kCastImages[] = {".jpg", ".jpeg", ".png", ".webp", nullptr};
 
 static void nomadCastRegister(AsyncWebServer &server) {
   if (!s_castLock) s_castLock = xSemaphoreCreateMutex();
+  if (!s_castDbgLock) s_castDbgLock = xSemaphoreCreateMutex();
+  nomadcast::memAlloc = castPsramAlloc;   // before any Session: what it allocates, it frees through castFree
+  nomadcast::memFree = castFree;
   g_nomadPreflightHook = castPreflight;
+  server.addMiddleware(castWatch);   // after the guard's: what it refuses never gets here
+
+  // The admin's, as /api/support: what to read when a check on the TV fails (docs/play-on-tv.md)
+  server.on("/api/cast/debug", HTTP_GET, [](AsyncWebServerRequest *r) {
+    if (!checkAdminAuth(r)) { r->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
+    String o;
+    castDebugJson(o);
+    castSendJson(r, 200, o);
+  });
 
   server.on("/api/cast/status", HTTP_GET, [](AsyncWebServerRequest *r) {
     if (!settings.castEnabled || !g_staMode) {
@@ -652,7 +1136,7 @@ static void nomadCastRegister(AsyncWebServer &server) {
     }
     if (ask) castEnqueue(new CastCmd{CAST_REFRESH});   // a remote is back: join the film again
     String o;
-    castStatusJson(o);
+    if (!castStatusJson(o)) { castBusy(r); return; }
     castSendJson(r, 200, o);
   });
 
@@ -662,7 +1146,8 @@ static void nomadCastRegister(AsyncWebServer &server) {
     String o = "{\"enabled\":true,\"devices\":[";
     {
       CastLock l;
-      search = l.held && !s_castScanning && (!s_castListAt || millis() - s_castListAt > CAST_LIST_MS || r->hasParam("fresh"));
+      if (!l.held) { castBusy(r); return; }
+      search = !s_castScanning && (!s_castListAt || millis() - s_castListAt > CAST_LIST_MS || r->hasParam("fresh"));
       bool savedListed = false;
       int k = 0;
       for (int i = 0; i < s_castDeviceCount; i++) {
@@ -670,12 +1155,15 @@ static void nomadCastRegister(AsyncWebServer &server) {
         if (settings.castHost.length() && d.ip.toString() == settings.castHost) savedListed = true;
         o += String(k++ ? "," : "") + "{\"name\":" + castJsonStr(d.name) + ",\"model\":" + castJsonStr(d.model) + ",\"ip\":\"" + d.ip.toString() + "\"}";
       }
-      if (settings.castHost.length() && !savedListed)
+      // the saved address only while Travel would connect to it (on this network: /api/cast/debug says why not)
+      IPAddress saved;
+      if (settings.castHost.length() && !savedListed && saved.fromString(settings.castHost) &&
+          castCheckDevice(saved, nomadcast::CAST_PORT) == nomadcast::DEVICE_OK)
         o += String(k++ ? "," : "") + "{\"name\":" + castJsonStr("TV at " + settings.castHost) + ",\"model\":\"\",\"ip\":\"" + settings.castHost + "\",\"saved\":true}";
       if (search) s_castScanning = true;
       o += String("],\"scanning\":") + (s_castScanning ? "true" : "false") + "}";
     }
-    if (search && !castEnqueue(new CastCmd{CAST_DISCOVER})) { CastLock l; s_castScanning = false; }
+    if (search && !castEnqueue(new CastCmd{CAST_DISCOVER})) s_castScanning = false;
     castSendJson(r, 200, o);
   });
 
@@ -684,7 +1172,10 @@ static void nomadCastRegister(AsyncWebServer &server) {
     JsonDocument doc;
     if (!castBody(r, doc)) return;
     CastDevice dev;
-    if (!castDeviceFor(doc["device"] | "", dev)) { castSendJson(r, 404, "{\"error\":\"That TV isn't on the list. Search again.\"}"); return; }
+    const int devCode = castDeviceFor(doc["device"] | "", dev);
+    if (devCode == 404) { castSendJson(r, 404, "{\"error\":\"That TV isn't on the list. Search again.\"}"); return; }
+    if (devCode == 503) { castBusy(r); return; }
+    if (devCode) { castSendJson(r, devCode, "{\"error\":\"That TV isn't on " NOMAD_APP_NAME "'s network. Search again.\"}"); return; }
     std::unique_ptr<CastCmd> c(new CastCmd());
     c->kind = CAST_PLAY;
     c->ip = dev.ip;
@@ -719,7 +1210,8 @@ static void nomadCastRegister(AsyncWebServer &server) {
     }
     {
       CastLock l;
-      if (l.held && s_cast.ip == IPAddress()) { castSendJson(r, 409, "{\"error\":\"Nothing is playing on a TV\"}"); return; }
+      if (!l.held) { castBusy(r); return; }
+      if (s_cast.ip == IPAddress()) { castSendJson(r, 409, "{\"error\":\"Nothing is playing on a TV\"}"); return; }
     }
     CastCmd *c = new CastCmd();
     c->kind = CAST_CONTROL;
@@ -741,6 +1233,7 @@ static void nomadCastRegister(AsyncWebServer &server) {
     std::shared_ptr<const std::string> vtt;
     {
       CastLock l;
+      if (!l.held) { castBusy(r); return; }
       vtt = s_castVtt;
     }
     if (!vtt) { castSendJson(r, 404, "{\"error\":\"No subtitles are being cast\"}"); return; }
