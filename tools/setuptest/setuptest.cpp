@@ -127,6 +127,14 @@ int main() {
   }
   T(only(press(6000, true, true), NB_HOTSPOT));                     // WiFi Mode, window open
   T(only(press(2000, false, true), NB_USB));
+  // --- WiFi Mode at boot: how long the join waits (todo-plan.md, B6)
+  T(nomadStaKeepWaiting(0, false, false) && nomadStaKeepWaiting(19999, false, false));
+  T(!nomadStaKeepWaiting(20000, false, false));                     // a restart: 20 s, as before
+  T(nomadStaKeepWaiting(19999, false, true));                       // refused: still the first 20 s
+  T(nomadStaKeepWaiting(20000, true, false) && nomadStaKeepWaiting(89999, true, false));   // plugged in
+  T(!nomadStaKeepWaiting(90000, true, false));                      // the router never came
+  T(!nomadStaKeepWaiting(20000, true, true));                       // wrong password: no long wait
+  T(!nomadStaKeepWaiting(0xFFFFFFFFu, true, false));
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

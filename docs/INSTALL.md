@@ -752,8 +752,10 @@ in the board.
 
 **Optional: WiFi Mode and Play on TV.** To join a network (in a hotel, your travel router)
 instead of running a hotspot: admin panel → **Network** → **WiFi Mode**. It needs the admin
-password. Read the limits in the [README's Quick Start](../README.md#quick-start), step 10,
-first. To cast films to a Chromecast on that network, turn on **Play on TV (Chromecast)** under
+password. Tick **Reconnect on every boot** if Travel should stay on that network: without it,
+unplugging brings the hotspot back. Just plugged in, it waits up to 90 seconds for the network,
+for a router switched on at the same time. Read the limits in the
+[README's Quick Start](../README.md#quick-start), step 10, first. To cast films to a Chromecast on that network, turn on **Play on TV (Chromecast)** under
 **Pages**; [play-on-tv.md](play-on-tv.md) describes the travel-router setup it's made for.
 
 ---

@@ -181,6 +181,7 @@ The short version. Every step is explained in detail, with troubleshooting, in t
     - Anyone on the same network who can capture traffic (anyone with its password, in practice) can copy the admin sign-in while you use it, or answer `traveller.local` in Travel's place. The sign-in itself never sends your password, but a captured one can be guessed at offline, which is why a long admin password matters. Your own travel router is better than a shared network.
     - The network's password and the admin password aren't on the card, so they don't leave with it or show up in USB mode. They are in Travel's own memory, which someone holding Travel and a computer can still read. Older copies of `settings.json` can stay in the card's free space until overwritten: if you've lent the card out, change that WiFi password.
     - A card moved to another unit doesn't take the network with it: that belongs to the device and the place.
+    - Tick **Reconnect on every boot**, or Travel goes back to its hotspot whenever it's unplugged. With it ticked, a Travel that has just been plugged in waits up to 90 seconds for the network to appear, so it can share a power switch with the travel router it joins.
     - WiFi Mode joins a network with a name and password only. It can't get past a hotel network's sign-in page, so in a hotel let a travel router do that, or use the hotspot.
     - Going back to firmware from before this fork's WiFi Mode change finds no admin password on the card; set one again.
 

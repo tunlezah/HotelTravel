@@ -25,7 +25,8 @@ which Travel doesn't have.
                       └── iPhones
 ```
 
-- Travel in **WiFi Mode** on the router; the Chromecast and the phones on the same network (not
+- Travel in **WiFi Mode** on the router, with **Reconnect on every boot** ticked (just plugged in,
+  Travel waits up to 90 seconds for the router's WiFi); the Chromecast and the phones on the same network (not
   the guest network, AP isolation off). Play on TV is off in hotspot mode: a Chromecast needs the
   internet (Google hosts the player it runs), which Travel's hotspot doesn't have.
 - The Chromecast is set up once, on the router's network name, and follows it to every hotel.

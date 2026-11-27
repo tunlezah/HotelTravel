@@ -5608,10 +5608,23 @@ bool startStationMode() {
   WiFi.setAutoReconnect(true); // ride out router reboots without user action
   WiFi.begin(settings.staSSID.c_str(), settings.staPassword.length() ? settings.staPassword.c_str() : NULL);
 
-  const unsigned long JOIN_TIMEOUT_MS = 20000;
+  // Just plugged in with "Reconnect on every boot" ticked, the network may be a travel router
+  // switched on at the same moment: wait for it rather than coming up on the hotspot for the
+  // rest of the day (nomadStaKeepWaiting, NomadSetup.h, host-tested in tools/setuptest).
+  const esp_reset_reason_t rr = esp_reset_reason();
+  const bool justPluggedIn = settings.staPersist && (rr == ESP_RST_POWERON || rr == ESP_RST_BROWNOUT);
   unsigned long start = millis();
-  bool cancelled = false;
-  while (WiFi.status() != WL_CONNECTED && millis() - start < JOIN_TIMEOUT_MS) {
+  bool cancelled = false, saidWaiting = false;
+  for (;;) {
+    const wl_status_t st = WiFi.status();
+    const uint32_t waited = millis() - start;
+    if (st == WL_CONNECTED || !nomadStaKeepWaiting(waited, justPluggedIn, st == WL_CONNECT_FAILED)) break;
+    if (waited >= NOMAD_STA_JOIN_MS && !saidWaiting) {
+      saidWaiting = true;
+      webLogf("info", "WiFi Mode: '%s' not there yet; waiting up to %lus for it (just plugged in)",
+              settings.staSSID.c_str(), (unsigned long)(NOMAD_STA_ROUTER_WAIT_MS / 1000));
+      statusNow(SI_WIFI, ST_WORK, "Waiting for WiFi", settings.staSSID.c_str(), -1, SF_SPIN, "Hold for hotspot");
+    }
     // escape hatch: side button during the wait forces hotspot mode and turns
     // auto-reconnect off. safe to poll here, the USB-mode interrupt on this
     // pin isnt attached until the end of setup()
@@ -5638,7 +5651,7 @@ bool startStationMode() {
     switch (WiFi.status()) {
       case WL_NO_SSID_AVAIL:  g_staFailReason = "network not found"; break;
       case WL_CONNECT_FAILED: g_staFailReason = "join rejected (wrong password?)"; break;
-      default:                g_staFailReason = "no connection within 20s"; break;
+      default:                g_staFailReason = String("no connection within ") + ((millis() - start + 500) / 1000) + "s"; break;
     }
     webLogf("error", "WiFi Mode: could not join '%s' (%s) - falling back to hotspot",
             settings.staSSID.c_str(), g_staFailReason.c_str());

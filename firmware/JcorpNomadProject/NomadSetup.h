@@ -91,3 +91,15 @@ static NomadBtnEvent nomadBtnStep(NomadBtn &b, bool low, uint32_t now, bool staM
   if (resetWindow) return hinted ? NB_CANCEL : NB_NONE;
   return NB_USB;
 }
+
+// ---- WiFi Mode at boot: how long startStationMode() waits to join (todo-plan.md, B6)
+// 20 s. Just after power-on with "Reconnect on every boot" ticked, up to 90 s while the
+// network is missing: Travel powered from a travel router's USB port starts with the router,
+// and the router's WiFi can take longer than 20 s to appear. A network that refused the
+// password still gives up at 20 s. (BOOT ends the wait either way; the caller checks it.)
+static const uint32_t NOMAD_STA_JOIN_MS = 20000;
+static const uint32_t NOMAD_STA_ROUTER_WAIT_MS = 90000;
+static bool nomadStaKeepWaiting(uint32_t waitedMs, bool justPluggedIn, bool refused) {
+  if (waitedMs < NOMAD_STA_JOIN_MS) return true;
+  return justPluggedIn && !refused && waitedMs < NOMAD_STA_ROUTER_WAIT_MS;
+}
