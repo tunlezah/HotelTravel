@@ -1,6 +1,6 @@
-# Building and verifying Nomad's firmware
+# Building and verifying Travel's firmware
 
-Everything that goes into a firmware build is pinned in the repository, so anyone can rebuild a release and get the same bytes. (New to building Nomad? Start with the step-by-step [compiling and installing guide](INSTALL.md).) This page covers:
+Everything that goes into a firmware build is pinned in the repository, so anyone can rebuild a release and get the same bytes. (New to building Travel? Start with the step-by-step [compiling and installing guide](INSTALL.md).) This page covers:
 - building
 - checking that a published build matches this source
 - building without over-the-air updates, or with your own signing key
@@ -20,7 +20,7 @@ The first run downloads arduino-cli, the esp32 core and the libraries (about 1.5
 |---|---|
 | (default) | Builds your working tree, incrementally. It includes your git-ignored `NomadLocal.h` (your own hotspot password), so **never publish one of these**. |
 | `--reproducible` | Builds the committed source (`git archive HEAD`) from scratch. It refuses uncommitted changes and fails unless the output is free of build-machine paths, carries the commit's date, and has a correct build stamp. CI runs this on every push. |
-| `--release` | `--reproducible`, plus: no `--define` or `--no-ota`, a numeric version that matches the `v*` tag, and no placeholder hotspot password in the image. |
+| `--release` | `--reproducible`, plus: no `--define` or `--no-ota`, a numeric version that matches the `v*` tag, and an image that makes each board's own hotspot password (`appw=board` in its build stamp), never one with a password compiled in. |
 | `--docker` | The same, inside `tools/build/Dockerfile` (Debian, pinned by digest). Use it on macOS or Windows, or as a second, independent build. |
 
 The outputs, named `nomad-<version>-<board>…`:
@@ -92,9 +92,9 @@ python3 -I tools/nomadfw.py header --format fw-release --pub me-2026a=$HOME/.nom
 
 ## Releasing an interface update
 
-The web interface (everything in `SD_Card_Template` that Nomad's updater may write: root files
+The web interface (everything in `SD_Card_Template` that Travel's updater may write: root files
 with an extension, `assets/` and `EmulatorJS/`) is released as a signed list, `ui-manifest.txt`,
-next to the files themselves (plan 6.6, decisions D1-D3). Nomad checks the list's signature
+next to the files themselves (plan 6.6, decisions D1-D3). Travel checks the list's signature
 against the keys compiled into its firmware (`NomadReleaseKeys.h`, the same keys as firmware
 updates), then takes each file only if its bytes hash to what the list says.
 
@@ -104,17 +104,17 @@ python3 -I tools/ui-manifest.py build --template SD_Card_Template --channels "ex
     --removed tools/ui-removed.txt --unsigned --copy-files --out dist/ui
 ```
 
-- `--build` must rise with every release (YYYYMMDDNN); Nomad refuses an older build unless the
+- `--build` must rise with every release (YYYYMMDDNN); Travel refuses an older build unless the
   admin ticks "Allow older builds".
 - `--channels` lists the channels the build may be installed from: a release signed for
   `experimental stable` can be promoted without signing it again.
 - `--previous` adds every file the last release had and this one doesn't to the list of files
-  Nomad deletes; `tools/ui-removed.txt` keeps a permanent list of those too.
+  Travel deletes; `tools/ui-removed.txt` keeps a permanent list of those too.
 - `--unsigned` writes `ui-manifest.txt.unsigned`; the owner signs it offline with
   `python3 -I tools/ui-manifest.py sign dist/ui/ui-manifest.txt.unsigned --key KEY.pem
   --trust firmware/JcorpNomadProject/NomadReleaseKeys.h --out dist/ui/ui-manifest.txt`, which
   checks the new signature against the keys the firmware trusts before writing anything.
-- `python3 -I tools/ui-manifest.py check FILE` parses a list exactly as Nomad does and names the
+- `python3 -I tools/ui-manifest.py check FILE` parses a list exactly as Travel does and names the
   key that signed it.
 
 The release scripts (U) put the signed list at `update/v1/<channel>/ui-manifest.txt` on the

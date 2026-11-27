@@ -200,6 +200,7 @@ static bool fwCheckTrailer(const uint8_t imageSha[32]) {
     case FWT_SIZE: fwFail("The file is cut short or padded."); return false;
     case FWT_IMAGE_SHA: fwFail("The firmware doesn't match its own checksum. It was damaged on the way."); return false;
     case FWT_SIG_LEN: fwFail("The firmware isn't signed."); return false;
+    case FWT_PADDING: fwFail("The end of the file was changed after it was signed. Download it again."); return false;
     case FWT_NO_KEY: fwFail(FW_NO_KEY_MSG); return false;
     case FWT_BAD_SIG: fwFail("The signature doesn't check out. This " NOMAD_APP_NAME " only takes firmware signed by " NOMAD_UPDATE_SOURCE "."); return false;
     case FWT_META_LEN:

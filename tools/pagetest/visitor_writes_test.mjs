@@ -10,15 +10,11 @@
 //   node tools/pagetest/visitor_writes_test.mjs        (prints SKIP without Playwright)
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromiumOrSkip } from './browser.mjs';
 
-const require = createRequire(import.meta.url);
-let chromium;
-try { ({ chromium } = require('playwright')); } catch (e) {
-  console.log('SKIP  visitor_writes_test: Playwright is not installed'); process.exit(0);
-}
+const chromium = chromiumOrSkip('visitor_writes_test');
 const tpl = normalize(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'SD_Card_Template'));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
                 '.svg': 'image/svg+xml', '.png': 'image/png' };

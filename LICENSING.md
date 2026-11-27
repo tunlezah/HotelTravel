@@ -9,28 +9,28 @@ Travel is a fork of Jcorp Nomad under its own name. Jcorp Nomad, and so Travel, 
 | Case models (`*.stl`) | CC BY-SA 4.0 |
 | The Jcorp and Jcorp Nomad names, logos and product photos | Not licensed, see [Name and logo](#name-and-logo) |
 | The Travel name and logo (`brand/` and the images made from it) | Not licensed, see [Travel's name and logo](#travels-name-and-logo) |
-| Other people's code and media that ship with Nomad | Their own licenses, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) |
+| Other people's code and media that ship with Travel | Their own licenses, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) |
 
 ---
 
 ## What you can do
 
-- Use Nomad for anything, at home, in a classroom, at work.
+- Use Travel for anything, at home, in a classroom, at work.
 - Build your own, change it, and share your changes.
-- Sell Nomads you built, with or without changes.
+- Sell Travel units you built, with or without changes.
 
 ## What you have to do
 
-The GPL has one main rule: whoever gets Nomad from you gets the same freedoms you got.
+The GPL has one main rule: whoever gets Travel from you gets the same freedoms you got.
 
 - **Keep the notices.** Leave the copyright and license notices in place, and say what you changed.
-- **Share the source when you share the firmware.** If you pass on a Nomad, a card or a firmware
+- **Share the source when you share the firmware.** If you pass on a Travel unit, a card or a firmware
   file, the person getting it also gets the source for exactly that version, under GPL-3.0. If
   you didn't change anything, a link to the matching release here is enough. If you did, it's
   your changed source.
-- **Don't lock it down.** Anyone who owns a Nomad has to be able to put their own build of the
+- **Don't lock it down.** Anyone who owns a Travel unit has to be able to put their own build of the
   firmware on it. Flashing over USB already allows that, so leave it open.
-- **Your changes stay GPL.** Anything built from Nomad's code is GPL-3.0 too. You can't make a
+- **Your changes stay GPL.** Anything built from Travel's code is GPL-3.0 too. You can't make a
   closed version of it.
 
 There's no warranty. See sections 15 and 16 of the license.
@@ -61,10 +61,11 @@ trademarks of Jcorp Tech.
 If you sell units or share a changed version, give it your own name and swap out the logo
 files. In this fork that is the name in `firmware/JcorpNomadProject/NomadBrand.h` and
 `SD_Card_Template/theme-boot.js`, and the logo: its sources in `brand/`, and the files made from
-them, `SD_Card_Template/Logo.png`, `SD_Card_Template/favicon.ico` and the screen's images in
-`firmware/JcorpNomadProject/nomad_status_icons.c` (`tools/screen/icongen.py` makes those). The
-product photos in this repo (`NomadCoverMK4v2.png`, `NomadMk4Explode.png`, `NomadNewScreen.png`)
-are for this README only.
+them, `SD_Card_Template/Logo.png`, `SD_Card_Template/favicon.ico`, the placeholder poster
+(`SD_Card_Template/placeholder.jpg` and its copies, listed in `brand/README.md`) and the
+screen's images in `firmware/JcorpNomadProject/nomad_status_icons.c` (`tools/screen/icongen.py`
+makes those). The product photos in this repo (`NomadCoverMK4v2.png`, `NomadMk4Explode.png`,
+`NomadNewScreen.png`) are for this README only.
 
 ## Travel's name and logo
 
@@ -81,7 +82,7 @@ Not sure if something's OK? Just ask.
 
 The firmware is built with Espressif's ESP-IDF and Arduino-ESP32, which include some
 libraries (WiFi, Bluetooth, the radio) that Espressif only ships as compiled binaries. This
-permission, under section 7 of the license, makes it clear a Nomad firmware can always be shared:
+permission, under section 7 of the license, makes it clear a Travel firmware can always be shared:
 
 > If you modify this Program, or any covered work, by linking or combining it with Espressif's
 > ESP-IDF or Arduino-ESP32 (or a modified version of those), including their binary-only

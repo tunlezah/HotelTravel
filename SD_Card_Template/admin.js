@@ -1876,7 +1876,7 @@ setTimeout(computeLibraryStats, 2500);
 // to the signed sha, and swaps them all in at commit. Device side: NomadUpdate.h; the list is
 // made by tools/ui-manifest.py.
 // the flash page, for firmware too old to say where it is
-const NOMAD_FLASH_PAGE = 'https://tunlezah.github.io/nomad/flash/';
+const NOMAD_FLASH_PAGE = 'https://tunlezah.github.io/travel/flash/';
 const NomadUpdate = {
   el: {},
   env: null,
@@ -2325,7 +2325,7 @@ async function backupDownload() {
     const file = { nomadBackup: 1, saved: new Date().toISOString(), settings, pages: ui, theme: theme || null };
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
-    a.download = 'nomad-settings-' + new Date().toISOString().slice(0, 10) + '.json';
+    a.download = 'travel-settings-' + new Date().toISOString().slice(0, 10) + '.json';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     msg.textContent = 'Saved. Keep it private, it has the hotspot password in it.';
@@ -2433,7 +2433,7 @@ const Support = {
       support, firmware, card, log, settings, pages, usage };
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
-    a.download = `nomad-support-${(support && support.version) || 'x'}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `travel-support-${(support && support.version) || 'x'}-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     if (msg) msg.textContent = 'Saved. It lists your file and network names, only send it to someone you trust.';
@@ -2512,7 +2512,7 @@ const Firmware = {
       if (!d.keys.length) this.flashLink(src, 'Flash page', d.flash);
     } else {
       // firmware from the original project: it takes the original author's updates only
-      src.textContent = "This firmware only takes updates from the original project's site. To get tunlezah/nomad updates, flash it once over USB:";
+      src.textContent = "This firmware only takes updates from the original project's site. To get tunlezah/travel updates, flash it once over USB:";
       this.flashLink(src, 'Flash page', d.flash);
     }
     const wrap = this.el('fw-chan-wrap'), sel = this.el('fw-chan');

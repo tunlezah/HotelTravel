@@ -18,7 +18,7 @@
 #include "src/AsyncWebServer/ESPAsyncWebServer.h"   // vendored 3.12.1 with Nomad's request limits (README there)
 // Needs Async TCP 3.6.0 or newer from the library manager.
 #if !defined(ASYNCTCP_VERSION_NUM) || ASYNCTCP_VERSION_NUM < ASYNCTCP_VERSION_VAL(3, 6, 0)
-#error "Nomad needs Async TCP 3.6.0 or newer. Update it in Arduino IDE: Tools > Manage Libraries."
+#error "Travel needs Async TCP 3.6.0 or newer. Update it in Arduino IDE: Tools > Manage Libraries."
 #endif
 // NomadSD replaces SD_MMC: same pins, SdFat underneath, so exFAT, FAT32 and FAT16 all
 // mount. Included early because StreamHandle below holds a NomadFile64. NomadSD.h hides
@@ -31,6 +31,7 @@
 #endif
 #include "NomadDNS.h"
 #include "NomadGuardWeb.h" // path rules for every request: /config, the interface, guest writes
+#include "NomadLimit.h"    // the size limit every request is held to before its body is read
 #include "NomadReadAhead.h" // aligned card reads for media fills (off unless switched on)
 #include <ESPmDNS.h>
 #include <ArduinoJson.h>
@@ -896,7 +897,14 @@ String encodeIndexName(const String &path);
 #endif
 #ifndef NOMAD_DEFAULT_AP_PASSWORD
 #define NOMAD_DEFAULT_AP_PASSWORD "CHANGEBEFORECOMPILE"
+#define NOMAD_AP_PW_MODE "board"     // each board makes its own (below): what published builds do
 #warning "Hotspot password is still the CHANGEBEFORECOMPILE placeholder: set NOMAD_DEFAULT_AP_PASSWORD (see JcorpNomadProject.ino)"
+#endif
+// The build stamp (NomadSupport.h) says which: "board", each board makes its own password, or
+// "builtin", the password above is compiled in and readable by anyone with the .bin.
+// tools/build.sh --release refuses a "builtin" image, so a personal build is never published.
+#ifndef NOMAD_AP_PW_MODE
+#define NOMAD_AP_PW_MODE "builtin"
 #endif
 static_assert(sizeof(NOMAD_DEFAULT_AP_PASSWORD) - 1 >= 8 && sizeof(NOMAD_DEFAULT_AP_PASSWORD) - 1 <= 63,
               "NOMAD_DEFAULT_AP_PASSWORD must be 8 to 63 characters (the radio refuses anything else)");
@@ -927,6 +935,11 @@ static bool nomadIsOldDefaultSsid(const String &ssid) {
 // a card swap doesn't change it, and shows it on the screen until an admin has seen it.
 #include "NomadSetup.h"
 static const char *const NOMAD_AP_PW_PLACEHOLDER = "CHANGEBEFORECOMPILE";
+static constexpr bool nomadSameText(const char *a, const char *b) {
+  return *a == *b && (*a == '\0' || nomadSameText(a + 1, b + 1));
+}
+static_assert(nomadSameText(NOMAD_DEFAULT_AP_PASSWORD, "CHANGEBEFORECOMPILE") == nomadSameText(NOMAD_AP_PW_MODE, "board"),
+              "NOMAD_DEFAULT_AP_PASSWORD is set to the placeholder itself: leave it undefined instead");
 static bool nomadBuildHasApPassword() { return strcmp(NOMAD_DEFAULT_AP_PASSWORD, NOMAD_AP_PW_PLACEHOLDER) != 0; }
 static uint32_t nomadRnd32() { return esp_random(); }
 static bool g_apPwReplace = false;         // loadSettings: the card's hotspot password is replaced at start-up
@@ -4859,28 +4872,6 @@ public:
   }
 };
 
-// The first handler asked about every request: one that is too big is taken here and answered
-// 413 before its body is read. Upstream's server has no limit on body size, and each parameter
-// is an allocation in internal RAM, so one request could take the memory films need (the
-// carried copy also caps parameters, see src/AsyncWebServer/README.md). Bodies that are
-// streamed to the card (uploads, interface and firmware stages) pass.
-class NomadLimitHandler : public AsyncWebHandler {
-public:
-  bool canHandle(AsyncWebServerRequest *r) const override {
-    if (r->params() > 64) return true;                           // the address line alone
-    const size_t len = r->contentLength();
-    if (!len) return false;
-    if (r->contentType().startsWith("multipart/")) return false; // /upload: streamed to a part file
-    const String &u = r->url();
-    if (u == "/api/update/stage" || u == "/api/firmware/stage") return false;
-    if (u == "/api/update/manifest") return len > 384u * 1024u;   // NOMAD_UI_MANIFEST_MAX, in PSRAM
-    return len > (u == "/save" ? 256u * 1024u : 16u * 1024u);
-  }
-  void handleRequest(AsyncWebServerRequest *r) override {
-    r->send(413, "application/json", "{\"error\":\"Too large\"}");
-  }
-};
-
 void handleDelete(AsyncWebServerRequest *request) {
     if (!request->hasParam("filename", true)) {
     request->send(400, "application/json", "{\"error\":\"Missing 'filename' parameter\"}");
@@ -5596,10 +5587,23 @@ bool startStationMode() {
   WiFi.setAutoReconnect(true); // ride out router reboots without user action
   WiFi.begin(settings.staSSID.c_str(), settings.staPassword.length() ? settings.staPassword.c_str() : NULL);
 
-  const unsigned long JOIN_TIMEOUT_MS = 20000;
+  // Just plugged in with "Reconnect on every boot" ticked, the network may be a travel router
+  // switched on at the same moment: wait for it rather than coming up on the hotspot for the
+  // rest of the day (nomadStaKeepWaiting, NomadSetup.h, host-tested in tools/setuptest).
+  const esp_reset_reason_t rr = esp_reset_reason();
+  const bool justPluggedIn = settings.staPersist && (rr == ESP_RST_POWERON || rr == ESP_RST_BROWNOUT);
   unsigned long start = millis();
-  bool cancelled = false;
-  while (WiFi.status() != WL_CONNECTED && millis() - start < JOIN_TIMEOUT_MS) {
+  bool cancelled = false, saidWaiting = false;
+  for (;;) {
+    const wl_status_t st = WiFi.status();
+    const uint32_t waited = millis() - start;
+    if (st == WL_CONNECTED || !nomadStaKeepWaiting(waited, justPluggedIn, st == WL_CONNECT_FAILED)) break;
+    if (waited >= NOMAD_STA_JOIN_MS && !saidWaiting) {
+      saidWaiting = true;
+      webLogf("info", "WiFi Mode: '%s' not there yet; waiting up to %lus for it (just plugged in)",
+              settings.staSSID.c_str(), (unsigned long)(NOMAD_STA_ROUTER_WAIT_MS / 1000));
+      statusNow(SI_WIFI, ST_WORK, "Waiting for WiFi", settings.staSSID.c_str(), -1, SF_SPIN, "Hold for hotspot");
+    }
     // escape hatch: side button during the wait forces hotspot mode and turns
     // auto-reconnect off. safe to poll here, the USB-mode interrupt on this
     // pin isnt attached until the end of setup()
@@ -5626,7 +5630,7 @@ bool startStationMode() {
     switch (WiFi.status()) {
       case WL_NO_SSID_AVAIL:  g_staFailReason = "network not found"; break;
       case WL_CONNECT_FAILED: g_staFailReason = "join rejected (wrong password?)"; break;
-      default:                g_staFailReason = "no connection within 20s"; break;
+      default:                g_staFailReason = String("no connection within ") + ((millis() - start + 500) / 1000) + "s"; break;
     }
     webLogf("error", "WiFi Mode: could not join '%s' (%s) - falling back to hotspot",
             settings.staSSID.c_str(), g_staFailReason.c_str());
@@ -6760,7 +6764,7 @@ void setup() {
     delay(100);
     nomadFirmwareBoot();   // new firmware proving itself, or the result of going back
     nomadSafeBoot();       // count crash restarts, safe mode at three in a row, read the stored crash
-    Serial.println("=== Booting Nomad (debug) ===");
+    Serial.println("=== Booting " NOMAD_APP_NAME " (debug) ===");
     // Crash Diagnostic, checks what went wrong, and helps me when yall send me logs.
     {
       esp_reset_reason_t rr = esp_reset_reason();
@@ -7096,7 +7100,7 @@ Serial.println("SD Card initialized successfully!");
     dlnaRegisterRoutes(server);
 
     // Set LED mode: solid (0), rainbow (1), etc.
-    server.on("/led/onoff", HTTP_POST, [](AsyncWebServerRequest *request){},
+    server.on("/led/onoff", HTTP_POST, [](AsyncWebServerRequest *request) { nomadAnswerUnanswered(request, "Missing JSON body"); },
       NULL,
       [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
         if (!checkAdminAuth(request)) { request->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
@@ -7120,7 +7124,7 @@ Serial.println("SD Card initialized successfully!");
     });
 
     // /led/color - Set solid color from JSON { color: "#rrggbb" }
-    server.on("/led/color", HTTP_POST, [](AsyncWebServerRequest *request){},
+    server.on("/led/color", HTTP_POST, [](AsyncWebServerRequest *request) { nomadAnswerUnanswered(request, "Missing JSON body"); },
       NULL,
       [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
         if (!checkAdminAuth(request)) { request->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
@@ -7267,9 +7271,11 @@ Serial.println("SD Card initialized successfully!");
     server.on("/api/maps-list", HTTP_GET, handleMapsList);
 
     // Multiplayer (HTTP polling, see the MpRoom store + handlers above for the design notes).
-    server.on("/api/mp/create", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, handleMpCreate);
-    server.on("/api/mp/join", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, handleMpJoin);
-    server.on("/api/mp/move", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, handleMpMove);
+    // each body handler answers; a POST without a JSON body is answered here (NomadGuardWeb.h)
+    auto mpNoBody = [](AsyncWebServerRequest *request) { nomadAnswerUnanswered(request, "Missing JSON body"); };
+    server.on("/api/mp/create", HTTP_POST, mpNoBody, NULL, handleMpCreate);
+    server.on("/api/mp/join", HTTP_POST, mpNoBody, NULL, handleMpJoin);
+    server.on("/api/mp/move", HTTP_POST, mpNoBody, NULL, handleMpMove);
     server.on("/api/mp/state", HTTP_GET, handleMpState);
    // Serve /assets/* with correct MIME types & headers
     server.on("/assets/*", HTTP_GET, [](AsyncWebServerRequest *request){
@@ -7495,8 +7501,9 @@ server.on("/upload-cancel", HTTP_POST, [](AsyncWebServerRequest *request) {
 
 server.on(
   "/upload", HTTP_POST,
-  // the answer is sent from the last chunk, or from whichever chunk refused the upload
-  [](AsyncWebServerRequest *request) {},
+  // the answer is sent from the last chunk, or from whichever chunk refused the upload; a body
+  // with no file part, or one that ends before its file does, is answered here
+  [](AsyncWebServerRequest *request) { nomadAnswerUnanswered(request, "Missing or incomplete file"); },
   [](AsyncWebServerRequest *request, const String &filename, size_t index,
      uint8_t *data, size_t len, bool final) {
     auto it = g_uploads.find(request);
@@ -8673,8 +8680,12 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
     json += "\"mediaInFlight\":" + String((int)inFlightMediaResponses) + ",";
     json += "\"mediaSlots\":" + String((int)MEDIA_SLOTS) + ",";
     json += "\"clients\":" + String(getConnectedUserCount()) + ",";
-    json += "\"heapFree\":" + String((unsigned)ESP.getFreeHeap()) + ",";
+    json += "\"heapFree\":" + String((unsigned)ESP.getFreeHeap()) + ",";   // internal RAM free
     json += "\"dmaFree\":" + String((unsigned)streamDmaFree()) + ",";
+    // the largest block each could give at once: a free total can look fine while it is in
+    // pieces too small for a TLS record or a card transfer (only bench builds had these)
+    json += "\"internalLargest\":" + String((unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)) + ",";
+    json += "\"dmaLargest\":" + String((unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA)) + ",";
     // since this start: what was turned away and why, replies given up on, and what the
     // card driver saw (read without its lock: this route must never wait on the card)
     {

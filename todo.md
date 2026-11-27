@@ -16,7 +16,7 @@ Sections are in rough priority order. Each item names the files involved.
 - over-the-air firmware updates are refused, because `firmware/JcorpNomadProject/NomadReleaseKeys.h`
   is a placeholder with no keys (`NOMAD_FW_KEY_COUNT 0`)
 - interface updates from the admin panel have nothing to install
-- the browser flash page, [tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/), isn't live
+- the browser flash page, [tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/), isn't live
 - the README's "Moving a unit to Travel's updates" has no key ids to compare against
 - the README's status badge says pre-release
 
@@ -24,12 +24,17 @@ No `v*` tag or release exists yet. The full process is in
 [docs/security-fixes/U-update-hosting-on-your-repo.md](docs/security-fixes/U-update-hosting-on-your-repo.md)
 §4.9, and the owner steps in [docs/security-fixes/README.md](docs/security-fixes/README.md).
 
-- [ ] **Decide on the repository's name first.** The update address is compiled into the
-      firmware (`NOMAD_UPDATE_BASE` in `firmware/JcorpNomadProject/NomadUpdateConfig.h`:
-      `https://tunlezah.github.io/nomad/update/v1/`), and so are the flash page and releases
-      links. If the repository is going to be renamed to match "Travel", do it before the first
-      release. Renaming it later needs a release that points at the new address first (U §4.9,
-      "If the repo or Pages goes away").
+- [x] **Decide on the repository's name first.** Done on 2026-11-27: the repository is now
+      `tunlezah/travel`, and the firmware, interface, release tools and docs point at
+      `https://tunlezah.github.io/travel/`. `tools/updatecfg/check.sh` fails if the old name comes
+      back. Renaming it again after the first release needs a release that points at the new
+      address first (U §4.9, "If the repo or Pages goes away").
+- [x] **Release blockers found on 2026-11-27, fixed:** every `--release` build failed on the
+      placeholder-password check (the build stamp now says `appw=board`, and `--release` needs it);
+      the draft release was titled "Nomad"; `publish.sh --channel` published before checking git
+      could commit the channel. See [todo-plan.md](todo-plan.md).
+- [ ] **Make the repository public.** It's private on GitHub Free, where Pages, tag rulesets and
+      environment branch rules aren't available: Settings → General → Danger zone → Change visibility.
 - [ ] Make the signing keys: a primary and an offline backup (`python3 -I tools/nomadfw.py keygen`),
       then write `NomadReleaseKeys.h` with `nomadfw.py header --format fw-release` and commit it.
       Steps: [docs/building-and-verifying.md, "With your own signing key"](docs/building-and-verifying.md#with-your-own-signing-key).
@@ -54,6 +59,9 @@ No `v*` tag or release exists yet. The full process is in
 only run on a PC, against a scripted receiver and a fake Chromecast over real TLS
 ([docs/play-on-tv.md](docs/play-on-tv.md), "Status").
 
+- [x] Before the hardware: discovery held to Travel's subnet and port 8009, the receiver's
+      messages bounded and kept in PSRAM, failures logged, an admin-only `/api/cast/debug`, and a
+      LAN rehearsal kit (`tools/casttest/fake_receiver.py --lan`, `tools/casttest/rehearse.sh`).
 - [ ] Run the seven checks in [docs/play-on-tv.md, "On the device"](docs/play-on-tv.md#on-the-device-the-owners-checks):
       on a travel router with a real Chromecast, from an iPhone and an Android phone.
 - [ ] Once it works, drop "hasn't been tried on a real Chromecast yet" from the README's status
@@ -61,19 +69,22 @@ only run on a PC, against a scripted receiver and a fake Chromecast over real TL
 
 ## 3. Small fixes left by the rename to Travel
 
-- [ ] **`tools/flash-nomad.sh` waits for the wrong hotspot.** Line 79 greps `nmcli` for
+Items 1 to 4 were done on 2026-11-27, along with the other places people saw "Nomad" (the
+firmware's messages, downloads, the tools' help and errors, the card tools' user agent).
+
+- [x] **`tools/flash-nomad.sh` waits for the wrong hotspot.** Line 79 greps `nmcli` for
       `^Nomad$`, but the default hotspot name is now `Travel` (`NOMAD_APP_NAME` in
       `firmware/JcorpNomadProject/NomadBrand.h`). After every successful flash it waits 100
       seconds and reports `AP did not return in 100s`. Match `Travel` (or read the name from
       `NomadBrand.h`), then remove the warning from docs/INSTALL.md section 7.3 and its
       troubleshooting row.
-- [ ] **`tools/card-tools/README.md`, line 382** reads "The Jcorp, Travel and Travel names": a
+- [x] **`tools/card-tools/README.md`, line 382** reads "The Jcorp, Travel and Travel names": a
       search-and-replace slip. It should name Jcorp, Nomad and Travel.
-- [ ] **`LICENSING.md`** still talks about "Nomad" in its general sections ("Use Nomad for
+- [x] **`LICENSING.md`** still talks about "Nomad" in its general sections ("Use Nomad for
       anything", "Sell Nomads you built", "whoever gets Nomad from you", "ship with Nomad").
       Its new "Travel's name and logo" section is right; the rest should say Travel where it
       means this project.
-- [ ] **`THIRD-PARTY-NOTICES.md`** opens with "covers Jcorp Nomad's/My own files" and "ship
+- [x] **`THIRD-PARTY-NOTICES.md`** opens with "covers Jcorp Nomad's/My own files" and "ship
       with Nomad". Say Travel, and drop the "My".
 - [ ] Decide on internal names: the `firmware/JcorpNomadProject/` folder, `tools/flash-nomad.sh`,
       `~/.cache/nomad-toolchain`, the `nomad-<version>-<board>` build outputs, the `Nomad*` files
@@ -87,6 +98,11 @@ only run on a PC, against a scripted receiver and a fake Chromecast over real TL
 repository are the original's (the cover shows "Jcorp_Nomad" on the screen and the original's
 pine tree on the case), and LICENSING.md doesn't license them to other projects.
 
+- [x] Every new card showed Jcorp's "JCORP MEDIA" poster (`placeholder.jpg` and five copies) and
+      its tree (`Files/Logo.png`): replaced with Travel's (`brand/travel-poster.svg`) on 2026-11-27.
+- [ ] **`SD_Card_Template/Files/PlaceholderSong.mp3` is Rick Astley's "Never Gonna Give You Up"**
+      (its ID3 tags), a commercial recording on every new card and in the repository. Replace it
+      with something freely licensed, or delete it.
 - [ ] Photograph a Travel unit, ideally in the hotel setup (router, Travel, Chromecast and TV),
       and take screenshots of the home screen, a section, Play on TV's remote and the admin
       panel. Add them to the README.
@@ -149,7 +165,11 @@ on Travel's build or on real hardware.
 - [ ] **macOS build.** docs/INSTALL.md section 5.3 (Docker, Homebrew bash and coreutils,
       `DOCKER_DEFAULT_PLATFORM` on Apple silicon) is untested. Try it on an Intel Mac and an
       Apple-silicon Mac.
-- [ ] The remaining items in docs/security-fixes/README.md, "Future fixes".
+- [ ] The remaining items in docs/security-fixes/README.md, "Future fixes". On 2026-11-27 the
+      ones to do before the first release were fixed (multipart caps, plain-password login,
+      empty-body routes, `..` reads, the read-ahead copy, trailer padding, the emulator CDN, the
+      browser tests in CI), and the list gained what was found along the way.
+- [ ] **WebKit in CI.** The browser tests run in a pinned Chromium; iPhones use WebKit.
 
 ## 9. Buying, support and other boards
 
@@ -176,6 +196,12 @@ to use it. These are the gaps in that story. They're suggestions to confirm, not
       guest one), getting the router past a hotel's sign-in page, putting Travel in WiFi Mode on
       it, setting up the Chromecast once, and what to do on arrival. Write it (a section in
       docs/INSTALL.md, or its own page) and link it from the README's "Made for hotel rooms".
+- [x] **Plugged in with the router.** WiFi Mode tried for 20 s and then ran the hotspot until
+      unplugged, likely before a router switched on at the same moment had its WiFi up. Just
+      plugged in, with "Reconnect on every boot" ticked, it now waits up to 90 s (2026-11-27).
+      Confirm it with a real router.
+- [ ] **The WiFi Mode popup says "A guest network is still the better choice"** (`admin.html`),
+      but a guest network keeps Travel from the Chromecast. Reword it with the guide.
 - [ ] **Without a router.** Play on TV is off in hotspot mode, because a Chromecast needs the
       internet. WiFi Mode joins a network with a name and password only, so it can't get past a
       hotel network's sign-in page, and hotel networks often keep devices apart. So without a

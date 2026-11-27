@@ -71,7 +71,7 @@ BATCH = 3000                      # blocks cut per pass over the planet build
 EXTRAS = {"essentials": {"index": "index.json", "data": "near.tsv"},
           "addresses": {"index": "index.json", "streets": "streets.tsv", "numbers": "numbers.bin"},
           "trails": {"index": "index.json", "data": "trails.bin"}}
-UA = "nomad-map-packs/1.0 (offline map packs for Jcorp Nomad)"
+UA = "travel-map-packs/1.0 (offline map packs for Travel)"
 # Geofabrik regions made of others: building them too would put the same roads on a card twice
 # shown as a country to open (its parts are the areas); the other composites are left out
 GROUPS = {"us", "united-kingdom"}

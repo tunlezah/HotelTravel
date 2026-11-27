@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1327 2000" width="1327" height="2000">
+  <title>Travel</title>
+  <!-- The placeholder poster: the mark (travel-mark.svg, its path unchanged) in white on Travel
+       Blue (#0878f9), the name above it. 2:3, the size of the poster it replaces. The name is
+       set in Inter Black; another heavy sans changes only the letters' shapes. -->
+  <rect width="1327" height="2000" fill="#0878f9"/>
+  <text x="663.5" y="530" text-anchor="middle" fill="#ffffff" font-family="Inter, 'Inter Display', 'Liberation Sans', Arial, sans-serif"
+        font-weight="900" font-size="200" letter-spacing="24">TRAVEL</text>
+  <g fill="#ffffff" transform="translate(303.5 674) scale(6)">
+    <path fill-rule="evenodd" d="M44 6 h32 a8 8 0 0 1 8 8 v26 h-10 v-24 h-28 v24 h-10 v-26 a8 8 0 0 1 8 -8 z M30 40 h60 a18 18 0 0 1 18 18 v68 a18 18 0 0 1 -18 18 h-60 a18 18 0 0 1 -18 -18 v-68 a18 18 0 0 1 18 -18 z M50 71.5 c0 -4.8 5.2 -7.8 9.4 -5.4 l26.6 15.4 c4.2 2.4 4.2 8.4 0 10.8 l-26.6 15.4 c-4.2 2.4 -9.4 -0.6 -9.4 -5.4 z"/>
+    <circle cx="36" cy="150" r="7"/><circle cx="84" cy="150" r="7"/>
+  </g>
+</svg>

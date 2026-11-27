@@ -2,6 +2,9 @@
 #
 # - host-tests: the PC-side suites (path rules, the firmware's own trailer check against
 #   nomadfw.py, the build script's rules, shellcheck) and a check that no private key is in git.
+#   The browser suites run in headless Chromium: Playwright from tools/pagetest/package-lock.json
+#   (npm ci, integrity-checked), the browser from tools/pagetest/browser.lock (SHA-256-checked),
+#   and NOMAD_REQUIRE_BROWSER=1 makes a suite that can't find them fail rather than SKIP.
 # - build: both boards with tools/build.sh --reproducible (--release on v* tags), from the
 #   pinned toolchain; sizes and SHA-256s in the job summary, the outputs kept as an artifact
 #   on tags and manual runs.
@@ -37,6 +40,8 @@ jobs:
   host-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      NOMAD_REQUIRE_BROWSER: '1'     # a browser suite without Playwright fails (tools/pagetest/browser.mjs)
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
@@ -48,6 +53,18 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tools/requirements-release.txt
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Browser download (checked against tools/pagetest/browser.lock either way)
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+        with:
+          path: ~/.cache/nomad-pagetest
+          key: nomad-pagetest-${{ hashFiles('tools/pagetest/browser.lock') }}
+      - name: Browser for the page tests
+        run: |
+          node --version
+          (cd tools/pagetest && npm ci --ignore-scripts --no-audit --no-fund)
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" bash tools/pagetest/install-browser.sh
+          tools/pagetest/node_modules/.bin/playwright install-deps chromium   # its libraries, from Ubuntu's apt
       - name: Path rules (guardtest)
         run: bash tools/guardtest/run.sh
       - name: Firmware trailer check vs nomadfw.py (fwtest)
@@ -57,12 +74,12 @@ jobs:
       - name: build.sh rules
         run: bash tools/build/test-plan.sh
       - name: shellcheck
-        run: shellcheck -x tools/*.sh tools/build/*.sh tools/*/run.sh tools/updatecfg/*.sh tools/release/*.sh   # -x: follow the shared tools/fwtest/mbedtls.sh
+        run: shellcheck -x tools/*.sh tools/build/*.sh tools/*/run.sh tools/updatecfg/*.sh tools/release/*.sh tools/pagetest/*.sh   # -x: follow the shared tools/fwtest/mbedtls.sh
       - name: Release site and channels (tools/release)
         run: bash tools/release/run.sh
       - name: Suites other workstreams add (each runs once it exists)
         run: |
-          for t in tools/zimtest/run.sh tools/pagetest/run.sh tools/authtest/run.sh tools/uitest/run.sh tools/updatecfg/check.sh tools/card-tools/run.sh tools/casttest/run.sh; do
+          for t in tools/zimtest/run.sh tools/pagetest/run.sh tools/setuptest/run.sh tools/authtest/run.sh tools/uitest/run.sh tools/updatecfg/check.sh tools/card-tools/run.sh tools/casttest/run.sh tools/webtest/run.sh; do
             if [ -e "$t" ]; then echo "== $t"; bash "$t"; fi
           done
       - name: No private key in git
@@ -192,4 +209,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Nomad ${GITHUB_REF_NAME#v}" dist/*
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Travel ${GITHUB_REF_NAME#v}" dist/*

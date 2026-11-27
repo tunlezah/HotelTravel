@@ -8,15 +8,11 @@
 //   node tools/pagetest/zim_app_bridge_test.mjs        (prints SKIP without Playwright)
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromiumOrSkip } from './browser.mjs';
 
-const require = createRequire(import.meta.url);
-let chromium;
-try { ({ chromium } = require('playwright')); } catch (e) {
-  console.log('SKIP  zim_app_bridge_test: Playwright is not installed'); process.exit(0);
-}
+const chromium = chromiumOrSkip('zim_app_bridge_test');
 const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../SD_Card_Template/archive.html'), 'utf8');
 const at = html.indexOf('const shim = `');
 const end = html.indexOf('})();<\\/script>`;', at);

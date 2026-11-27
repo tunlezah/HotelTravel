@@ -26,8 +26,8 @@ cfg="$fw/NomadUpdateConfig.h"
 
 # This fork's addresses. A fork of this fork changes these three lines together with
 # NomadUpdateConfig.h (and the site in tools/release/).
-OWNER_REPO="tunlezah/nomad"
-SITE="https://tunlezah.github.io/nomad/"
+OWNER_REPO="tunlezah/travel"
+SITE="https://tunlezah.github.io/travel/"
 RELEASES="https://github.com/$OWNER_REPO/releases"
 
 release=0
@@ -120,6 +120,18 @@ else
   if [ -z "$ui_hits" ]; then ok "no page or script names upstream's server"
   else while IFS= read -r line; do fail "names upstream's server: ${line:0:140}"; done <<<"$ui_hits"; fi
 fi
+
+echo "== this fork's old name"
+# The repository was renamed from nomad to travel on 2026-11-27. GitHub redirects its git and web
+# addresses, but not its Pages site, so an old address left in the firmware, the interface,
+# the release tools or the docs points at nothing. Only the dated design records in
+# docs/security-fixes/ and the plan in todo-plan.md may still say it.
+old_hits="$(grep -rIn -E 'tunlezah(/|\.github\.io/)nomad\b' "$repo" \
+              --exclude-dir=.git --exclude-dir=.claude --exclude-dir=security-fixes --exclude-dir=node_modules \
+              --exclude-dir=build --exclude-dir=dist --exclude=todo-plan.md \
+              | sed "s|^$repo/||" || true)"
+if [ -z "$old_hits" ]; then ok "nothing names the old repository or its old Pages site"
+else while IFS= read -r line; do fail "names the old repository: ${line:0:140}"; done <<<"$old_hits"; fi
 
 echo "== card tools: map packs"
 mp="$repo/tools/card-tools/map_packs.py"

@@ -2,7 +2,7 @@
 
 # <div align="center">Travel</div>
 
-> **Travel is [tunlezah/nomad](https://github.com/tunlezah/nomad), a fork of [Jcorp Nomad](https://github.com/Jstudner/jcorp-nomad) by Jcorp Tech, going in a different direction: Jcorp Nomad is built for camping, Travel is built for hotel rooms.** It's GPL-3.0 like the original. The "Jcorp" and "Nomad" names and logos belong to Jcorp Tech; Travel's name and logo are this fork's ([LICENSING.md](LICENSING.md)).
+> **Travel ([tunlezah/travel](https://github.com/tunlezah/travel)) is a fork of [Jcorp Nomad](https://github.com/Jstudner/jcorp-nomad) by Jcorp Tech, going in a different direction: Jcorp Nomad is built for camping, Travel is built for hotel rooms.** It's GPL-3.0 like the original. The "Jcorp" and "Nomad" names and logos belong to Jcorp Tech; Travel's name and logo are this fork's ([LICENSING.md](LICENSING.md)).
 
 <p align="center"><b>A portable, offline media server on an ESP32-S3, the size of a USB stick.</b><br>
 Pack it with your charger, and your own films, shows, music and books play on the phones, tablets and laptops you brought, and on the hotel TV through a Chromecast.</p>
@@ -134,7 +134,7 @@ You also need:
 
 **Build it yourself.** Until Travel's first release, this is the way. The [compiling and installing guide](docs/INSTALL.md) covers Linux, Windows (WSL2), macOS (Docker) and the Arduino IDE, then flashing, the card and the first start.
 
-**Flash it from your browser** (from the first release). Travel's flash page, **[tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/)**, goes live with the first release. It needs Chrome or Edge on a computer, or Chrome on Android, and writes Travel's firmware for either board in under a minute. It can't format a card (a web page has no access to drives), but you usually don't need to: exFAT, FAT32 and FAT16 cards all mount as they come.
+**Flash it from your browser** (from the first release). Travel's flash page, **[tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/)**, goes live with the first release. It needs Chrome or Edge on a computer, or Chrome on Android, and writes Travel's firmware for either board in under a minute. It can't format a card (a web page has no access to drives), but you usually don't need to: exFAT, FAT32 and FAT16 cards all mount as they come.
 
 ## Moving a unit to Travel's updates
 
@@ -142,7 +142,7 @@ A unit running firmware from anywhere else only accepts updates signed by that f
 
 1. Flash Travel over USB, from the flash page (once it's live) or your own build ([guide, section 7](docs/INSTALL.md#7-flash-the-firmware-onto-the-board)). The admin panel's "Flash mode" button puts the board into download mode.
 2. Keep the settings: on the flash page leave **"Erase device"** unticked; with your own build, use the normal (not the fresh-install) flash. That keeps the unit's own settings and the card as they are. A card still on an older default hotspot name becomes "Travel"; any other name is kept.
-3. Check: admin panel, Firmware says "Updates from tunlezah/nomad on GitHub. Accepts firmware signed with ..." and a key id. Compare that id with the one on the flash page and in this repository's release notes.
+3. Check: admin panel, Firmware says "Updates from tunlezah/travel on GitHub. Accepts firmware signed with ..." and a key id. Compare that id with the one on the flash page and in this repository's release notes.
 
 The key ids will be listed here once the keys are made ([todo.md](todo.md)).
 
@@ -181,6 +181,7 @@ The short version. Every step is explained in detail, with troubleshooting, in t
     - Anyone on the same network who can capture traffic (anyone with its password, in practice) can copy the admin sign-in while you use it, or answer `traveller.local` in Travel's place. The sign-in itself never sends your password, but a captured one can be guessed at offline, which is why a long admin password matters. Your own travel router is better than a shared network.
     - The network's password and the admin password aren't on the card, so they don't leave with it or show up in USB mode. They are in Travel's own memory, which someone holding Travel and a computer can still read. Older copies of `settings.json` can stay in the card's free space until overwritten: if you've lent the card out, change that WiFi password.
     - A card moved to another unit doesn't take the network with it: that belongs to the device and the place.
+    - Tick **Reconnect on every boot**, or Travel goes back to its hotspot whenever it's unplugged. With it ticked, a Travel that has just been plugged in waits up to 90 seconds for the network to appear, so it can share a power switch with the travel router it joins.
     - WiFi Mode joins a network with a name and password only. It can't get past a hotel network's sign-in page, so in a hotel let a travel router do that, or use the hotspot.
     - Going back to firmware from before this fork's WiFi Mode change finds no admin password on the card; set one again.
 

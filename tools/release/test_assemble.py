@@ -142,7 +142,7 @@ class Fixture(unittest.TestCase):
                 f.write(b)
         meta = {"tagName": tag, "isDraft": draft, "isPrerelease": False, "createdAt": "2026-11-26T09:00:00Z",
                 "publishedAt": None if draft else "2026-11-26T10:00:00Z",
-                "url": "https://github.com/tunlezah/nomad/releases/tag/" + tag}
+                "url": "https://github.com/tunlezah/travel/releases/tag/" + tag}
         with open(os.path.join(d, "release.json"), "w") as f:
             json.dump(meta, f)
         return d
@@ -294,7 +294,7 @@ class Refusals(Fixture):
             data[-512 + 46 + 60] ^= 1                   # inside the signature
         d = self.make_release("v5.0.1")
         self.patch(d, A.asset("nomadfw", "5.0.1", "s3-usba"), flip)
-        self.refused(self.channels("v5.0.1"), "fails Nomad's check")
+        self.refused(self.channels("v5.0.1"), "fails Travel's check")
 
     def test_wrong_board(self):
         self.make_release("v5.0.1", meta_board={"s3-usba": "s3-usbc"})

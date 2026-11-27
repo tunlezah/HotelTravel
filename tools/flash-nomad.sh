@@ -15,6 +15,12 @@
 # by itself. --before default-reset enters the bootloader fine. If the port is
 # ever wedged, /flash-mode on the running device does the same through
 # usb_persist_restart(RESTART_BOOTLOADER).
+#
+# After flashing it waits up to 100 s for the hotspot, with NetworkManager. The name it waits
+# for is the build's default: NOMAD_DEFAULT_AP_SSID if your NomadLocal.h sets one, otherwise
+# NOMAD_APP_NAME from NomadBrand.h. A card whose hotspot has its own name needs
+# NOMAD_AP_SSID="that name"; NOMAD_AP_SSID= (empty) skips the wait. IFACE=wlan1 picks the
+# WiFi interface.
 set -euo pipefail
 
 USBC=0
@@ -72,13 +78,34 @@ echo "==> flash $PORT"
   0xe000  "$DIST/boot_app0.bin" \
   0x10000 "$APP"
 
-echo "==> waiting for the AP (no replug needed)"
+# the string a plain `#define NAME "value"` gives NAME in FILE, or nothing
+c_define() {
+  [ -f "$2" ] || return 0
+  sed -n "s/^[[:space:]]*#[[:space:]]*define[[:space:]]\{1,\}$1[[:space:]]\{1,\}\"\([^\"]*\)\".*/\1/p" "$2" | head -n 1
+}
+if [ -z "${NOMAD_AP_SSID+set}" ]; then
+  NOMAD_AP_SSID="$(c_define NOMAD_DEFAULT_AP_SSID "$SKETCH/NomadLocal.h")"
+  [ -n "$NOMAD_AP_SSID" ] || NOMAD_AP_SSID="$(c_define NOMAD_APP_NAME "$SKETCH/NomadBrand.h")"
+  [ -n "$NOMAD_AP_SSID" ] || { echo "!! no NOMAD_APP_NAME in $SKETCH/NomadBrand.h: set NOMAD_AP_SSID" >&2; exit 1; }
+fi
+if [ -z "$NOMAD_AP_SSID" ]; then
+  echo "==> flashed; not waiting for the hotspot (NOMAD_AP_SSID is empty)"; exit 0
+fi
+if ! command -v nmcli >/dev/null 2>&1 || ! nmcli -t -f TYPE device 2>/dev/null | grep -qx wifi; then
+  echo "==> flashed; no NetworkManager WiFi here to watch for '$NOMAD_AP_SSID': check the board's screen"; exit 0
+fi
+
+echo "==> waiting for the hotspot '$NOMAD_AP_SSID' (no replug needed)"
 for i in $(seq 1 20); do
   sleep 5
-  if nmcli -t -f SSID device wifi list ${IFACE:+ifname "$IFACE"} --rescan yes 2>/dev/null \
-       | grep -q '^Nomad$'; then
+  if nmcli -e no -t -f SSID device wifi list ${IFACE:+ifname "$IFACE"} --rescan yes 2>/dev/null \
+       | grep -qxF -- "$NOMAD_AP_SSID"; then
     echo "    up after $((i*5))s"; exit 0
   fi
 done
-echo "!! AP did not return in 100s - check the board" >&2
-exit 1
+# The flash itself worked (esptool checked every write), so this is a warning, not a failure:
+# a unit in WiFi Mode, or one whose card names its hotspot, never shows NOMAD_AP_SSID here
+echo "!! flashed, but no hotspot '$NOMAD_AP_SSID' in 100s: check the board's screen." >&2
+echo "   A unit in WiFi Mode doesn't start its hotspot. If the card gives the hotspot its own name," >&2
+echo "   run with NOMAD_AP_SSID=\"that name\", or NOMAD_AP_SSID= to skip this wait." >&2
+exit 0

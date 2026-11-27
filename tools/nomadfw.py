@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""nomadfw.py - make keys, write key headers, and pack, sign and verify Nomad .nomadfw files.
+"""nomadfw.py - make keys, write key headers, and pack, sign and verify Travel's .nomadfw files.
 
 A .nomadfw file is the firmware image exactly as arduino-cli builds it, then a 512-byte trailer
 that firmware/JcorpNomadProject/NomadFwTrailer.h checks before Nomad takes an update over the air:
@@ -8,7 +8,9 @@ that firmware/JcorpNomadProject/NomadFwTrailer.h checks before Nomad takes an up
     | signature length (u16 LE) | ECDSA P-256 signature (DER) | zero padding to 512 bytes
 
 The signature is ECDSA-P256-SHA256 over everything before the signature length, so it covers
-the image hash and the meta ({"board","version","channel"}). This tool writes byte-for-byte the
+the image hash and the meta ({"board","version","channel"}). The padding isn't signed, so both
+this tool and the firmware require it to be zeros: one signed firmware is then exactly one file,
+with one SHA-256. This tool writes byte-for-byte the
 same layout upstream's packer does, and its verifier mirrors the firmware's checks code for
 code; tools/fwtest runs both on the same files.
 
@@ -19,7 +21,7 @@ Commands (run with python3 -I; `python3 -I tools/nomadfw.py <command> -h` for ea
     info       what an app image says about itself (build stamp, size, ELF hash, IDF)
     pack       wrap an app image into a .nomadfw, signed, or .unsigned for signing later
     sign       sign a .nomadfw.unsigned
-    verify     check .nomadfw files the way Nomad does, plus the PC-side checks
+    verify     check .nomadfw files the way Travel does, plus the PC-side checks
     sign-blob  ECDSA-P256-SHA256 over any file's bytes (for interface manifests)
 
 Exit codes: 0 ok, 1 usage, 2 a check failed, 3 the signer failed.
@@ -51,7 +53,8 @@ CHANNEL_RE = re.compile(r"^[a-z0-9-]{1,23}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 # the build stamp NomadSupport.h compiles in; tools/build.sh writes the commit
 STAMP = re.compile(rb"NOMADBUILD1;board=([a-z0-9-]{1,23});version=([0-9]+(?:\.[0-9]+){1,3});"
-                   rb"channel=([a-z0-9-]{1,23});commit=([0-9a-f]{12}(?:-dirty)?|unknown);\x00")
+                   rb"channel=([a-z0-9-]{1,23});commit=([0-9a-f]{12}(?:-dirty)?|unknown);"
+                   rb"(?:appw=(board|builtin);)?\x00")   # appw: absent before 2026-11-27
 # every key is a P-256 public key as SubjectPublicKeyInfo DER: this fixed prefix, then 04|X|Y
 SPKI_P256_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
 SPKI_LEN = 91
@@ -61,7 +64,8 @@ PASSPHRASE_ENV = "NOMAD_KEY_PASSPHRASE"
 MIN_PASSPHRASE = 16
 
 # the firmware's result codes, in NomadFwTrailer.h's order
-CODES = ("ok", "not_ours", "size", "image_sha", "meta_len", "sig_len", "no_key", "bad_sig", "meta_json")
+CODES = ("ok", "not_ours", "size", "image_sha", "meta_len", "sig_len", "no_key", "bad_sig", "meta_json",
+         "padding")
 
 
 class ToolError(Exception):
@@ -92,7 +96,7 @@ def slurp(path, text=False):
 # ---------------------------------------------------------------- keys
 
 def key_id(der):
-    """A key's short id: the first 8 bytes of SHA-256 over its DER, in hex (what Nomad shows)."""
+    """A key's short id: the first 8 bytes of SHA-256 over its DER, in hex (what Travel shows)."""
     return hashlib.sha256(der).hexdigest()[:16]
 
 
@@ -147,7 +151,7 @@ def header_keys(text, where="header"):
             return []
         stem = os.path.splitext(os.path.basename(where))[0] or "key"
         return [(stem, check_spki(arrays["NOMAD_FW_PUBKEY"], where))]
-    raise ToolError("%s has no Nomad key list" % where)
+    raise ToolError("%s has no Travel key list" % where)
 
 
 def load_pub_file(path):
@@ -404,7 +408,7 @@ def image_info(img):
         info["elfSha256"] = img[d + 144:d + 176].hex()     # offset 0xb0 in the image
     stamps = STAMP.findall(img)
     info["stamps"] = [{"board": s[0].decode(), "version": s[1].decode(), "channel": s[2].decode(),
-                       "commit": s[3].decode()} for s in stamps]
+                       "commit": s[3].decode(), "appw": s[4].decode() or None} for s in stamps]
     return info
 
 
@@ -439,7 +443,7 @@ def check_image(img, board=None, version=None):
     if board not in BOARDS:
         raise ToolError("unknown board %r (expected one of %s)" % (board, ", ".join(BOARDS)))
     if not VERSION_RE.match(version):
-        raise ToolError("version %r isn't numeric (1-4 numbers: Nomad compares them as numbers)" % version)
+        raise ToolError("version %r isn't numeric (1-4 numbers: Travel compares them as numbers)" % version)
     return board, version, chan
 
 
@@ -505,6 +509,8 @@ def parse_trailer(t, total, image_sha, keys):
     sig_len = struct.unpack_from("<H", t, sig_at)[0]
     if sig_len == 0 or sig_at + 2 + sig_len > TRAILER:
         return "sig_len", None, -1
+    if any(t[sig_at + 2 + sig_len:]):              # unsigned bytes: zeros, or the file was changed
+        return "padding", None, -1
     if not keys:
         return "no_key", None, -1
     signer = -1
@@ -641,7 +647,8 @@ def cmd_info(a):
     if not i["stamps"]:
         print("stamp     none (built before the build stamp, or not by this repo)")
     for s in i["stamps"]:
-        print("stamp     board=%(board)s version=%(version)s channel=%(channel)s commit=%(commit)s" % s)
+        print("stamp     board=%(board)s version=%(version)s channel=%(channel)s commit=%(commit)s" % s
+              + (" appw=%s" % s["appw"] if s["appw"] else ""))
     return 0
 
 

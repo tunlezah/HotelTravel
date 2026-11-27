@@ -1,5 +1,10 @@
 # Nomad security fix plan
 
+> **2026-11-27:** the repository was renamed to `tunlezah/travel` before any release. Read
+> `tunlezah/nomad` here as `tunlezah/travel`, and `https://tunlezah.github.io/nomad/` as
+> `https://tunlezah.github.io/travel/`. The live values are in `NomadUpdateConfig.h` and
+> `tools/updatecfg/check.sh`.
+
 This pack turns the security and reliability review of Jcorp Nomad (this fork, `tunlezah/nomad`, reviewed 2026-11-25) into work a coding agent can implement. It covers the seven "Before you use it" steps from section 6 of that review, plus moving all updates to this repo and the owner's UI redesign spec (R). Each step becomes a code fix, so the device is safe without the owner having to remember the advice. Everything else the review found is listed under [Future fixes](#future-fixes).
 
 **Status (2026-11-26): Phases 0 to 5 implemented** (Phase 4's code; the owner's keys and first release are still to come; Phase 5, then the owner's name and logo: **Travel**, with `traveller` as the name on the network because `.travel` is an internet TLD; see the README and `brand/`). Both boards compile with the pinned toolchain after every commit. Nothing has run on a device yet: each workstream's §7 on-device script is still the acceptance gate.
@@ -273,7 +278,7 @@ Notes on decision 6, for whoever implements 6.1:
   - The build warns while the value is still the placeholder, and fails if it isn't 8–63 characters.
   - A card still holding the old published default `"password"` uses the compile-time value instead. That change is in memory only; the next settings save writes it.
 - **Unchanged parts of 6.1:** no "everyone is admin", the screen setup code, BOOT recovery, refusing published passwords and the admin password minimum. Implement 6.1 §4.1's per-board generated password as the **fallback used whenever `NOMAD_DEFAULT_AP_PASSWORD` is still the placeholder**, and keep the owner's compile-time value winning over it (R-Q4). The placeholder itself must then never reach the radio: treat it like the old published `"password"`.
-- **Until 6.1 §4.1 lands, don't publish builds.** A build made from the public source runs the hotspot with `CHANGEBEFORECOMPILE`, which is as public as `password` was. 6.7's release check and U's `publish.sh` refuse to publish an image that contains the placeholder string unless the firmware reports per-board generation (for example, a `pwgen` flag in 6.7's build stamp).
+- **Done (2026-11-27):** 6.1 §4.1 has landed, and the build stamp carries `appw=board` (each board makes its own password) or `appw=builtin` (compiled in). `tools/build.sh --release` needs `board`, so a published build never carries anyone's password; the old check for the placeholder text failed every release, because the firmware keeps that text to compare against. The original note: **Until 6.1 §4.1 lands, don't publish builds.** A build made from the public source runs the hotspot with `CHANGEBEFORECOMPILE`, which is as public as `password` was. 6.7's release check and U's `publish.sh` refuse to publish an image that contains the placeholder string unless the firmware reports per-board generation (for example, a `pwgen` flag in 6.7's build stamp).
 - **Caveat:** a compiled-in password is plain text in the `.bin`/`.nomadfw`. Anyone who downloads a build that contains it can read it. A personal build carrying the owner's real password must not be the one published on the U Pages site; and a published build that differs from the public source fails 6.7's "rebuild the tag and compare" check.
 
 ## R: how the UI redesign fits the pack
@@ -307,19 +312,19 @@ The owner's spec is in [R-ui-redesign-spec.md](R-ui-redesign-spec.md), unchanged
 Everything the review found that is not one of the section-6 steps, plus everything the workstreams deliberately left out. Grouped by kind, with the most worthwhile first in each group. The source is in brackets: R = the review, or a workstream ID.
 
 ### Recommended next, small and high value
-- **Cap multipart request bodies.** `NomadLimitHandler` skips every `multipart/*` body (`JcorpNomadProject.ino:4619`). The bundled web library then grows non-file fields and part headers into Strings without limit (`src/AsyncWebServer/WebRequest.cpp:812, 854`), so one guest request can exhaust memory. Fix: apply the size limit to multipart requests except on `/upload`, and cap `_itemValue` and `_temp` in the library patch. [R]
+- **Cap multipart request bodies.** `NomadLimitHandler` skips every `multipart/*` body (`JcorpNomadProject.ino:4619`). The bundled web library then grows non-file fields and part headers into Strings without limit (`src/AsyncWebServer/WebRequest.cpp:812, 854`), so one guest request can exhaust memory. Fix: apply the size limit to multipart requests except on `/upload`, and cap `_itemValue` and `_temp` in the library patch. [R] **Done 2026-11-27:** the carried server caps a field at 2 KB, a header line at 4 KB and a request's parts at 8 KB in all (413), and only `/upload` skips the size limit for multipart (`NomadLimit.h`, `tools/webtest`). The stage routes skip it only for `application/octet-stream`.
 - **DLNA Browse stalls the network task.** An uncached folder listing scans the index while holding `sdMutex` (`NomadDLNA.cpp:415, 536-560`); move it to a short-lived task, or cache more cheaply. [R, 6.5]
 - **Login lockout abuse.** 20 failures a minute from any address lock everyone out, and the 8-slot per-IP table can be cycled (`NomadGuardWeb.h:164, 200`). [R, 6.1]
-- **The plain-password PBKDF2 path runs on the network task** (`NomadAuth.h:204-209, 296`). This breaks global rule 3. [6.1]
-- **Routes with empty request handlers never reply to an empty body:** `/led/*`, `/api/mp/*`, `/api/party/*`, and `/upload` with no file part. [R]
+- **The plain-password PBKDF2 path runs on the network task** (`NomadAuth.h:204-209, 296`). This breaks global rule 3. [6.1] **Done 2026-11-27 for `/auth/login`:** a v2 record takes only a proof, and a typed password gets 400 unchecked (`authLoginCheck`, `NomadAuthCore.h`, authtest). Still once per call on the network task, for an admin or the right password only: `/auth/password` `{"password"}`, `/settings` `adminPassword`, and the one-time upgrade of a legacy record.
+- **Routes with empty request handlers never reply to an empty body:** `/led/*`, `/api/mp/*`, `/api/party/*`, and `/upload` with no file part. [R] **Done 2026-11-27:** they answer 400 JSON (`nomadAnswerUnanswered`, `NomadGuardWeb.h`); the carried 3.12.1 library had already answered 501, so they didn't hang. `tools/webtest/run.sh` fails on a route with an empty request handler.
 
 ### Security, remaining
-- **Map pack POI names reach `innerHTML` unescaped** (`assets/maps/nomad-maps.js:763, 765, 781` → `:967`). [R]
+- **Map pack POI names reach `innerHTML` unescaped** (`assets/maps/nomad-maps.js:763, 765, 781` → `:967`). [R] **Already fixed** (checked 2026-11-27): `nomad-maps.js` escapes them with `esc()`.
 - **HTML games in `/Games` run on the device origin.** Needs a second origin or port, shared with 6.4's isolation work. [6.3]
 - **A strict CSP on every page**, starting with `admin.html`'s 16 inline handlers. [6.3]
 - **Remove the legacy `X-Admin-Token` path** once old UIs are gone. [6.3]
 - **Interface lock:** admin file routes refuse interface paths unless a developer toggle is on. [6.6]
-- **N64/PS1 emulator cores** load from a CDN with no integrity check. Ship them, or hash-pin them. [R]
+- **N64/PS1 emulator cores** load from a CDN with no integrity check. Ship them, or hash-pin them. [R] **Done 2026-11-27:** `games.html` shows N64 and PlayStation games only when their cores are on the card, Master System uses genesis_plus_gx (on the card) instead of smsplus, and a CSP with no outside host stops any CDN fetch (`games_cores_test.mjs`). It needs `blob:` and `'unsafe-eval'` (EmulatorJS's unpackers); patching those would allow dropping the latter.
 - **"Downloads off" only hides the button;** `/media` still serves the file. [R]
 - **Unescaped values in JSON replies:**
   - `dnsLastName` in `/api/netdiag` (`ino:6875`)
@@ -327,7 +332,7 @@ Everything the review found that is not one of the section-6 steps, plus everyth
   - DLNA `xmlEscape` doesn't escape `"` (`ino:2770`)
 
   [R, 6.5]
-- **Bring a host-side `..` read case into `tools/guardtest`.** [R]
+- **Bring a host-side `..` read case into `tools/guardtest`.** [R] **Done 2026-11-27:** `nomadReadBlocked` refuses a component made only of dots or spaces, as given and decoded (`nomadDotsOnlyComponent`), with 40 guardtest cases. A folder named only "+" can't be read any more.
 - **Visitor uploads:**
   - per-visitor quotas and rate limits
   - letting visitors delete their own uploads
@@ -366,7 +371,7 @@ Everything the review found that is not one of the section-6 steps, plus everyth
 
   [R]
 - **Suspected race:** `/settings` POST reassigns `settings` Strings while the screen task reads them (`ino:7586-7623` vs `2700-2708`). [R]
-- **Read-ahead copies from the shared DMA buffer after releasing `sdMutex`** (`NomadReadAhead.h:125-129`). It's safe only while every caller is on the network task. [R]
+- **Read-ahead copies from the shared DMA buffer after releasing `sdMutex`** (`NomadReadAhead.h:125-129`). It's safe only while every caller is on the network task. [R] **Done 2026-11-27:** it copies before releasing.
 - **Chat log compaction can lose history on power loss:** the log is removed before the temp file is renamed (`NomadChat.h:277-278`). Chat GET replies can reach ~220 KB per poll. [R]
 - **A Range request with start > end returns 1 byte instead of 416.** [R]
 - **No thermal throttling:** the temperature is only reported. Consider dropping radio power or refusing new streams above a threshold. That fits the power rule, since it lowers draw. [R]
@@ -380,7 +385,7 @@ Everything the review found that is not one of the section-6 steps, plus everyth
 - **Manifest expiry** (needs trusted time) and multi-signature thresholds. [6.6]
 - **A custom domain for the update site, hardware-token signing, an owner-run map-pack mirror, and a full card-setup web flasher.** [U]
 - **SLSA or GitHub artifact attestations, Dependabot for the pinned actions, and an on-device check of the build stamp.** [6.7] Newer majors of the four pinned actions already exist (checkout v7, cache v6, upload-artifact v7, download-artifact v8; seen 2026-11-26). [phase 0]
-- **The .nomadfw trailer's zero padding after the signature is neither signed nor checked.** A copy of a signed file with changed padding bytes still installs, but has a different file SHA-256, which muddles "same file" checks by hash (`firmware.json` `sha256`, `SHA256SUMS`). Require zeros in `fwParseTrailer` and `nomadfw.py verify`, together. Found by fwtest's mutation vectors. [phase 0]
+- **The .nomadfw trailer's zero padding after the signature is neither signed nor checked.** A copy of a signed file with changed padding bytes still installs, but has a different file SHA-256, which muddles "same file" checks by hash (`firmware.json` `sha256`, `SHA256SUMS`). Require zeros in `fwParseTrailer` and `nomadfw.py verify`, together. Found by fwtest's mutation vectors. [phase 0] **Done 2026-11-27:** the firmware (`FWT_PADDING`) and `nomadfw.py verify` refuse non-zero padding, with fwtest vectors.
 - **Byte-identical builds on macOS and Windows; building the toolchain from source.** [6.7]
 - **Not planned:** eFuse anti-rollback, Secure Boot and flash encryption. They are irreversible, and they conflict with `LICENSING.md`. [6.7, U]
 
@@ -388,8 +393,16 @@ Everything the review found that is not one of the section-6 steps, plus everyth
 - **Claiming a unit with a broken screen** (the serial console already prints the code), and a saved "admin password was reset" notice. [6.1]
 
 ### Found while implementing phases 0–1
-- **The EPUB guard's browser test runs only where Playwright is installed.** CI skips it. Add a pinned Playwright with Chromium to CI, and a WebKit run, which is the engine that matters for iPhones. [phase 1]
+- **The EPUB guard's browser test runs only where Playwright is installed.** CI skips it. Add a pinned Playwright with Chromium to CI, and a WebKit run, which is the engine that matters for iPhones. [phase 1] **Done 2026-11-27 for Chromium:** CI installs a pinned Playwright 1.63.0 and a hash-checked Chrome for Testing, and `NOMAD_REQUIRE_BROWSER=1` turns any SKIP into a failure. WebKit isn't in CI yet.
 - **A request for an archive whose manifest was refused re-reads the part list each time.** The verdict isn't cached until the manifest changes. This is as cheap as a missing archive today, but a cache would be cheaper. [phase 1]
+
+### Found on 2026-11-27 (the rename, the first-release review and Play on TV)
+- **Header memory:** up to 48 stored headers of up to 4 KB each is about 196 KB of internal RAM per request; the same kind of DoS as the multipart cap needs a total header budget. [R]
+- **`/save` takes form bodies up to 256 KB** that the server collects one character at a time into a single String on the network task: measure it, or stream it. [R]
+- **Play on TV: no check that the TV is a real Chromecast.** Travel uses `setInsecure()` and skips the Cast device-auth challenge, so whoever wins an ARP or mDNS race becomes "the TV" (sees titles, feeds fake statuses). Discovery is now held to Travel's subnet and port 8009 (`deviceOk`, `NomadCastCore.h`). [Cast]
+- **Play on TV: a cast has no owner.** Any visitor on the network can read what's playing, control it, or cast to a TV Travel found. Fine on your own router; an admin-only switch or a per-cast token would suit a shared network. [Cast]
+- **Play on TV, smaller:** a hostile 16 KB object frame can still take about 170 KB of PSRAM for a moment (512 values would halve it); `CastDevice` names are Strings in internal RAM; `nomadCastCors` waits up to 500 ms for the cast lock on the network task for each `/media` reply carrying the receiver's Origin. [Cast]
+- **Dead code:** `NomadLimitHandler`'s `params() > 64` can't fire (the cap is 48), and `castPathOk`'s own `/../` check duplicates the guard's. [R]
 
 ### Found while implementing phases 3–4
 - **pip:** when a platform has only a source package, the build tools pip fetches to build it aren't hash-checked; `--only-binary :all:` would close that. [6.4]

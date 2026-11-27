@@ -288,7 +288,7 @@ def cmd_build(a):
         if why:
             raise ToolError("removal %s: %s" % (p, why))
     if len(files) > MAX_FILES or len(removes) > MAX_REMOVES:
-        raise ToolError("%d files and %d removals: over Nomad's limits" % (len(files), len(removes)))
+        raise ToolError("%d files and %d removals: over Travel's limits" % (len(files), len(removes)))
     body = render(fields, files, removes)
     parse(body)                                             # the same rules Nomad applies
     os.makedirs(a.out, exist_ok=True)
@@ -381,7 +381,7 @@ def main(argv=None):
     s.add_argument("--out", required=True)
     nomadfw.add_signer(s)
     nomadfw.add_trust(s)
-    c = sub.add_parser("check", help="parse and check a manifest the way Nomad does")
+    c = sub.add_parser("check", help="parse and check a manifest the way Travel does")
     c.add_argument("input")
     c.add_argument("--allow-unsigned", action="store_true")
     nomadfw.add_trust(c)

@@ -1,8 +1,8 @@
 # Third-party notices
 
-[LICENSING.md](LICENSING.md) covers Jcorp Nomad's/My own files and content: the firmware, the web interface,
-the case and the documentation. The components below are other people's work. They ship with
-Nomad under their own licences, which Nomad's license does not change.
+[LICENSING.md](LICENSING.md) covers Travel's own files and content, including what it keeps from Jcorp Nomad: the firmware,
+the web interface, the case and the documentation. The components below are other people's work.
+They ship with Travel under their own licences, which Travel's licence does not change.
 
 ## Firmware
 
@@ -12,7 +12,7 @@ Compiled into the firmware image.
 |---|---|---|
 | [Arduino core for ESP32](https://github.com/espressif/arduino-esp32) | 3.3.3 | LGPL-2.1 |
 | [ESP-IDF](https://github.com/espressif/esp-idf) (via the Arduino core) | as bundled | Apache-2.0 |
-| [ESP Async WebServer](https://github.com/ESP32Async/ESPAsyncWebServer) (`firmware/JcorpNomadProject/src/AsyncWebServer/`, with Nomad's request limits, licence text and changes beside it) | 3.12.1 | LGPL-3.0 |
+| [ESP Async WebServer](https://github.com/ESP32Async/ESPAsyncWebServer) (`firmware/JcorpNomadProject/src/AsyncWebServer/`, with Jcorp Nomad's request limits, licence text and changes beside it) | 3.12.1 | LGPL-3.0 |
 | SHA-1 backport inside it (`src/AsyncWebServer/BackPort_SHA1Builder.*`), from mbed TLS / Espressif | | Apache-2.0 |
 | [Async TCP](https://github.com/ESP32Async/AsyncTCP) | 3.6.0 | LGPL-3.0 |
 | [ArduinoJson](https://github.com/bblanchon/ArduinoJson) | 7.3.0 | MIT |
@@ -29,14 +29,14 @@ Compiled into the firmware image.
 The firmware's complete source is this repository, so anyone can rebuild it against
 modified versions of the LGPL libraries. Espressif's WiFi and radio libraries come with the
 Arduino core as compiled binaries, under Espressif's own licence; LICENSING.md covers how they
-sit with Nomad's GPL.
+sit with Travel's GPL.
 
 ## Web interface (`SD_Card_Template/assets/`)
 
 | File | Project | Licence |
 |---|---|---|
 | `jquery.min.js` | jQuery 3.6.0 | MIT |
-| `epub.min.js` | [epub.js](https://github.com/futurepress/epub.js) 0.3.x (pre-0.3.89); Nomad's own `nomad-epub-guard.js` cleans each chapter it shows | BSD-2-Clause |
+| `epub.min.js` | [epub.js](https://github.com/futurepress/epub.js) 0.3.x (pre-0.3.89); Travel's own `nomad-epub-guard.js` cleans each chapter it shows | BSD-2-Clause |
 | `jszip.min.js` | JSZip 3.10.1 | MIT (dual MIT / GPL-3.0; used under MIT) |
 | `pdf.min.js`, `pdf.worker.min.js` | [PDF.js](https://github.com/mozilla/pdf.js) 3.11.174 (build/, modern), Mozilla Foundation; run with `isEvalSupported: false` | Apache-2.0 |
 | `plyr.min.js`, `plyr.css`, `plyr.svg` | [Plyr](https://github.com/sampotts/plyr) | MIT |
@@ -55,8 +55,8 @@ sit with Nomad's GPL.
 | `libunrar.js`, `libunrar.js.mem` | [libunrar-js](https://github.com/wcchoi/libunrar-js), built from RARLAB's UnRAR source | UnRAR licence: free to use and redistribute for extracting RAR archives; may not be used to create a RAR-compatible archiver |
 | `chess.min.js` | chess.js 0.12.1, Jeff Hlywa | BSD-2-Clause |
 | `tenuki.min.js` | tenuki 0.3.1, Adam Prescott | MIT |
-| `nomad-qr.js` | Nomad's own, following [Project Nayuki's QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) | MIT |
-| `nomad-icons.js` | Nomad's own line icons; some follow [Feather](https://feathericons.com) | MIT |
+| `nomad-qr.js` | Jcorp Nomad's own, following [Project Nayuki's QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) | MIT |
+| `nomad-icons.js` | Jcorp Nomad's own line icons; some follow [Feather](https://feathericons.com) | MIT |
 
 Bundled inside the files above, under their own licences: core-js (MIT) and localForage
 (Apache-2.0) in `epub.min.js`, rangetouch and loadjs (MIT) in `plyr.min.js`.

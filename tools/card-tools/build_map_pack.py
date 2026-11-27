@@ -34,7 +34,7 @@ from pathlib import Path
 import pmtiles_extract
 import route_pack
 
-UA = "nomad-map-packs/1.0 (offline map packs for Jcorp Nomad)"
+UA = "travel-map-packs/1.0 (offline map packs for Travel)"
 BUILDS = "https://build-metadata.protomaps.dev/builds.json"
 BUILD_BASE = "https://build.protomaps.com/"
 

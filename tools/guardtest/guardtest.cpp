@@ -86,6 +86,46 @@ int main() {
   T(nomadReadBlocked("/Files/a\tb"));                      // control characters, any
   T(!nomadReadBlocked("/Music/50%off.mp3"));               // a real name with a '%' in it
   T(!nomadReadBlocked("/Files/100%25 sure.txt"));
+  // --- a dots-only component: canonicalPath() drops it, so "/Files/../config" would be judged
+  //     as /files/config. Only SdFat refusing empty names stood between these and settings.json.
+  T(canonicalPath("/Files/../config/settings.json") == "/files/config/settings.json");   // why
+  T(nomadReadBlocked("/Files/../config/settings.json"));
+  T(nomadReadBlocked("/Movies/x/../../config"));
+  T(nomadReadBlocked("/Movies/x/../../config/settings.json"));
+  T(nomadReadBlocked("/Files/.."));
+  T(nomadReadBlocked("/Files/../"));
+  T(nomadReadBlocked("/../config/settings.json"));
+  T(nomadReadBlocked("../config/settings.json"));            // handlers prepend the '/'
+  T(nomadReadBlocked("/Files/./x.txt"));                     // "." too, as writes refuse it
+  T(nomadReadBlocked("/Files/.../config"));
+  T(nomadReadBlocked("/Files/. ./config"));                  // dots and spaces only
+  T(nomadReadBlocked("/Files/ ../config"));                  // SdFat skips the leading space
+  T(nomadReadBlocked("/Files/.. /config"));                  // and trims the trailing one
+  // the server decodes the URL and parameters once; a handler may decode again, so every
+  // decoded form is checked too
+  T(nomadReadBlocked("/Files/%2e%2e/config/settings.json"));
+  T(nomadReadBlocked("/Files/%2E%2E/config/settings.json"));
+  T(nomadReadBlocked("/Files/.%2e/config/settings.json"));
+  T(nomadReadBlocked("/Files/%252e%252e/config/settings.json"));   // and again
+  T(nomadReadBlocked("/Movies/x/%2e%2e/%2e%2e/config"));
+  T(nomadReadBlocked("/Files/..%00/x"));                     // NUL ends the name: "/Files/.."
+  T(nomadReadBlocked("/Files/%2e%2e%2fconfig/settings.json"));   // "/" decoded into place
+  // dots inside or around a real name are fine
+  T(!nomadReadBlocked("/Files/notes..txt"));
+  T(!nomadReadBlocked("/Files/.hidden"));
+  T(!nomadReadBlocked("/Files/..hidden"));
+  T(!nomadReadBlocked("/Movies/Up.2009/film.mp4"));
+  T(!nomadReadBlocked("/Files/a.b/c"));
+  T(!nomadReadBlocked("/Files/x/"));                         // a trailing '/' is no component
+  T(!nomadReadBlocked("//Files//x.txt"));
+  T(!nomadReadBlocked("/Movies/My+Film.mp4"));
+  T(nomadReadBlocked("/Movies/+/film.mp4"));                 // the price: '+' decodes to a space, so a
+                                                             // folder named only "+" can't be read
+  T(guest("/Files/%2e%2e/x.txt") == NW_NEVER);               // writes are asked the read rule too
+  T(!nomadDotsOnlyComponent("/"));
+  T(!nomadDotsOnlyComponent(""));
+  T(nomadDotsOnlyComponent("."));
+  T(nomadDotsOnlyComponent("a/ /b"));
 
   // --- the card root and /config are never changed through a file route
   T(guest("/") == NW_NEVER);

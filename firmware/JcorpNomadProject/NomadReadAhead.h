@@ -123,10 +123,12 @@ static size_t nomadReadAheadFill(NomadReadAheadCache &c, NomadFile64 &file, uint
       return 0;
     }
     const size_t got = file.readAt(aligned, g_nomadRaDma, chunk);
+    // copied out before the lock goes: the DMA buffer is shared, and whoever takes sdMutex
+    // next may refill it (today every caller is on async_tcp, but nothing here relies on that)
+    if (got) memcpy(c.buf, g_nomadRaDma, got);
     if (mutex) xSemaphoreGive(mutex);
     g_fillStats.refills++;
     if (got == 0) { c.len = 0; return 0; }
-    memcpy(c.buf, g_nomadRaDma, got);
     c.start = aligned;
     c.len = got;
     if (pos >= c.start + c.len) return 0;   // short read that ended before pos: EOF

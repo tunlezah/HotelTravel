@@ -253,6 +253,21 @@ class Publish(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("already published", out)
 
+    def test_channel_needs_a_git_identity_before_publishing(self):
+        # --channel ends in a commit; without an identity it must stop before publishing, not after
+        commit = self.make_repo()
+        d = self.make_draft(commit)
+        for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
+            self.env.pop(k, None)
+        # no guessing from the host name either, as git would on a machine whose name has a domain
+        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="2",
+                        GIT_CONFIG_KEY_1="user.useConfigOnly", GIT_CONFIG_VALUE_1="true")
+        rc, out = self.publish("--yes", "--channel", "experimental")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("doesn't know who you are", out)
+        self.assertTrue(json.loads(nomadfw.slurp(os.path.join(d, "release.json")))["isDraft"], "still a draft")
+        self.assertEqual(git(self.repo, "status", "--porcelain", "release/channels.json"), "")
+
     def test_refuses_xtrace(self):
         self.make_repo()
         r = subprocess.run(["bash", "-x", os.path.join(self.repo, "tools/release/publish.sh"), "sign", TAG],

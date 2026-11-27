@@ -251,8 +251,14 @@ static void nomadSafeTick() {
 // so a USB-A image can't be signed as a USB-C one by mistake, and the release tag is checked
 // against it. channel is the default a new unit starts on. The support file shows it, which
 // also keeps the linker from dropping it.
+// appw says where the hotspot password comes from: "board" (made by each board) or "builtin"
+// (compiled in); JcorpNomadProject.ino decides, and tools/build.sh --release needs "board".
+#ifndef NOMAD_AP_PW_MODE
+#error "NOMAD_AP_PW_MODE comes from JcorpNomadProject.ino, before this header"
+#endif
 static const char NOMAD_BUILD_STAMP[] = "NOMADBUILD1;board=" NOMAD_BOARD_ID ";version=" NOMAD_FW_VERSION
-                                        ";channel=" NOMAD_UPDATE_CHANNEL ";commit=" NOMAD_FW_COMMIT ";";
+                                        ";channel=" NOMAD_UPDATE_CHANNEL ";commit=" NOMAD_FW_COMMIT
+                                        ";appw=" NOMAD_AP_PW_MODE ";";
 
 static String supportJson() {
   JsonDocument d;
