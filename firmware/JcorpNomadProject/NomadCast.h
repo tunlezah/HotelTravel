@@ -176,16 +176,28 @@ static String castCut(const String &s, size_t max) {
 // admin's), with the start of the receiver's last message. Plain bytes in one PSRAM block, made
 // the first time it is needed and kept (a few KB); its own lock, so the network task never
 // waits on the cast task's for it.
-static const int CAST_DBG_ERRORS = 8;
+static const int CAST_DBG_ERRORS = 8, CAST_DBG_REQUESTS = 12;
 struct CastDbgError {
   uint32_t at;                                  // millis()
   char text[176];
   char raw[nomadcast::Session::LAST_IN + 1];    // what the receiver last said, if anything
 };
+// A request the Chromecast made of Travel (castWatch): what a real receiver asked for, and what
+// it was answered, is most of what can go wrong once the TV has the URL.
+struct CastDbgRequest {
+  uint32_t at, from;                            // millis(); its address
+  uint16_t code;                                // what Travel answered (0: not known yet)
+  char method[8];
+  char path[72];                                // the file asked for, or the route
+  char range[40], origin[40], ua[112];
+};
 struct CastDebug {
   CastDbgError err[CAST_DBG_ERRORS];
   uint8_t errNext, errCount;
   uint32_t errTotal;
+  CastDbgRequest req[CAST_DBG_REQUESTS];
+  uint8_t reqNext, reqCount;
+  uint32_t reqTotal;
   // the last TLS connection: when, how long the handshake took, and how it ended
   uint32_t tlsAt, tlsMs;
   int32_t tlsErr;                               // NetworkClientSecure::lastError, 0 when it connected
@@ -245,7 +257,19 @@ static void castDbgTls(uint32_t ms, int32_t err, const char *text) {
   strlcpy(d->tlsText, text ? text : "", sizeof(d->tlsText));
 }
 
-// What a session refused (counted once, when it ends)
+// The cast task's stack: the least it has had spare, over every run since boot (bytes;
+// UINT32_MAX until it has run), set by the task itself after each command and as it ends
+static const uint32_t CAST_STACK = 12 * 1024;
+static volatile uint32_t s_castStackLeast = UINT32_MAX;
+static void castNoteStack() {
+  const uint32_t spare = (uint32_t)uxTaskGetStackHighWaterMark(nullptr);   // bytes, on this FreeRTOS
+  if (spare < s_castStackLeast) s_castStackLeast = spare;
+}
+
+// The device being cast to (its address as lwIP keeps it), for castWatch; 0: none yet
+static volatile uint32_t s_castDbgTv = 0;
+
+// What the session refused (counted once, when it ends)
 static void castDbgSession(const nomadcast::Session &ses) {
   if (!ses.refused() && !ses.skipped()) return;
   CastDbgLock l(200);
@@ -372,7 +396,7 @@ static bool castEnqueue(CastCmd *c) {
     // internal stack, like the firmware pull: mbedTLS's hardware AES and SHA may DMA from it.
     // Priority 1 on core 1, below the streaming task.
     TaskHandle_t h = nullptr;
-    if (xTaskCreatePinnedToCore(castTaskMain, "CastTask", 12 * 1024, nullptr, 1, &h, 1) != pdPASS) {
+    if (xTaskCreatePinnedToCore(castTaskMain, "CastTask", CAST_STACK, nullptr, 1, &h, 1) != pdPASS) {
       s_castQueue.pop_back();
       delete c;
       return false;
@@ -710,6 +734,7 @@ static void castWork() {
             s_castVtt.reset();
           }
         }
+        s_castDbgTv = (uint32_t)c->ip;   // its requests to /media from now on are castWatch's
         if (!started) {
           // the film couldn't be recorded as the one being cast: not played (the lock miss is logged)
         } else if (!castFileExists(c->file)) {
@@ -804,6 +829,7 @@ static void castWork() {
         }
       }
       { CastTaskLock l; if (l.held) s_cast.busy = false; }
+      castNoteStack();
       continue;
     }
 
@@ -828,6 +854,7 @@ static void castWork() {
       continue;
     }
     drop();
+    castNoteStack();
     {
       CastTaskLock l;
       if (l.held && s_castQueue.empty()) {
@@ -902,6 +929,47 @@ static void castPreflight(AsyncWebServerRequest *r, AsyncWebServerResponse *res)
   res->addHeader("Vary", "Origin");
 }
 
+// ---------------------------------------------------------------- what the Chromecast asked for
+
+static void castCopyHeader(AsyncWebServerRequest *r, const char *name, char *out, size_t n) {
+  const AsyncWebHeader *h = r->getHeader(name);
+  strlcpy(out, h ? h->value().c_str() : "", n);
+}
+
+// Every request to /media and /api/cast/sub (preflights included) from the device being cast
+// to, or with the receiver's Origin, goes into the ring /api/cast/debug shows, with what Travel
+// answered. On every request while Play on TV is on, so it is a few compares and nothing else
+// for all the others; for the TV's own, a copy of four headers into PSRAM. Never waits: if the
+// store's lock is busy, that one isn't kept. Run as server middleware, around the handler.
+static void castWatch(AsyncWebServerRequest *r, ArMiddlewareNext next) {
+  if (!settings.castEnabled) { next(); return; }
+  const String &url = r->url();
+  if (url != "/media" && url != "/api/cast/sub") { next(); return; }
+  const uint32_t from = r->client() ? (uint32_t)r->client()->remoteIP() : 0;
+  const AsyncWebHeader *origin = r->getHeader("Origin");
+  if (!((from && from == s_castDbgTv) || (origin && origin->value() == CAST_ORIGIN))) { next(); return; }
+  next();
+  if (!s_castDbgLock || xSemaphoreTake(s_castDbgLock, 0) != pdTRUE) return;
+  CastDebug *d = castDbg();
+  if (d) {
+    CastDbgRequest &q = d->req[d->reqNext];
+    q.at = millis();
+    q.from = from;
+    const AsyncWebServerResponse *res = r->getResponse();
+    q.code = res ? (uint16_t)res->code() : 0;
+    strlcpy(q.method, r->methodToString(), sizeof(q.method));
+    const AsyncWebParameter *f = url == "/media" && r->hasParam("file") ? r->getParam("file") : nullptr;
+    strlcpy(q.path, f ? f->value().c_str() : url.c_str(), sizeof(q.path));
+    castCopyHeader(r, "Range", q.range, sizeof(q.range));
+    strlcpy(q.origin, origin ? origin->value().c_str() : "", sizeof(q.origin));
+    castCopyHeader(r, "User-Agent", q.ua, sizeof(q.ua));
+    d->reqNext = (uint8_t)((d->reqNext + 1) % CAST_DBG_REQUESTS);
+    if (d->reqCount < CAST_DBG_REQUESTS) d->reqCount++;
+    d->reqTotal++;
+  }
+  xSemaphoreGive(s_castDbgLock);
+}
+
 // ---------------------------------------------------------------- routes
 
 static void castSendJson(AsyncWebServerRequest *r, int code, const String &body) {
@@ -942,6 +1010,96 @@ static bool castPathOk(String &p, const char *const *exts) {
   return false;
 }
 
+static String castAgo(uint32_t at) { return String((unsigned long)(millis() - at)); }
+static String castIp(uint32_t a) { return IPAddress(a).toString(); }
+
+// GET /api/cast/debug (the admin's): what to look at when a check on the TV fails. Answers
+// whether Play on TV is on or not; it only reads.
+static void castDebugJson(String &o) {
+  o.reserve(8192);   // over 4 KB: PSRAM, not the internal heap (only appended to from here, never assigned)
+  const bool sta = g_staMode && WiFi.status() == WL_CONNECTED;
+  o += "{\"enabled\":";
+  o += settings.castEnabled ? "true" : "false";
+  o += ",\"wifiMode\":";
+  o += g_staMode ? "true" : "false";
+  o += ",\"network\":";
+  o += sta ? "{\"self\":\"" + WiFi.localIP().toString() + "\",\"mask\":\"" + WiFi.subnetMask().toString() + "\",\"gateway\":\"" +
+                 WiFi.gatewayIP().toString() + "\"}"
+           : String("null");
+  o += ",\"savedAddress\":" + castJsonStr(settings.castHost);
+  if (settings.castHost.length()) {
+    IPAddress saved;
+    o += ",\"savedAddressOk\":";
+    o += saved.fromString(settings.castHost) ? castJsonStr(nomadcast::deviceVerdictText(castCheckDevice(saved, nomadcast::CAST_PORT))) : String("\"not an address\"");
+  }
+  // the task: its stack now (while it runs) and the least it has had spare since boot
+  {
+    CastLock l;
+    const bool running = l.held && s_castTask;
+    o += String(",\"task\":{\"running\":") + (running ? "true" : "false") + ",\"stackSize\":" + String(CAST_STACK);
+    o += ",\"stackFree\":" + (running ? String((unsigned)uxTaskGetStackHighWaterMark(s_castTask)) : String("null"));
+    o += ",\"stackLeastFree\":" + (s_castStackLeast == UINT32_MAX ? String("null") : String((unsigned)s_castStackLeast));
+    o += ",\"lockMisses\":" + String((unsigned)s_castLockMiss) + ",\"queued\":" + String(l.held ? (unsigned)s_castQueue.size() : 0u) + "}";
+    if (l.held) {
+      // the devices the last search found, and what it left out and why
+      o += ",\"discovery\":{\"ageMs\":" + (s_castListAt ? castAgo(s_castListAt) : String("null")) + ",\"scanning\":" +
+           (s_castScanning ? "true" : "false") + ",\"answers\":" + String(s_castAnswers) + ",\"found\":[";
+      for (int i = 0; i < s_castDeviceCount; i++) {
+        const CastDevice &d = s_castDevices[i];
+        o += String(i ? "," : "") + "{\"name\":" + castJsonStr(d.name) + ",\"model\":" + castJsonStr(d.model) + ",\"ip\":\"" +
+             d.ip.toString() + "\",\"port\":" + String(d.port) + "}";
+      }
+      o += "],\"leftOut\":[";
+      for (int i = 0; i < s_castSkippedCount && s_castSkipped; i++) {
+        const CastSkipped &s = s_castSkipped[i];
+        o += String(i ? "," : "") + "{\"name\":" + castJsonStr(String(s.name)) + ",\"ip\":\"" + IPAddress(s.ip[0], s.ip[1], s.ip[2], s.ip[3]).toString() +
+             "\",\"port\":" + String(s.port) + ",\"why\":" + castJsonStr(castSkipText(s.why)) + "}";
+      }
+      o += "]}";
+    }
+  }
+  String st;
+  o += ",\"status\":";
+  o += castStatusJson(st) ? st : String("null");
+  // the last TLS connection, the sessions' refusals, the last failures, the TV's requests
+  {
+    CastDbgLock l(300);
+    const CastDebug *d = l.held ? s_castDbg : nullptr;
+    if (d && d->tlsTried) {
+      o += ",\"tls\":{\"agoMs\":" + castAgo(d->tlsAt) + ",\"ms\":" + String((unsigned)d->tlsMs) + ",\"error\":" + String((int)d->tlsErr) +
+           ",\"text\":" + castJsonStr(String(d->tlsText)) + "}";
+    } else {
+      o += ",\"tls\":null";
+    }
+    if (d) {
+      o += ",\"refused\":{\"json\":" + String((unsigned)d->jsonRefused) + ",\"lastJson\":" +
+           castJsonStr(nomadcast::jsonRefusalText((nomadcast::JsonRefusal)d->lastRefusal)) + ",\"tooLong\":" +
+           String((unsigned)d->framesSkipped) + ",\"lastTooLongBytes\":" + String((unsigned)d->lastSkipped) + "}";
+      o += ",\"errorsTotal\":" + String((unsigned)d->errTotal) + ",\"errors\":[";
+      for (int i = 0; i < d->errCount; i++) {   // newest first
+        const CastDbgError &e = d->err[(d->errNext + CAST_DBG_ERRORS - 1 - i) % CAST_DBG_ERRORS];
+        o += String(i ? "," : "") + "{\"agoMs\":" + castAgo(e.at) + ",\"text\":" + castJsonStr(String(e.text)) + ",\"tvSaid\":" +
+             castJsonStr(String(e.raw)) + "}";
+      }
+      o += "],\"requestsTotal\":" + String((unsigned)d->reqTotal) + ",\"requests\":[";
+      for (int i = 0; i < d->reqCount; i++) {
+        const CastDbgRequest &q = d->req[(d->reqNext + CAST_DBG_REQUESTS - 1 - i) % CAST_DBG_REQUESTS];
+        o += String(i ? "," : "") + "{\"agoMs\":" + castAgo(q.at) + ",\"from\":\"" + castIp(q.from) + "\",\"method\":" +
+             castJsonStr(String(q.method)) + ",\"path\":" + castJsonStr(String(q.path)) + ",\"range\":" + castJsonStr(String(q.range)) +
+             ",\"origin\":" + castJsonStr(String(q.origin)) + ",\"ua\":" + castJsonStr(String(q.ua)) + ",\"code\":" + String(q.code) + "}";
+      }
+      o += "]";
+    } else {
+      o += ",\"errors\":[],\"requests\":[]";
+    }
+  }
+  o += ",\"mem\":{\"internalFree\":" + String((unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) +
+       ",\"internalLargest\":" + String((unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)) +
+       ",\"dmaLargest\":" + String((unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA)) +
+       ",\"psramFree\":" + String((unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) +
+       ",\"psramLargest\":" + String((unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)) + "}}";
+}
+
 static const char *const kCastFilms[] = {".mp4", ".m4v", ".mov", ".mkv", ".webm", nullptr};
 static const char *const kCastSubs[] = {".srt", ".vtt", nullptr};
 static const char *const kCastImages[] = {".jpg", ".jpeg", ".png", ".webp", nullptr};
@@ -952,6 +1110,15 @@ static void nomadCastRegister(AsyncWebServer &server) {
   nomadcast::memAlloc = castPsramAlloc;   // before any Session: what it allocates, it frees through castFree
   nomadcast::memFree = castFree;
   g_nomadPreflightHook = castPreflight;
+  server.addMiddleware(castWatch);   // after the guard's: what it refuses never gets here
+
+  // The admin's, as /api/support: what to read when a check on the TV fails (docs/play-on-tv.md)
+  server.on("/api/cast/debug", HTTP_GET, [](AsyncWebServerRequest *r) {
+    if (!checkAdminAuth(r)) { r->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
+    String o;
+    castDebugJson(o);
+    castSendJson(r, 200, o);
+  });
 
   server.on("/api/cast/status", HTTP_GET, [](AsyncWebServerRequest *r) {
     if (!settings.castEnabled || !g_staMode) {
