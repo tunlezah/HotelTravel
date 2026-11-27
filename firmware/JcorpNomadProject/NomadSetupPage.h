@@ -35,11 +35,11 @@ a{color:#4aa3ff}
 [hidden]{display:none}
 </style></head>
 <body><main>
-<h1 id="title">Set up <span data-brand>Nomad</span></h1>
-<div id="intro"><p>Nobody can change <span data-brand>Nomad</span>'s settings until an admin password is set. To set it you need a code from <span data-brand>Nomad</span>'s screen, so only someone holding <span data-brand>Nomad</span> can do this.</p>
-<button id="ask">Show the code on <span data-brand>Nomad</span>'s screen</button></div>
+<h1 id="title">Set up <span data-brand>Travel</span></h1>
+<div id="intro"><p>Nobody can change <span data-brand>Travel</span>'s settings until an admin password is set. To set it you need a code from <span data-brand>Travel</span>'s screen, so only someone holding <span data-brand>Travel</span> can do this.</p>
+<button id="ask">Show the code on <span data-brand>Travel</span>'s screen</button></div>
 <form id="form" hidden autocomplete="off">
-<label for="code">Code on <span data-brand>Nomad</span>'s screen</label>
+<label for="code">Code on <span data-brand>Travel</span>'s screen</label>
 <input id="code" type="text" inputmode="numeric" maxlength="11" placeholder="0000 0000" autocomplete="one-time-code">
 <label for="pw">New admin password</label>
 <input id="pw" type="password" autocomplete="new-password">
@@ -49,7 +49,7 @@ a{color:#4aa3ff}
 <div class="row"><input id="keep" type="checkbox" checked><label for="keep" style="margin:0">Keep me signed in on this device</label></div>
 <button id="set" type="submit">Set the password</button>
 </form>
-<div id="done" hidden><p><span data-brand>Nomad</span> is already set up. <a href="/admin">Open the admin page</a>.</p></div>
+<div id="done" hidden><p><span data-brand>Travel</span> is already set up. <a href="/admin">Open the admin page</a>.</p></div>
 <div id="msg" class="msg" role="status"></div>
 </main>
 <script>
@@ -164,7 +164,7 @@ function nomadPwProblem(pw, ssid, wifiPw) {
   };
   var reset = false;
   // the product's name, from the challenge; until then the one written in the page
-  var NAME = 'Nomad';
+  var NAME = 'Travel';
   function brand(n) {
     if (typeof n !== 'string' || !n || n.length > 40) return;
     NAME = n;

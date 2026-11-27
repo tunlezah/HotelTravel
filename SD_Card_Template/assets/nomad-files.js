@@ -98,8 +98,8 @@
         [16, 'bad', "Won't play", 'Old video format. Convert to H.264.'], [32, 'bad', "Won't play", '10-bit video. Convert to 8-bit H.264.'],
         [512, 'warn', 'No iPhone', 'MKV file. Convert to MP4.'], [64, 'warn', 'No sound in Chrome', 'Dolby audio. Convert the audio to AAC.'],
         [4, 'warn', 'Not every browser', 'HEVC video. Convert to H.264.'], [8, 'warn', 'Not older iPhones', 'AV1 video.'],
-        [4096, 'warn', "Won't seek in Firefox", 'Fragmented MP4. Fast start in Nomad-Tools fixes it.'],
-        [1, 'slow', 'Slow to start', 'Index is at the end of the file.'], [2, 'slow', 'Slow to start', 'Large index. Fast start in Nomad-Tools shrinks it.'],
+        [4096, 'warn', "Won't seek in Firefox", 'Fragmented MP4. Fast start in Travel-Tools fixes it.'],
+        [1, 'slow', 'Slow to start', 'Index is at the end of the file.'], [2, 'slow', 'Slow to start', 'Large index. Fast start in Travel-Tools shrinks it.'],
         [128, 'slow', 'Heavy to stream', 'High bitrate. The 480p preset fixes it.'], [256, 'slow', 'Heavy to stream', '4K video.']];
       const hits = rules.filter((r) => f & r[0]);
       return hits.length ? { level: hits[0][1], label: hits[0][2], detail: hits.map((h) => h[3]).join(' ') } : null;

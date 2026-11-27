@@ -2,7 +2,7 @@
 """
 build_map_pack: builds one map pack, ready to copy to /Maps/<id>/ on a card or to publish.
 
-A pack is a folder that the Maps page on Nomad reads as one area:
+A pack is a folder that the Maps page on Travel reads as one area:
 
     manifest.json        what the pack holds, its area and zoom range
     <id>.pmtiles         the map you see, vector tiles cut from the Protomaps planet build

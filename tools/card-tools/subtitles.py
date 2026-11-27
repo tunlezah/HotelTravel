@@ -5,11 +5,11 @@ subtitles: subtitles out of the videos, and seek previews, for Movies and Shows.
 It looks the card over, lists what each job would do, and you choose:
 
     Subtitles      text subtitle tracks inside a video (MKV, MP4) saved beside it as
-                   Name.srt / Name.<lang>.srt, which Nomad's player shows. Seconds a
+                   Name.srt / Name.<lang>.srt, which Travel's player shows. Seconds a
                    film. Picture subtitles (PGS, VobSub) are counted, not converted:
                    they would need text recognition.
     Seek previews  a small picture of where you'll land while you drag the progress
-                   bar (Jellyfin calls these trickplay images). Nomad's player reads
+                   bar (Jellyfin calls these trickplay images). Travel's player reads
                    them from Name.thumbs.vtt and sheets of 50 frames beside the video,
                    about 300 KB a film. Only keyframes are decoded, so it's a few seconds
                    a film, but every film is read once. Off unless you pick it.
@@ -279,7 +279,7 @@ def run(dest: str | None = None, jobs: list[str] | None = None, assume_yes: bool
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Pull subtitles out of the videos on a Nomad card so Nomad can show them. Can also make seek previews (the little pictures when you drag the bar).")
+    ap = argparse.ArgumentParser(description="Pull subtitles out of the videos on a Travel card so Travel can show them. Can also make seek previews (the little pictures when you drag the bar).")
     ap.add_argument("card", nargs="?", help="where the card is mounted, or a folder (skips the card picker)")
     ap.add_argument("--jobs", help="jobs to run instead of asking, split by commas: " + ",".join(JOBS))
     ap.add_argument("-y", "--yes", action="store_true", help="don't ask, just go")

@@ -1,9 +1,9 @@
 # To do
 
-What this fork still needs. The [README](README.md) only describes what the fork does today.
-Anything it marks "from the first release" or "not yet" is listed here, along with everything
-that was taken out of the README because this fork doesn't do it, or because it described the
-original project rather than this one.
+What Travel still needs. The [README](README.md) only describes what Travel does today. Anything
+it marks "from the first release" or "not yet" is listed here, along with everything that was
+taken out of the README because Travel doesn't do it, or because it described the original
+project rather than this one.
 
 Sections are in rough priority order. Each item names the files involved.
 
@@ -17,115 +17,131 @@ Sections are in rough priority order. Each item names the files involved.
   is a placeholder with no keys (`NOMAD_FW_KEY_COUNT 0`)
 - interface updates from the admin panel have nothing to install
 - the browser flash page, [tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/), isn't live
-- the README's "Moving a Nomad to this fork's updates" has no key ids to compare against
+- the README's "Moving a unit to Travel's updates" has no key ids to compare against
 - the README's status badge says pre-release
 
 No `v*` tag or release exists yet. The full process is in
 [docs/security-fixes/U-update-hosting-on-your-repo.md](docs/security-fixes/U-update-hosting-on-your-repo.md)
 §4.9, and the owner steps in [docs/security-fixes/README.md](docs/security-fixes/README.md).
 
+- [ ] **Decide on the repository's name first.** The update address is compiled into the
+      firmware (`NOMAD_UPDATE_BASE` in `firmware/JcorpNomadProject/NomadUpdateConfig.h`:
+      `https://tunlezah.github.io/nomad/update/v1/`), and so are the flash page and releases
+      links. If the repository is going to be renamed to match "Travel", do it before the first
+      release. Renaming it later needs a release that points at the new address first (U §4.9,
+      "If the repo or Pages goes away").
 - [ ] Make the signing keys: a primary and an offline backup (`python3 -I tools/nomadfw.py keygen`),
       then write `NomadReleaseKeys.h` with `nomadfw.py header --format fw-release` and commit it.
       Steps: [docs/building-and-verifying.md, "With your own signing key"](docs/building-and-verifying.md#with-your-own-signing-key).
 - [ ] Repository settings: Actions enabled; Pages → Source: GitHub Actions, Enforce HTTPS;
       immutable releases; a ruleset protecting `v*` tags.
-- [ ] Tag `v5.0.1` (the version in `firmware/JcorpNomadProject/NomadUpdateConfig.h`). CI builds
-      both boards, checks reproducibility and makes a **draft** release.
+- [ ] Tag `v5.0.1` (the version in `NomadUpdateConfig.h`). CI builds both boards, checks
+      reproducibility and makes a **draft** release.
 - [ ] Run `tools/release/publish.sh v5.0.1` on your own machine. It rebuilds, signs and publishes
       the release. Then set the channel in `release/channels.json` so
       `.github/workflows/publish-channels.yml` deploys the update site and flash page.
 - [ ] Test the flash page in a real browser with a real board (noted in docs/security-fixes/README.md
       under "Found while implementing phases 3–4").
-- [ ] Update the README: the key ids in "Moving a Nomad to this fork's updates", the status
-      badge, and the "from the first release" notes in the intro, Features, "Getting the
-      firmware" and Quick Start step 1. Update [docs/INSTALL.md](docs/INSTALL.md) sections 1, 3 and
-      10.1 the same way.
-- [ ] USB-flash each existing unit once, so it takes this fork's signed updates.
+- [ ] Update the README: the key ids in "Moving a unit to Travel's updates", the status badge,
+      and the "from the first release" notes in the intro, "What this fork changes", Features,
+      "Getting the firmware" and Quick Start step 1. Update [docs/INSTALL.md](docs/INSTALL.md)
+      sections 1, 3 and 10.1 the same way.
+- [ ] USB-flash each existing unit once, so it takes Travel's signed updates.
 
-## 2. This fork's own name and logo
+## 2. Play on TV on real hardware
 
-**Why it matters:** [LICENSING.md](LICENSING.md) says a changed version needs its own name and
-logo, and "Nomad" plus the pine-tree logo belong to the original author. The README uses
-"Nomad" as a working name.
+**Why it matters:** Play on TV is the heart of the hotel setup the README describes, and it has
+only run on a PC, against a scripted receiver and a fake Chromecast over real TLS
+([docs/play-on-tv.md](docs/play-on-tv.md), "Status").
 
-- [ ] Choose the name. Change it in both places together: `NOMAD_APP_NAME` in
-      `firmware/JcorpNomadProject/NomadBrand.h` and `NOMAD_BRAND` in
-      `SD_Card_Template/theme-boot.js`. This also changes the hotspot's default name, the name
-      TVs list and the OPDS catalogue's title.
-- [ ] Replace the original's logo, which is still on every card and on the boot screen:
-      `SD_Card_Template/Logo.png` (the pine tree, which also says "camping"),
-      `SD_Card_Template/favicon.ico` and the boot screen image
-      `firmware/JcorpNomadProject/ui_img_1859342711.c`. The QR-code option on the main screen
-      replaces the same logo.
-- [ ] Update the README's title and first paragraph with the new name.
-- [ ] Decide whether the device's own names change too (`nomad.local`, `nomad.lan`,
-      `nomad.home`, `nomad.home.arpa`; listed in the README under "What this fork changes").
-- [ ] `LICENSING.md` and `THIRD-PARTY-NOTICES.md` are still the original's text (written as
-      "Jcorp Nomad", "Just ask", "Jcorp Nomad's/My own files"). Add this fork's copyright
-      line and how to contact you, and keep the original's notices.
-- [ ] Decide on internal names: the `firmware/JcorpNomadProject/` folder, the `Nomad*` files
+- [ ] Run the seven checks in [docs/play-on-tv.md, "On the device"](docs/play-on-tv.md#on-the-device-the-owners-checks):
+      on a travel router with a real Chromecast, from an iPhone and an Android phone.
+- [ ] Once it works, drop "hasn't been tried on a real Chromecast yet" from the README's status
+      paragraph, and update the status line in docs/play-on-tv.md.
+
+## 3. Small fixes left by the rename to Travel
+
+- [ ] **`tools/flash-nomad.sh` waits for the wrong hotspot.** Line 79 greps `nmcli` for
+      `^Nomad$`, but the default hotspot name is now `Travel` (`NOMAD_APP_NAME` in
+      `firmware/JcorpNomadProject/NomadBrand.h`). After every successful flash it waits 100
+      seconds and reports `AP did not return in 100s`. Match `Travel` (or read the name from
+      `NomadBrand.h`), then remove the warning from docs/INSTALL.md section 7.3 and its
+      troubleshooting row.
+- [ ] **`tools/card-tools/README.md`, line 382** reads "The Jcorp, Travel and Travel names": a
+      search-and-replace slip. It should name Jcorp, Nomad and Travel.
+- [ ] **`LICENSING.md`** still talks about "Nomad" in its general sections ("Use Nomad for
+      anything", "Sell Nomads you built", "whoever gets Nomad from you", "ship with Nomad").
+      Its new "Travel's name and logo" section is right; the rest should say Travel where it
+      means this project.
+- [ ] **`THIRD-PARTY-NOTICES.md`** opens with "covers Jcorp Nomad's/My own files" and "ship
+      with Nomad". Say Travel, and drop the "My".
+- [ ] Decide on internal names: the `firmware/JcorpNomadProject/` folder, `tools/flash-nomad.sh`,
+      `~/.cache/nomad-toolchain`, the `nomad-<version>-<board>` build outputs, the `Nomad*` files
       and `NOMAD_*` macros. `NomadBrand.h` keeps them on purpose so changes from the original
-      merge easily. If this fork won't take the original's changes any more, they can be
-      renamed. That breaks build paths, CI and the docs, so do it in one change.
+      merge easily. If Travel won't take the original's changes any more, they can be renamed.
+      That breaks build paths, CI, the docs and the release site, so do it in one change.
 
-## 3. Photos and screenshots
+## 4. Photos and screenshots
 
-**Why it matters:** the README has no pictures now. The images in the repository are the
-original's product photos and renders (the cover shows "Jcorp_Nomad" on the screen and the pine
-tree on the case), and LICENSING.md doesn't license them to other projects.
+**Why it matters:** the README shows only Travel's mark now. The photos and renders in the
+repository are the original's (the cover shows "Jcorp_Nomad" on the screen and the original's
+pine tree on the case), and LICENSING.md doesn't license them to other projects.
 
-- [ ] Take photos of this fork's unit, and screenshots of the home screen, a section and the
-      admin panel (the redesign, R stages 1–6). Add them to the README.
+- [ ] Photograph a Travel unit, ideally in the hotel setup (router, Travel, Chromecast and TV),
+      and take screenshots of the home screen, a section, Play on TV's remote and the admin
+      panel. Add them to the README.
 - [ ] Decide whether to delete the original's images from the repository: `NomadCoverMK4v2.png`,
       `NomadCoverMk5.jpg`, `NomadMk4Explode.png`, `NomadMk5Explode.jpg`, `NomadMk5Printed.jpg`,
       `NomadMk5Scan.gif`, `NomadMk5Spin.gif`, `NomadMk5Update.gif`, `NomadNewScreen.png`.
       LICENSING.md names three of them; update it if they go. `docs/Nomad Technical Diagram.png`
       may be the original's too: check it.
 
-## 4. The case
+## 5. The case
 
 **Why it matters:** the README used to describe, with photos, a case that slides together front
 to back. Its files aren't in this repository. `case/` only has the older Mk4 RevG parts.
 
 - [ ] Check that `case/NomadMk4_RevG_Bottom.stl`, `NomadMk4_RevG_USB-A_Top.stl` and
-      `NomadMk4_RevG_USB-C_Top.stl` print and fit both boards, and photograph them. Or design a
-      case of this fork's own, perhaps one suited to a travel bag.
-- [ ] Rename the files to drop "Nomad" once the name is chosen (section 2).
+      `NomadMk4_RevG_USB-C_Top.stl` print and fit both boards, and photograph them. Or design
+      Travel's own case, perhaps one that sits next to a travel router.
+- [ ] Rename the files to drop "Nomad".
 
-## 5. Map packs download from the original's server
+## 6. Map packs download from the original's server
 
 **Why it matters:** the card tools' **Download map packs** job fetches its pack list from the
 original author's server by default. The README now only mentions building packs yourself.
 
-- [ ] Host this fork's own pack catalogue (`tools/card-tools/map_catalog.py` builds one, for
+- [ ] Host Travel's own pack catalogue (`tools/card-tools/map_catalog.py` builds one, for
       example on this repository's Pages site), or make the download job require
       `NOMAD_PACKS_INDEX` and say so.
-- [ ] Files involved: `tools/card-tools/map_packs.py` (the default `INDEX`),
+- [ ] Files involved: `tools/card-tools/map_packs.py` (the default `INDEX`, line 53),
       `tools/card-tools/map_catalog.py` (its docstring), `tools/card-tools/tests/test_map_packs.py`
-      (asserts the old URL) and `tools/card-tools/README.md` (says where packs come from).
-- [ ] Rebuild `SD_Card_Template/Nomad-Card-Tools.zip` afterwards (`tools/card-tools/build-zip.sh`).
-      It matches `tools/card-tools/` today.
+      (asserts the old URL) and `tools/card-tools/README.md` (line 186).
+- [ ] Rebuild `SD_Card_Template/Travel-Card-Tools.zip` afterwards (`tools/card-tools/build-zip.sh`).
 
-## 6. The card tools' README
+## 7. The card tools' README
 
 **Why it matters:** `tools/card-tools/README.md` is linked from the README, and still describes
-the original: "need Nomad 4.8 (the experimental branch for now)", "Menu Pages before 4.8", the
-original's map server, and a license note about "the Jcorp and Nomad names".
+the original in places.
 
-- [ ] Rewrite it for this fork: drop the 4.8/experimental notes, point the map packs at
-      section 5's answer, and match the license wording to the README's.
-- [ ] macOS is marked "untested": test it, or keep the note.
+- [ ] Drop the notes about firmware 4.8 and "the experimental branch" (lines 41, 157 and 261):
+      every Travel build has those features.
+- [ ] Point the map packs at section 6's answer (line 186).
+- [ ] Decide how to credit the original's Nomad Tools (line 383) in line with the README: one
+      line, or a pointer to LICENSING.md.
+- [ ] macOS is marked "untested" (line 8): test it, or keep the note.
 
-## 7. Claims to measure or test on this fork
+## 8. Claims to measure or test on this build
 
 **Why it matters:** these were in the README, or are in docs/INSTALL.md, but haven't been checked
-on this fork's build or on real hardware.
+on Travel's build or on real hardware.
 
 - [ ] **Streaming capacity.** The README used to quote the original's measurement: about 8 to 9
-      Mbit/s in total, 4 films at full quality or 8 at 480p. It wasn't measured on this fork,
-      which adds work to every request (sign-in checks, host checks, sandbox headers). Measure
-      it and put the figure back. The README now says only "up to eight" devices: the
-      firmware's limit (`MAX_CLIENTS 8`).
+      Mbit/s in total, 4 films at full quality or 8 at 480p. It wasn't measured on Travel,
+      which adds work to every request (sign-in checks, host checks, sandbox headers) and now
+      Play on TV. Measure it, on the hotspot and through a travel router, and put the figure
+      back. The README now says only "up to eight" devices: the firmware's limit
+      (`MAX_CLIENTS 8`).
 - [ ] **Flashing.** docs/INSTALL.md section 7 (esptool by hand, `tools/flash-nomad.sh`, the
       fresh install with `-merged.bin`, esptool-js in the browser) follows the scripts and
       esptool's documentation, but none of it was run against a board. Flash a real board with
@@ -135,35 +151,37 @@ on this fork's build or on real hardware.
       Apple-silicon Mac.
 - [ ] The remaining items in docs/security-fixes/README.md, "Future fixes".
 
-## 8. Buying, support and other boards
+## 9. Buying, support and other boards
 
 **Why it matters:** the README used to send people to the original's store for prebuilt units,
 its donation page, and its affiliate links for the parts. It also sent people to other projects
 for other boards. All of that was removed.
 
-- [ ] Decide whether this fork links to places to buy the boards (plain links, not someone
-      else's affiliate links). The README lists the board names and Waveshare's wiki only.
-- [ ] Decide whether this fork offers prebuilt units or a way to support it.
+- [ ] Decide whether Travel links to places to buy the boards, a travel router and a Chromecast
+      (plain links, not someone else's affiliate links). The README lists the board names,
+      Waveshare's wiki, and "a GL.iNet" as the router docs/play-on-tv.md was designed with.
+- [ ] Decide whether Travel offers prebuilt units or a way to support it.
 - [ ] Other boards: the firmware still has ESP32-P4 branches (`NOMAD_BOARD_P4_NANO` and
       `CONFIG_IDF_TARGET_ESP32P4` in `firmware/JcorpNomadProject/NomadUpdateConfig.h`) but no
       build target in `tools/build.sh`. Remove them, or support a P4 board properly.
 
-## 9. The hotel direction
+## 10. The hotel setup
 
-**Why it matters:** the README says this fork is built for travel and hotel rooms, not camping.
-These are gaps found while checking the code, plus questions to settle. They are suggestions,
-not decisions.
+**Why it matters:** the README now says Travel is built for hotel rooms and describes two ways
+to use it. These are the gaps in that story. They're suggestions to confirm, not decisions.
 
-- [ ] **Hotel WiFi sign-in pages.** WiFi Mode joins a network with a name and password only.
-      It has no way past a hotel network's sign-in (captive portal) page, so in most hotels
-      only the hotspot works. Decide whether to support signing in (for example through a phone
-      on Nomad's hotspot), or say in the README that hotels mean hotspot mode.
-- [ ] **Hotel networks keep devices apart.** Many isolate clients, so even after joining,
-      phones on the hotel network may not reach Nomad and TVs won't find it over DLNA. Test
-      WiFi Mode on a network with client isolation on.
-- [ ] **The hotel TV.** Hotel TVs rarely join outside networks or play DLNA. Decide how (or
-      whether) a hotel TV should play Nomad's media, or say "phones, tablets and laptops".
+- [ ] **A step-by-step hotel setup guide.** docs/play-on-tv.md sketches the setup (hotel WiFi →
+      travel router → Travel and a Chromecast) but doesn't walk through it: setting up the
+      router once (its own network name, AP isolation off, Travel on the main network, not the
+      guest one), getting the router past a hotel's sign-in page, putting Travel in WiFi Mode on
+      it, setting up the Chromecast once, and what to do on arrival. Write it (a section in
+      docs/INSTALL.md, or its own page) and link it from the README's "Made for hotel rooms".
+- [ ] **Without a router.** Play on TV is off in hotspot mode, because a Chromecast needs the
+      internet. WiFi Mode joins a network with a name and password only, so it can't get past a
+      hotel network's sign-in page, and hotel networks often keep devices apart. So without a
+      router, the hotel TV is out and Travel is for phones, tablets and laptops. The README says
+      so. Decide whether that's enough, or whether Travel should ever join hotel WiFi directly.
 - [ ] **Defaults.** Decide which pages a new card shows first for travel. Today Games, Maps,
       Archive, Translate, Cookbook, Workshop and Chat start hidden
-      (`SD_Card_Template/.system-ui.json`). Translate, for one, may matter more abroad than at a
-      campsite.
+      (`SD_Card_Template/.system-ui.json`), and Play on TV is off. Translate and Maps, for
+      example, may matter more abroad than at a campsite.

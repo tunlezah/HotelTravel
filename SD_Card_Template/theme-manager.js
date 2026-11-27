@@ -122,7 +122,7 @@ const ThemeManager = {
     return h;
   },
 
-  name() { return (window.NOMAD_BRAND && NOMAD_BRAND.name) || 'Nomad'; },
+  name() { return (window.NOMAD_BRAND && NOMAD_BRAND.name) || 'Travel'; },
 
   why(status) {
     return status === 401 ? 'Sign in to the admin page first.' : `${this.name()} didn't save it (HTTP ${status}).`;

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-pictures: previews and smaller pictures, so Nomad's pages fill fast.
+pictures: previews and smaller pictures, so Travel's pages fill fast.
 
 The tool looks the card over, says how much each job would do, and you choose.
 The first three only add files. The last two overwrite pictures and ask first.
@@ -799,7 +799,7 @@ def run(dest: str | None = None, jobs: list[str] | None = None, assume_yes: bool
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Gallery previews, missing covers and smaller pictures on a Nomad card. Asks before replacing anything.")
+    ap = argparse.ArgumentParser(description="Gallery previews, missing covers and smaller pictures on a Travel card. Asks before replacing anything.")
     ap.add_argument("card", nargs="?", help="where the card is mounted (skips the card picker)")
     ap.add_argument("-o", "--output", help="same as giving the card on its own")
     ap.add_argument("--jobs", help="jobs to run instead of asking, split by commas: " + ",".join(JOBS))

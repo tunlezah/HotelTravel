@@ -15,6 +15,10 @@ LV_IMG_DECLARE(nomad_icon_people_22);
 
 #define C_TEXT 0xeaf6ff
 #define C_DANGER 0xdc3545   // --danger
+#define C_BRAND 0x0878f9    // the logo's blue (brand/), the interface's default primary
+// the connected-users count sits in the middle of the logo's case: 63 px down the 110 px
+// nomad_logo_main, which is centred 20 px below the screen's centre (ui_Screen1.c)
+static const int COUNT_Y = 28;
 // fills the gap from the network pill (bottom y 84) to the status icons (top y ~243), centred in it
 static const int QR_SIZE = 132;
 static const int QR_TILE_Y = 4;   // from the screen centre: the gap's middle
@@ -40,13 +44,16 @@ extern "C" void mainInit(void) {
   lv_obj_set_x(ui_ssidlabel, 0);
   lv_obj_set_size(ui_userlabel, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_set_style_text_font(ui_userlabel, &nomad_font_count, 0);
-  lv_obj_align(ui_userlabel, LV_ALIGN_CENTER, 0, 22);
+  lv_obj_align(ui_userlabel, LV_ALIGN_CENTER, 0, COUNT_Y);
+  // the logo is alpha only: the recolour is its colour
+  lv_obj_set_style_img_recolor(ui_Image3, lv_color_hex(C_BRAND), 0);
+  lv_obj_set_style_img_recolor_opa(ui_Image3, LV_OPA_COVER, 0);
   lv_img_set_src(ui_Image1, &nomad_icon_card_35);
   lv_img_set_src(ui_Image2, &nomad_icon_wifi_35);
   tint(ui_Image1);
   tint(ui_Image2);
 
-  // the QR code in the tree's place, white tile so phones read it on the dark page
+  // the QR code in the logo's place, white tile so phones read it on the dark page
   s_qrTile = lv_obj_create(ui_Screen1);
   lv_obj_remove_style_all(s_qrTile);
   lv_obj_clear_flag(s_qrTile, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -121,7 +128,7 @@ extern "C" void mainSetQr(const char *payload) {
   show(s_qrTile, on);
   show(s_people, on);
   show(s_count, on);
-  show(ui_Image3, !on);       // the tree
+  show(ui_Image3, !on);       // the logo
   show(ui_userlabel, !on);    // the count on it
   show(ui_Label1, !on);       // "Connected Users:": the icon at the bottom says it
 }

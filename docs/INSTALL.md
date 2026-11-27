@@ -1,6 +1,6 @@
-# Compiling and installing Nomad: the complete guide
+# Compiling and installing Travel: the complete guide
 
-This guide takes you from nothing to a working Nomad: what to buy, how to compile the firmware
+This guide takes you from nothing to a working Travel unit: what to buy, how to compile the firmware
 (or skip compiling), how to put it on the board, how to set up the microSD card, and what to do
 the first time it starts. It also covers updating later and fixing the usual problems.
 
@@ -36,12 +36,12 @@ where it matters.
 
 ## 1. Pick your route
 
-There are three ways to get firmware onto a Nomad. They all end the same way: a board running
-Nomad and a microSD card with Nomad's web interface on it.
+There are three ways to get firmware onto the board. They all end the same way: a board running
+Travel and a microSD card with Travel's web interface on it.
 
 | You want to... | Use | Needs | Section |
 |---|---|---|---|
-| Get a working Nomad without compiling anything (from this fork's first release) | **Route A**: the browser flasher | Chrome or Edge on a computer, or Chrome on Android | [3](#3-route-a-flash-a-prebuilt-firmware-from-your-browser-no-compiling) |
+| Get a working unit without compiling anything (from this fork's first release) | **Route A**: the browser flasher | Chrome or Edge on a computer, or Chrome on Android | [3](#3-route-a-flash-a-prebuilt-firmware-from-your-browser-no-compiling) |
 | Compile this fork's firmware yourself (recommended for building) | **Route B**: `tools/build.sh` | Linux x86-64, or Windows with WSL2, or macOS with Docker. About 7 GB of free disk space. | [5](#5-route-b-compile-with-toolsbuildsh-recommended) |
 | Compile in a graphical editor you already know | **Route C**: Arduino IDE 2 | Windows, macOS or Linux | [6](#6-route-c-compile-with-the-arduino-ide) |
 
@@ -54,7 +54,7 @@ for you), [prepare the card](#8-prepare-the-microsd-card) and do the
 > fork's first release ([Releases](https://github.com/tunlezah/nomad/releases); what's left is in
 > [todo.md](../todo.md)). Until then, compiling (Route B or C) is the way to get this fork's
 > firmware. A unit running firmware from anywhere else moves to this fork's updates with one USB
-> flash ([README: Moving a Nomad to this fork's updates](../README.md#moving-a-nomad-to-this-forks-updates)).
+> flash ([README: Moving a unit to Travel's updates](../README.md#moving-a-unit-to-travels-updates)).
 
 **Route B or Route C?** Both compile the same source with the same versions. Route B downloads
 and checks the exact toolchain for you, builds both board variants, and produces every file you
@@ -70,13 +70,13 @@ most failed builds come from. Builds from Route C work but are not byte-identica
 
 | Part | Notes |
 |---|---|
-| **The board.** One of: | Nomad is built for these two Waveshare boards only. Both have an ESP32-S3 with 16 MB of flash and octal PSRAM, a 1.47" 172x320 screen and a microSD slot. |
+| **The board.** One of: | Travel is built for these two Waveshare boards only. Both have an ESP32-S3 with 16 MB of flash and octal PSRAM, a 1.47" 172x320 screen and a microSD slot. |
 | &nbsp;&nbsp;Waveshare **ESP32-S3-LCD-1.47** (USB-A plug) | Build name `s3-usba`. Screen backlight on GPIO 48. The default. |
 | &nbsp;&nbsp;Waveshare **ESP32-S3-LCD-1.47B** (USB-C socket) | Build name `s3-usbc`. Screen backlight on GPIO 46. |
 | **A microSD card** | 16 to 128 GB recommended, up to 2 TB works. exFAT, FAT32 or FAT16. |
 | **A computer** | To compile and flash. See the routes above for what each needs. |
 | **A USB cable that carries data** (USB-C board) | Many cheap cables are power-only and the computer will never see the board. The USB-A board plugs straight into a USB-A port; a short USB-A extension cable makes it easier to reach. |
-| **SD card reader** | To set up the card from your computer. (Nomad's own USB mode can do this later, see [10.3](#103-reaching-the-card-without-taking-it-out).) |
+| **SD card reader** | To set up the card from your computer. (Travel's own USB mode can do this later, see [10.3](#103-reaching-the-card-without-taking-it-out).) |
 | Optional: microSD extender, 3D-printed case | A microSD extender makes the card easier to reach inside a case. The `case/` folder has a bottom and a top for each board. |
 
 Drawings and a 3D model of both boards are on [Waveshare's wiki](https://www.waveshare.com/wiki/ESP32-S3-LCD-1.47).
@@ -88,7 +88,7 @@ Look at the plug. A full-size **USB-A** plug (like a thumb drive) is the **1.47*
 
 The two boards differ only in which pin drives the screen backlight. Flashing the wrong build is
 harmless: the board boots, the hotspot works, but the **screen stays dark**. Flash the other
-build and it lights up. Nomad's over-the-air updater refuses a file built for the other board.
+build and it lights up. Travel's over-the-air updater refuses a file built for the other board.
 
 ---
 
@@ -102,7 +102,7 @@ This works from this fork's first release ([section 1](#1-pick-your-route)).
 3. Put the board in download mode (see [7.1](#71-put-the-board-in-download-mode)) and plug it in.
 4. Pick **USB-A** or **USB-C** to match your board, choose **Install**, and pick the serial port
    the browser offers.
-5. On a board that already runs Nomad, leave **Erase device unticked**. That keeps its
+5. On a board that already runs Travel, leave **Erase device unticked**. That keeps its
    settings (admin password, hotspot, WiFi). On a brand-new board it doesn't matter.
 6. Wait for it to finish (under a minute), then go on to [8. Prepare the microSD card](#8-prepare-the-microsd-card).
 
@@ -137,7 +137,7 @@ What's where:
 | `tools/build.sh` | The pinned build script (Route B). |
 | `tools/flash-nomad.sh` | Builds and flashes in one go (Linux). |
 | `tools/build/` | The toolchain lock, the Docker image and build helpers. |
-| `tools/card-tools/` | Nomad Card Tools: fills and checks a card. A copy ships on every card as `Nomad-Card-Tools.zip`. |
+| `tools/card-tools/` | Travel Card Tools: fills and checks a card. A copy ships on every card as `Travel-Card-Tools.zip`. |
 | `case/` | 3D-printable case files. |
 
 ---
@@ -298,7 +298,7 @@ compiler flags).
 | Option | What it does |
 |---|---|
 | `--board s3-usba` / `s3-usbc` / `all` | Which board to build. Default `all`. |
-| `--out DIR` | Where the outputs go. Default `dist/` in the repository. **The script deletes earlier Nomad outputs in that folder first.** |
+| `--out DIR` | Where the outputs go. Default `dist/` in the repository. **The script deletes earlier Travel outputs in that folder first.** |
 | `--build-dir DIR` | Where the intermediate files go. Default `build/nomad-<mode>/`. |
 | *(no mode)* | A "dev" build of your working folder, incremental and fast. Includes `NomadLocal.h`. Never publish one of these. |
 | `--reproducible` | Builds the committed source from scratch, refuses uncommitted changes, and checks that the output carries no build-machine paths. CI runs this on every push. |
@@ -327,7 +327,7 @@ accident):
 ```c
 // firmware/JcorpNomadProject/NomadLocal.h
 #define NOMAD_DEFAULT_AP_PASSWORD "your-password-here"   // 8 to 63 characters
-// #define NOMAD_DEFAULT_AP_SSID "MyNomad"               // optional, 1 to 32 bytes; default "Nomad"
+// #define NOMAD_DEFAULT_AP_SSID "MyNomad"               // optional, 1 to 32 bytes; default "Travel"
 ```
 
 - It's the starting value only. A card that already holds its own hotspot settings keeps them,
@@ -352,7 +352,7 @@ All in `dist/` (or `--out`), named `nomad-<version>-<board>…`, for example `no
 | `nomad-…-merged.bin` | All four in one file, for a **fresh install** at `0x0`. **It wipes the board's settings.** |
 | `nomad-…-merged.hex` | All four in one file that esptool writes **without** touching the settings |
 | `nomad-….elf` | Keep it: it turns a crash report into function names ([11](#11-troubleshooting)) |
-| `nomad-….nomadfw.unsigned` | The over-the-air update file before signing. A Nomad refuses it until it's signed. |
+| `nomad-….nomadfw.unsigned` | The over-the-air update file before signing. Travel refuses it until it's signed. |
 | `build-info.json`, `SHA256SUMS` | What was built from which commit and toolchain, and every file's hash |
 
 ---
@@ -390,9 +390,9 @@ This compiles the same source with the same versions as Route B, set by hand. An
 Watch for look-alikes: there are several "AsyncTCP" libraries by other authors, and an
 Adafruit fork of SdFat. Only the ones above work.
 
-**You don't need ESP Async WebServer.** Nomad carries its own patched copy (3.12.1, in
+**You don't need ESP Async WebServer.** Travel carries its own patched copy (3.12.1, in
 `src/AsyncWebServer`). Older versions of these instructions asked for the library (3.7.1). A
-copy left installed from an earlier Nomad build is ignored: a test build with 3.7.1 installed
+copy left installed from an earlier Travel build is ignored: a test build with 3.7.1 installed
 came out identical.
 
 You don't need to copy `lv_conf.h` anywhere: the esp32 3.3.3 package puts the sketch folder on
@@ -406,7 +406,7 @@ the include path, so LVGL finds `firmware/JcorpNomadProject/lv_conf.h` by itself
 2. **Tools → Board → esp32 → ESP32S3 Dev Module.**
 3. Set these in the **Tools** menu. Leave everything else at its default.
 
-| Tools menu item | Set to | Default (wrong for Nomad) |
+| Tools menu item | Set to | Default (wrong for Travel) |
 |---|---|---|
 | **USB CDC On Boot** | **Enabled** | Disabled |
 | **Flash Size** | **16MB (128Mb)** | 4MB (32Mb) |
@@ -466,18 +466,18 @@ The ESP32-S3 has to be in its ROM download mode to accept new firmware. Ways to 
 
 - **A new board, or one running other firmware:** hold the **BOOT** button, plug the board into
   the computer, then let go. The screen stays dark; that's normal in download mode.
-- **A Nomad that's running:** admin panel → **Device** → **Power** → **Flash mode**. Nomad
+- **A unit that's running Travel:** admin panel → **Device** → **Power** → **Flash mode**. Travel
   restarts into download mode without unplugging.
-- **A running Nomad on Linux with `tools/flash-nomad.sh` or esptool:** usually nothing. esptool
+- **A running unit, on Linux with `tools/flash-nomad.sh` or esptool:** usually nothing. esptool
   resets the board into download mode over USB by itself (`--before default-reset`). If it can't
   connect, use one of the two ways above.
 
-Don't confuse this with Nomad's BOOT-button features. Holding BOOT *while plugging in* is
+Don't confuse this with Travel's BOOT-button features. Holding BOOT *while plugging in* is
 download mode; holding BOOT for 10 seconds *after* the main screen shows is the admin password
 reset ([9](#9-first-start)).
 
 After a manual download mode (BOOT button), the board may stay in the boot loader after
-flashing. Unplug it and plug it back in to start Nomad.
+flashing. Unplug it and plug it back in to start Travel.
 
 ### 7.2 Find the serial port
 
@@ -514,11 +514,12 @@ tools/flash-nomad.sh firmware/JcorpNomadProject "" /dev/ttyACM1   # name the por
 - Its build goes in `firmware/JcorpNomadProject/build/` (git ignores it) and the files in
   `firmware/JcorpNomadProject/build/dist/`.
 - It uses the pinned toolchain's esptool and resets with `--after watchdog-reset`, so the board
-  restarts into Nomad without a replug.
-- It finds the port with `udevadm`. At the end it waits up to 100 seconds for the `Nomad`
-  hotspot using NetworkManager (`nmcli`). On a machine without WiFi or NetworkManager that last
-  step reports `AP did not return in 100s`, even though the flash worked; check the board's
-  screen instead.
+  restarts into Travel without a replug.
+- It finds the port with `udevadm`. At the end it waits up to 100 seconds for the hotspot to
+  come back, using NetworkManager (`nmcli`). **That check still looks for a hotspot named
+  `Nomad`, the name before the rename to Travel, so for now it always ends with
+  `AP did not return in 100s`, even though the flash worked** ([todo.md](../todo.md)). It does
+  the same on a machine without WiFi or NetworkManager. Check the board's screen instead.
 
 ### 7.4 Option 2: esptool by hand (any OS)
 
@@ -598,7 +599,7 @@ Handy after a WSL2 or Docker build when you don't want to install Python. Espres
 
 ### 7.7 Check that it worked
 
-- **The screen** shows Nomad starting up, then the main screen with the hotspot name and a QR
+- **The screen** shows Travel starting up, then the main screen with the hotspot name and a QR
   code. (A dark screen with a working hotspot means the wrong board build, see [2](#which-board-do-i-have).)
 - With no card inserted, or one it can't read, the screen says so and gives a reason. That's
   expected until you do [section 8](#8-prepare-the-microsd-card).
@@ -617,28 +618,28 @@ Handy after a WSL2 or Docker build when you don't want to install Python. Espres
 A card that already has exFAT, FAT32 or FAT16 on it usually works as it comes. Formatting is
 still worth doing on a new card, to clear out the maker's files and start clean.
 
-What Nomad needs:
+What Travel needs:
 
 - **exFAT** (recommended; required for files of 4 GB or more), FAT32 or FAT16.
 - An **MBR** ("Master Boot Record", "DOS") partition table with the filesystem in the first
-  partition, or no partition table at all. **GPT is not supported**: Nomad won't find the
+  partition, or no partition table at all. **GPT is not supported**: Travel won't find the
   filesystem on a GPT card.
 
 **Windows:** in Explorer, right-click the card → **Format…** → File system **exFAT**,
-Allocation unit size **4096 bytes** (8192 on cards over 512 GB), Volume label `NOMAD`,
+Allocation unit size **4096 bytes** (8192 on cards over 512 GB), Volume label `Travel`,
 **Start**. (Windows uses MBR on SD cards.)
 
 **macOS:** **Disk Utility** → **View → Show All Devices** → select the card itself (the top
-line, not the volume under it) → **Erase** → Name `NOMAD`, Format **ExFAT**, Scheme
+line, not the volume under it) → **Erase** → Name `Travel`, Format **ExFAT**, Scheme
 **Master Boot Record** → **Erase**. The scheme choice only appears when the device, not the
 volume, is selected. From Terminal (replace `diskN` with the card's number from
 `diskutil list`; this erases it):
 
 ```bash
-diskutil eraseDisk ExFAT NOMAD MBRFormat /dev/diskN
+diskutil eraseDisk ExFAT Travel MBRFormat /dev/diskN
 ```
 
-**Linux:** Nomad Card Tools has a guided **Format a card** job (`tools/card-tools/start-linux.sh`,
+**Linux:** Travel Card Tools has a guided **Format a card** job (`tools/card-tools/start-linux.sh`,
 then menu item 16). It needs `exfatprogs` and `parted`. By hand, after checking the device name with
 `lsblk` (**this erases `/dev/sdX`**; make sure it's the card):
 
@@ -648,7 +649,7 @@ sudo umount /dev/sdX?* 2>/dev/null
 sudo wipefs -a /dev/sdX
 sudo parted -s /dev/sdX mklabel msdos
 sudo parted -s /dev/sdX mkpart primary ntfs 1MiB 100%    # "ntfs" sets MBR type 0x07, which exFAT uses
-sudo mkfs.exfat -c 4K -L NOMAD /dev/sdX1                 # -c 8K on cards over about 540 GB
+sudo mkfs.exfat -c 4K -L Travel /dev/sdX1                 # -c 8K on cards over about 540 GB
 ```
 
 ### 8.2 Copy the web interface onto the card
@@ -660,15 +661,15 @@ Everything **inside** `SD_Card_Template/` goes in the **root** of the card, not 
 **Linux:**
 
 ```bash
-cp -r SD_Card_Template/. /media/$USER/NOMAD/     # the trailing /. copies the hidden file too
+cp -r SD_Card_Template/. /media/$USER/Travel/     # the trailing /. copies the hidden file too
 sync
 ```
 
 **macOS:**
 
 ```bash
-cp -R SD_Card_Template/ /Volumes/NOMAD/          # the trailing / copies the contents
-dot_clean -m /Volumes/NOMAD                       # optional: removes the ._ files macOS adds
+cp -R SD_Card_Template/ /Volumes/Travel/          # the trailing / copies the contents
+dot_clean -m /Volumes/Travel                       # optional: removes the ._ files macOS adds
 ```
 
 **Windows:** open `SD_Card_Template`, select everything (Ctrl+A), and copy it onto the card's
@@ -687,7 +688,7 @@ Notes:
 - The template comes with a little **placeholder content** so every page has something to
   show: a placeholder show, a small offline Wikipedia sample in `Archive/`, a map of Washington,
   DC in `Maps/dc/`, and built-in games. Keep it to try things out, or delete it.
-- `Nomad-Card-Tools.zip` is the card tools, carried on the card so you always have them.
+- `Travel-Card-Tools.zip` is the card tools, carried on the card so you always have them.
 - The copy is about 170 MB.
 
 ### 8.3 Add your media
@@ -701,10 +702,10 @@ The rules that trip people up most:
   `Shows/` never appears.
 - **Cover art has the same name as the file:** `Dune.mp4` + `Dune.jpg`.
 - **Files of 4 GB or more need exFAT.**
-- **ZIM archives, maps and translation packs need preparing** with Nomad Card Tools; dropping a
+- **ZIM archives, maps and translation packs need preparing** with Travel Card Tools; dropping a
   `.zim` in `Archive/` isn't enough.
 
-**Nomad Card Tools** (`tools/card-tools/`, or `Nomad-Card-Tools.zip` on the card) copies
+**Travel Card Tools** (`tools/card-tools/`, or `Travel-Card-Tools.zip` on the card) copies
 media in and tells you what will and won't show up, adds ZIM archives, fixes videos that won't
 play, adds maps and translation packs, and rebuilds the index. Start it with
 `START-Windows.bat` or `./start-linux.sh`. It needs Python 3, and ffmpeg for the video jobs. Its
@@ -721,22 +722,22 @@ in the board.
 ## 9. First start
 
 1. **Card in, then power.** Insert the card into the board, then plug the board into any USB
-   port or USB charger. The screen shows Nomad starting, then the main screen.
-2. **Join the hotspot.** The screen shows the WiFi name (`Nomad` by default) and its password,
+   port or USB charger. The screen shows Travel starting, then the main screen.
+2. **Join the hotspot.** The screen shows the WiFi name (`Travel` by default) and its password,
    and a QR code. Scan the QR code with your phone's camera, or join the WiFi and type the
    password, dashes included (like `kmpx-rtqe-wnab`).
-3. **Open Nomad.** Most phones open it by themselves (captive portal). Otherwise go to
-   `http://nomad.lan/` (or `http://192.168.4.1/`).
+3. **Open Travel.** Most phones open it by themselves (captive portal). Otherwise go to
+   `http://traveller.lan/` (or `http://192.168.4.1/`).
 4. **Set the admin password.** Open the admin panel (the **gear** icon). The first time, it
-   asks you to set an admin password: choose **Show the code on Nomad's screen**, type the
+   asks you to set an admin password: choose **Show the code on Travel's screen**, type the
    8-digit code that appears on the board's screen, and choose a password of **10 or more
    characters** (a few words in a row works well). Until this is done, nobody, including you,
-   can change Nomad's settings.
+   can change Travel's settings.
 5. **Build the library index.** Admin panel → **Library** → **Library index** → **Start
    scan**. The first scan of a big card can take a few minutes; the screen shows its progress.
 6. **Turn on the pages you want.** Admin panel → **Pages**. Games, Maps, Archive, Translate,
-   Cookbook, Workshop and Chat start hidden on a new card. Visitor uploads are off until you
-   turn them on there.
+   Cookbook, Workshop and Chat start hidden on a new card, and Play on TV is off. Visitor
+   uploads are off until you turn them on there.
 7. Go back to the menu and enjoy your media.
 
 **Forgot a password?**
@@ -744,13 +745,15 @@ in the board.
 - **WiFi password:** it's in the QR code on the screen, and in the admin panel under
   **Network → Hotspot**.
 - **Admin password:** unplug the board, plug it back in, and once the main screen shows, hold
-  **BOOT for 10 seconds** (within 2 minutes of plugging in). Nomad shows a reset code and its WiFi
+  **BOOT for 10 seconds** (within 2 minutes of plugging in). Travel shows a reset code and its WiFi
   details. In the admin panel choose "set a new password" and type the code within 10 minutes.
   Don't hold BOOT while plugging in: that's download mode ([7.1](#71-put-the-board-in-download-mode)).
 
-**Optional: WiFi Mode.** To serve your home network and TVs instead of running a hotspot:
-admin panel → **Network** → **WiFi Mode**. It needs the admin password. Read the limits in the
-[README's Quick Start](../README.md#quick-start), step 10, first.
+**Optional: WiFi Mode and Play on TV.** To join a network (in a hotel, your travel router)
+instead of running a hotspot: admin panel → **Network** → **WiFi Mode**. It needs the admin
+password. Read the limits in the [README's Quick Start](../README.md#quick-start), step 10,
+first. To cast films to a Chromecast on that network, turn on **Play on TV (Chromecast)** under
+**Pages**; [play-on-tv.md](play-on-tv.md) describes the travel-router setup it's made for.
 
 ---
 
@@ -772,7 +775,7 @@ into download mode without unplugging.
 
 After updating to firmware with the new sign-in, sign in to the admin panel again.
 
-**Over the air (admin panel → Firmware).** Nomad installs only firmware **signed** with a key
+**Over the air (admin panel → Firmware).** Travel installs only firmware **signed** with a key
 compiled into it (`firmware/JcorpNomadProject/NomadReleaseKeys.h`). That file is a placeholder
 with no keys until this fork's owner makes them, so for now every over-the-air file is refused
 and USB is the way to update. If you want over-the-air updates for builds of your own, make
@@ -787,7 +790,7 @@ firmware.
 **By hand:** copy these from the new `SD_Card_Template/` onto the card, replacing what's there:
 
 - every file in the template's top level that has an extension (`*.html`, `*.js`, `*.css`,
-  `*.json`, `*.png`, `*.ico`, `*.jpg`, `Nomad-Card-Tools.zip`)
+  `*.json`, `*.png`, `*.ico`, `*.jpg`, `Travel-Card-Tools.zip`)
 - the `assets/` folder
 - the `EmulatorJS/` folder
 
@@ -796,15 +799,15 @@ folders (`Movies/`, `Shows/`, ...), so your own files and the placeholders you d
 they are.
 
 **From the admin panel** (once this fork publishes signed interface releases): admin panel →
-**Overview** → **Interface update** → **Check for updates**, in WiFi Mode. Nomad checks the
+**Overview** → **Interface update** → **Check for updates**, in WiFi Mode. Travel checks the
 signed list, then installs each file only if it matches.
 
 ### 10.3 Reaching the card without taking it out
 
-Admin panel → **Device** → **Power** → **USB mode**: Nomad restarts and shows its card to the
+Admin panel → **Device** → **Power** → **USB mode**: Travel restarts and shows its card to the
 computer it's plugged into, as a USB drive. It can take over a minute to appear. Copy your
-files, eject the drive on the computer, then unplug Nomad and plug it back in (or press
-**BOOT**) to return to normal. If the computer changed anything, Nomad rescans the card when it
+files, eject the drive on the computer, then unplug Travel and plug it back in (or press
+**BOOT**) to return to normal. If the computer changed anything, Travel rescans the card when it
 starts. Don't run Card Tools' **Speed up archives** over USB mode; use a card reader for that.
 
 ---
@@ -831,7 +834,7 @@ starts. Don't run Card Tools' **Speed up archives** over USB mode; use a card re
 
 | Message or symptom | Cause and fix |
 |---|---|
-| `Nomad needs Async TCP 3.6.0 or newer` | Install **Async TCP by ESP32Async 3.6.0** ([6.2](#62-install-the-four-libraries-exact-versions)). |
+| `Travel needs Async TCP 3.6.0 or newer` | Install **Async TCP by ESP32Async 3.6.0** ([6.2](#62-install-the-four-libraries-exact-versions)). |
 | `Multiple libraries were found for "…"` followed by errors | A look-alike library is installed (another AsyncTCP, the Adafruit SdFat fork). Remove it: in the Library Manager choose **Remove**, or delete its folder from `Documents/Arduino/libraries` (Windows/macOS) or `~/Arduino/libraries` (Linux). An old ESP Async WebServer is harmless and can stay. |
 | Errors inside `lvgl/...` mentioning `lv_` names, or LVGL 9 | lvgl 9.x is installed. Install **8.3.10** exactly. |
 | `exFAT`/`FsFile`/`SdFat` errors | SdFat isn't 2.3.0 by Bill Greiman. |
@@ -850,21 +853,21 @@ starts. Don't run Card Tools' **Speed up archives** over USB mode; use a card re
 | Flashing stops part way, or the port disappears (Linux) | ModemManager sometimes grabs new serial ports. Try `sudo systemctl stop ModemManager` while flashing. Also try a lower `--baud 460800`. |
 | `no Espressif device found` (`flash-nomad.sh`) | The script didn't see USB ID `303a:1001`. Check the cable, or pass the port yourself as the third argument. |
 | After flashing, the log shows `ESP-ROM:esp32s3-20210327` and nothing else | The board stayed in the boot loader. Unplug it and plug it back in, and use `--after watchdog-reset` next time. |
-| `flash-nomad.sh` says `AP did not return in 100s` | Often harmless: the check needs NetworkManager and WiFi on your computer. Look at the board's screen. |
+| `flash-nomad.sh` says `AP did not return in 100s` | Expected for now: the check still looks for the old hotspot name `Nomad` ([7.3](#73-option-1-toolsflash-nomadsh-linux-builds-and-flashes)). It also needs NetworkManager and WiFi on your computer. Look at the board's screen. |
 
 ### On the board
 
 | Symptom | Cause and fix |
 |---|---|
 | Hotspot works but the screen is dark | The other board's build. Flash `s3-usbc` on a USB-C 1.47B, `s3-usba` on a USB-A 1.47 ([2](#which-board-do-i-have)). |
-| The screen shows a card problem | No card, a card it can't read, or one that's not seated. The screen gives the reason. Check that it's exFAT/FAT32/FAT16 with an **MBR** table, not GPT ([8.1](#81-format-it-if-needed)). Nomad restarts by itself once a working card is back. |
+| The screen shows a card problem | No card, a card it can't read, or one that's not seated. The screen gives the reason. Check that it's exFAT/FAT32/FAT16 with an **MBR** table, not GPT ([8.1](#81-format-it-if-needed)). Travel restarts by itself once a working card is back. |
 | Hotspot is there, but the page is blank or "not found" | The interface isn't in the card's **root**. Check that `index.html` is at the top level of the card, not inside a `SD_Card_Template` folder ([8.2](#82-copy-the-web-interface-onto-the-card)). |
 | A page is missing from the menu | It's hidden. Admin panel → **Pages**. |
 | New files don't show up | Rebuild the index: admin panel → **Library** → **Library index** → **Start scan**, or Card Tools menu item 9 (**Rebuild the media index**). Check the folder rules ([8.3](#83-add-your-media)). |
 | A video won't play, or plays without sound | Browser codec support. Run Card Tools' **Fix videos**. |
-| Phone doesn't open Nomad by itself | Go to `http://nomad.lan/` or `http://192.168.4.1/`. Turn off the phone's mobile data if it keeps leaving the hotspot for lacking internet. |
+| Phone doesn't open Travel by itself | Go to `http://traveller.lan/` or `http://192.168.4.1/`. Turn off the phone's mobile data if it keeps leaving the hotspot for lacking internet. |
 | Admin panel says over-the-air firmware isn't signed or is refused | Expected until this fork publishes signing keys. Update over USB ([10.1](#101-firmware)). |
-| Nomad crashed or restarted on its own | Admin panel → **Device** → **Support file** → **Save support file**, then decode it with the `.elf` from the same build: `python3 -I tools/build/decode-crash.py support.json --elf-dir dist/` ([building-and-verifying.md](building-and-verifying.md#decoding-a-crash)). |
+| Travel crashed or restarted on its own | Admin panel → **Device** → **Support file** → **Save support file**, then decode it with the `.elf` from the same build: `python3 -I tools/build/decode-crash.py support.json --elf-dir dist/` ([building-and-verifying.md](building-and-verifying.md#decoding-a-crash)). |
 
 ---
 
@@ -923,5 +926,5 @@ vendored. The source of truth is `firmware/JcorpNomadProject/sketch.yaml` and
 
 - [README](../README.md): features, folder layout, supported formats
 - [building-and-verifying.md](building-and-verifying.md): reproducible builds, checking a release, signing keys, crash decoding, changing the toolchain
-- [tools/card-tools/README.md](../tools/card-tools/README.md): Nomad Card Tools, every job
+- [tools/card-tools/README.md](../tools/card-tools/README.md): Travel Card Tools, every job
 - [security-fixes/README.md](security-fixes/README.md): what this fork changes, and why

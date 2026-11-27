@@ -1,9 +1,11 @@
-# <div align="center">Nomad</div>
+<p align="center"><img src="brand/travel-mark.svg" alt="" width="96"></p>
 
-> **This is [tunlezah/nomad](https://github.com/tunlezah/nomad), a fork of [Jcorp Nomad](https://github.com/Jstudner/jcorp-nomad) by Jcorp Tech, going in a different direction: Jcorp Nomad is built for camping, this fork is built for travel and hotel rooms.** It's GPL-3.0 like the original. The "Jcorp" and "Nomad" names and logos belong to Jcorp Tech ([LICENSING.md](LICENSING.md)). "Nomad" is a working name until this fork has its own name and logo (see [todo.md](todo.md)).
+# <div align="center">Travel</div>
+
+> **Travel is [tunlezah/nomad](https://github.com/tunlezah/nomad), a fork of [Jcorp Nomad](https://github.com/Jstudner/jcorp-nomad) by Jcorp Tech, going in a different direction: Jcorp Nomad is built for camping, Travel is built for hotel rooms.** It's GPL-3.0 like the original. The "Jcorp" and "Nomad" names and logos belong to Jcorp Tech; Travel's name and logo are this fork's ([LICENSING.md](LICENSING.md)).
 
 <p align="center"><b>A portable, offline media server on an ESP32-S3, the size of a USB stick.</b><br>
-Plug it into a USB port and stream films, shows, music and books to every phone, tablet and laptop in the room, with no internet.</p>
+Pack it with your charger, and your own films, shows, music and books play on the phones, tablets and laptops you brought, and on the hotel TV through a Chromecast.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0" />
@@ -13,33 +15,38 @@ Plug it into a USB port and stream films, shows, music and books to every phone,
 
 <p align="center">
   <a href="docs/INSTALL.md"><b>Compile &amp; Install Guide</b></a> &nbsp;|&nbsp;
+  <a href="docs/play-on-tv.md"><b>Play on TV</b></a> &nbsp;|&nbsp;
   <a href="todo.md"><b>To do</b></a> &nbsp;|&nbsp;
   <a href="docs/security-fixes/README.md"><b>Security fixes</b></a>
 </p>
 
-> **Building or installing Nomad? Start with the [complete compiling and installing guide](docs/INSTALL.md).** It goes step by step through the parts, compiling on Linux, Windows or macOS (or in the Arduino IDE), flashing the board, setting up the microSD card, the first start, updating, and fixing the usual problems.
+> **Building or installing Travel? Start with the [complete compiling and installing guide](docs/INSTALL.md).** It goes step by step through the parts, compiling on Linux, Windows or macOS (or in the Arduino IDE), flashing the board, setting up the microSD card, the first start, updating, and fixing the usual problems.
 
-## What is Nomad
+## What is Travel
 
-Nomad is an open-source offline media server the size of a USB stick. It runs entirely on an ESP32-S3, powers itself from any USB port or charger, makes its own WiFi hotspot, and serves the media on its microSD card through a web browser. Up to eight phones, tablets or laptops can watch, listen and read at the same time, each on its own stream, with no internet and no app to install.
+Travel is an open-source offline media server the size of a USB stick. It runs entirely on an ESP32-S3, powers itself from any USB port or charger, and serves the media on its microSD card through a web browser: no app to install, and no internet needed. Up to eight phones, tablets or laptops can watch, listen and read at the same time, each on its own stream.
+
+**Made for hotel rooms.** Travel works two ways:
+
+- **On its own:** Travel makes its own WiFi hotspot, and everyone joins it. Nothing else is needed.
+- **With a travel router and a Chromecast:** a travel router joins the hotel WiFi, Travel joins the router (WiFi Mode, powered from the router's USB port), and a Chromecast on the TV's HDMI joins it too. Then **Play on TV** sends a film from Travel to the TV and turns your phone into the remote, from any phone browser, iPhones included. The Chromecast only has to be set up once, on the router's network, and follows it to every hotel. [docs/play-on-tv.md](docs/play-on-tv.md) explains the setup.
 
 The firmware, the web interface and the card tools are all open source and in this repository, and the case can be 3D printed.
 
-**Where this fork is going.** The aim is a media server you pack for a trip and use in a hotel room: your own films and shows on the devices you brought, with no need for the hotel's WiFi. What that still needs is in [todo.md](todo.md).
-
-**Status: pre-release.** This fork hasn't published a release yet, so for now you build the firmware yourself ([the guide](docs/INSTALL.md)), and updates go over USB. The first release brings a browser flasher and signed updates from the admin panel ([todo.md](todo.md)).
+**Status: pre-release.** Travel hasn't published a release yet, so for now you build the firmware yourself ([the guide](docs/INSTALL.md)), and updates go over USB. The first release brings a browser flasher and signed updates from the admin panel. Play on TV is built and tested on a PC but hasn't been tried on a real Chromecast yet. What's left is in [todo.md](todo.md).
 
 ---
 
 ## What this fork changes
 
-- **Secure first run:** Nomad makes its own WiFi password and shows it on the screen. The admin page stays locked until you set an admin password with a code from the screen. A forgotten admin password is reset with the BOOT button, no PC needed.
+- **Play on TV:** Movies and Shows get a TV button: Travel plays the film on a Chromecast on the same network, and the phone becomes the remote (pause, seek, volume, subtitles, next episode). Travel does the casting itself, so it works from any phone browser with no app. WiFi Mode only (the Chromecast needs the internet), and off until the admin turns it on (Admin, Pages). See [docs/play-on-tv.md](docs/play-on-tv.md).
+- **Secure first run:** Travel makes its own WiFi password and shows it on the screen. The admin page stays locked until you set an admin password with a code from the screen. A forgotten admin password is reset with the BOOT button, no PC needed.
 - **A new look:** a home screen with a search, cards for the sections the admin has switched on and a More card for the rest, one header on every section, and an Appearance panel (the gear) open to everyone: light, dark or match the device, six palettes plus 28 older themes, and your own colours, kept in your browser. The admin can still save one look as everyone's default.
-- **WiFi Mode, hardened:** WiFi Mode needs an admin password. Nomad answers only to its own address and its own names (`nomad.local`, `nomad`, `nomad.lan`, `nomad.home`, `nomad.home.arpa`); any other name is sent to its address, so a web page elsewhere can't take it over by pointing a name at it. Other sites can't read Nomad's files (no CORS) or send it changes. The home network's name and password, and the admin password, are kept in Nomad itself, not on the card. TVs on the home network find Nomad only if you tick "Let TVs on this network find Nomad".
-- **Admin sign-in:** the sign-in is a cookie no page or document on Nomad can read, and "Keep me signed in" lasts 30 days (14 if unused). Nomad asks for the admin password again before big changes: updates, the admin or WiFi password, WiFi Mode, and changing the pages themselves. Sign in again after updating from older firmware.
+- **WiFi Mode, hardened:** WiFi Mode needs an admin password. Travel answers only to its own address and its own names (`traveller.local`, `traveller`, `traveller.lan`, `traveller.home`, `traveller.home.arpa`; not "travel", because `.travel` is a real internet domain that others control). Any other name is sent to its address, so a web page elsewhere can't take it over by pointing a name at it. Other sites can't read Travel's files (no CORS) or send it changes. The network's name and password, and the admin password, are kept in Travel itself, not on the card. TVs on the network find Travel over DLNA only if you tick "Let TVs on this network find Travel".
+- **Admin sign-in:** the sign-in is a cookie no page or document on Travel can read, and "Keep me signed in" lasts 30 days (14 if unused). Travel asks for the admin password again before big changes: updates, the admin or WiFi password, WiFi Mode, and changing the pages themselves. Sign in again after updating from older firmware.
 - **Visitor uploads are off until you turn them on:** admin panel, Pages. With them on, visitors can add photos to Gallery and files to Files and write recipes in Cookbook, and that's all: films, archives, maps and everything else can only be changed by the signed-in admin. A card that had uploads on from older firmware starts with them off, and the admin page says so once.
-- **Untrusted documents are kept in their place:** the PDF and e-book readers don't run a document's scripts, HTML and SVG files from the card's folders are sandboxed, and no page on Nomad can read the admin's sign-in.
-- **ZIM archives are sandboxed and checked:** an archive's pages run in a sandbox where they can't reach Nomad's admin, and a damaged or malicious archive shows a "could not be read" note instead of crashing Nomad.
+- **Untrusted documents are kept in their place:** the PDF and e-book readers don't run a document's scripts, HTML and SVG files from the card's folders are sandboxed, and no page on Travel can read the admin's sign-in.
+- **ZIM archives are sandboxed and checked:** an archive's pages run in a sandbox where they can't reach Travel's admin, and a damaged or malicious archive shows a "could not be read" note instead of crashing Travel.
 - **Card tools you can trust:** the tools install only hash-pinned Python libraries and translation models, and a map pack list can only write map data into `/Maps`.
 - **Updates from this repository only:** firmware and interface updates are accepted only when signed with this fork's own keys, and the build is reproducible byte for byte ([building-and-verifying.md](docs/building-and-verifying.md)). This is ready in the code; it starts working with the first release ([todo.md](todo.md)).
 
@@ -52,6 +59,7 @@ The reasoning, the threat each fix answers and its tests are in [docs/security-f
 **Media**
 
 - **Movies & Shows:** season and special folder support, Up next, seek previews and resume on every episode.
+- **Play on TV:** cast a film or an episode to a Chromecast, with the phone as the remote (WiFi Mode; see above).
 - **Music Player:** background playback with no gap between songs, subdirectory playlists and a Queue.
 - **Digital Library:** EPUB, PDF, a Comic/Webtoon reader, audiobooks, and read aloud for e-books.
 - **Subtitles:** sidecar subtitle files attach themselves to a video by filename, with selectable language tracks.
@@ -61,7 +69,7 @@ The reasoning, the threat each fix answers and its tests are in [docs/security-f
 
 **Offline libraries**
 
-- **Offline Encyclopedia:** ZIM archives (Wikipedia, Gutenberg, TED and others) served by Nomad itself, with fast search.
+- **Offline Encyclopedia:** ZIM archives (Wikipedia, Gutenberg, TED and others) served by Travel itself, with fast search.
 - **Offline Maps:** vector map packs with place search, Nearby, and turn-by-turn directions with voice and rerouting. Build the packs from OpenStreetMap data with the card tools.
 - **Offline Translation:** in-browser translation between installed language pairs, with a conversation mode, no internet ever.
 - **Cookbook:** recipe library with tick-off ingredient and step checklists.
@@ -71,31 +79,31 @@ The reasoning, the threat each fix answers and its tests are in [docs/security-f
 
 - **Watch Together:** pick something as a group and everyone watches it at the same moment.
 - **Games:** ROMs play in the browser through EmulatorJS (the cores ship on the card), plus built-in games (Chess, Go, 2048, Minesweeper, Snake and more) and DOOM with the free Freedoom data.
-- **Local Multiplayer:** two-player game rooms over Nomad's own WiFi.
+- **Local Multiplayer:** two-player game rooms over Travel's own WiFi.
 - **Chat:** a simple local chat room for everyone connected.
 
 **The device**
 
 - **exFAT & FAT32:** any card format, detected at start-up. Cards over 32 GB and files over 4 GB both work.
-- **Hotspot or WiFi Mode:** Nomad runs its own hotspot, or joins an existing WiFi network, with automatic fallback to the hotspot so you can't lock yourself out.
-- **Captive Portal:** joining the hotspot opens Nomad on its own.
-- **QR code to join:** the main screen can show a QR code in place of the logo. Scan it and your phone joins the hotspot, no typing. In WiFi Mode it opens Nomad's address instead. Admin panel, Device, Screen.
+- **Hotspot or WiFi Mode:** Travel runs its own hotspot, or joins an existing WiFi network (a travel router, say), with automatic fallback to the hotspot so you can't lock yourself out.
+- **Captive Portal:** joining the hotspot opens Travel on its own.
+- **QR code to join:** the main screen can show a QR code in place of the logo. Scan it and your phone joins the hotspot, no typing. In WiFi Mode it opens Travel's address instead. Admin panel, Device, Screen.
 - **Status screens:** starting up, indexing, card scans, USB mode, card problems, updates and shutting down each get a full-screen page. Indexing shows what it's on and a live count, and a card scan draws a ring of what's on the card by type.
 - **Admin Panel:** device controls, library indexing, per-page switches, Activity, card health, themes and a WiFi QR code, behind a sign-in.
 - **Themes:** six palettes, 28 older themes, or your own colours, from the Appearance panel. The admin can save one look as everyone's default.
 - **File Browser:** upload, rename, delete, download, and inline file editing (easiest on a computer).
-- **USB mode:** shows the card to the computer Nomad is plugged into, so you can copy files without taking the card out.
-- **Firmware updates:** from the admin panel with a signed build, no PC needed, rolling back on its own if the new one fails. Over USB until this fork's first release ([todo.md](todo.md)).
-- **Interface updates:** admin panel, Overview, Interface update, Check for updates (in WiFi Mode). Nomad installs only interface builds signed by this project's key, and takes each file only if it matches the signed list. Available from the first release ([todo.md](todo.md)).
+- **USB mode:** shows the card to the computer Travel is plugged into, so you can copy files without taking the card out.
+- **Firmware updates:** from the admin panel with a signed build, no PC needed, rolling back on its own if the new one fails. Over USB until the first release ([todo.md](todo.md)).
+- **Interface updates:** admin panel, Overview, Interface update, Check for updates (in WiFi Mode). Travel installs only interface builds signed by this project's key, and takes each file only if it matches the signed list. Available from the first release ([todo.md](todo.md)).
 - **Mobile-friendly:** built for phones first, and works on older iPhones.
 
 **Reliability**
 
 - **Power cuts are safe:** settings are swapped in safely, and put back on the next start if a save got cut off. Restart, shutdown and USB mode finish saving before they run.
-- **Card problems:** if the card is pulled or stops answering, the screen says so and Nomad restarts on its own once the card is back. A card it can't read gets a reason, not just "No SD card". Card reads get a second try.
-- **Card full:** the storage bar turns red and says Card full, and uploads stop a little before the card fills, so settings can still save. Free space on FAT32 is counted by Nomad, not estimated.
+- **Card problems:** if the card is pulled or stops answering, the screen says so and Travel restarts on its own once the card is back. A card it can't read gets a reason, not just "No SD card". Card reads get a second try.
+- **Card full:** the storage bar turns red and says Card full, and uploads stop a little before the card fills, so settings can still save. Free space on FAT32 is counted by Travel, not estimated.
 - **Indexes can't come out half built:** a card hiccup during a scan keeps the old index and tries again, and a reindex from the admin panel always rebuilds.
-- **Players recover on their own:** if Nomad is busy or restarts mid-film, Movies and Shows pick up where you were. Closing a player frees its slot right away for someone else.
+- **Players recover on their own:** if Travel is busy or restarts mid-film, Movies and Shows pick up where you were. Closing a player frees its slot right away for someone else.
 - **Big deletes run in the background,** so deleting a season doesn't stall everyone else.
 - **Chat times** come from the active users, so one phone with the wrong clock doesn't throw messages out of order.
 
@@ -103,7 +111,7 @@ The reasoning, the threat each fix answers and its tests are in [docs/security-f
 
 ## Hardware Requirements
 
-Nomad runs on two Waveshare boards. It relies on their exact hardware (16 MB of flash, octal PSRAM, the screen and the SD wiring), so other boards aren't supported.
+Travel runs on two Waveshare boards. It relies on their exact hardware (16 MB of flash, octal PSRAM, the screen and the SD wiring), so other boards aren't supported.
 
 | Board | Connector | Build name |
 |---|---|---|
@@ -118,21 +126,22 @@ You also need:
 - **a computer with a USB port**, to flash the board and set up the card (and a data USB cable for the USB-C board)
 - optional: a **microSD extender**, which makes the card easier to reach in a case
 - optional: a **3D-printed case**: `case/` has a bottom and a top for each board (USB-A and USB-C)
+- optional, for Play on TV: a **travel router** with a USB port (the setup in [docs/play-on-tv.md](docs/play-on-tv.md) uses a GL.iNet) and a **Chromecast**
 
 ---
 
 ## Getting the firmware
 
-**Build it yourself.** Until this fork's first release, this is the way. The [compiling and installing guide](docs/INSTALL.md) covers Linux, Windows (WSL2), macOS (Docker) and the Arduino IDE, then flashing, the card and the first start.
+**Build it yourself.** Until Travel's first release, this is the way. The [compiling and installing guide](docs/INSTALL.md) covers Linux, Windows (WSL2), macOS (Docker) and the Arduino IDE, then flashing, the card and the first start.
 
-**Flash it from your browser** (from the first release). This fork's flash page, **[tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/)**, goes live with the first release. It needs Chrome or Edge on a computer, or Chrome on Android, and writes this fork's firmware for either board in under a minute. It can't format a card (a web page has no access to drives), but you usually don't need to: exFAT, FAT32 and FAT16 cards all mount as they come.
+**Flash it from your browser** (from the first release). Travel's flash page, **[tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/)**, goes live with the first release. It needs Chrome or Edge on a computer, or Chrome on Android, and writes Travel's firmware for either board in under a minute. It can't format a card (a web page has no access to drives), but you usually don't need to: exFAT, FAT32 and FAT16 cards all mount as they come.
 
-## Moving a Nomad to this fork's updates
+## Moving a unit to Travel's updates
 
-A Nomad running firmware from anywhere else only accepts updates signed by that firmware's keys, and nothing over the air can change that, so moving it to this fork's updates takes one flash over USB. After that, firmware and interface updates come from this repository in the admin panel.
+A unit running firmware from anywhere else only accepts updates signed by that firmware's keys, and nothing over the air can change that, so moving it to Travel's updates takes one flash over USB. After that, firmware and interface updates come from this repository in the admin panel.
 
-1. Flash this fork's firmware over USB, from the flash page (once it's live) or your own build ([guide, section 7](docs/INSTALL.md#7-flash-the-firmware-onto-the-board)). The admin panel's "Flash mode" button puts the board into download mode.
-2. Keep the settings: on the flash page leave **"Erase device"** unticked; with your own build, use the normal (not the fresh-install) flash.
+1. Flash Travel over USB, from the flash page (once it's live) or your own build ([guide, section 7](docs/INSTALL.md#7-flash-the-firmware-onto-the-board)). The admin panel's "Flash mode" button puts the board into download mode.
+2. Keep the settings: on the flash page leave **"Erase device"** unticked; with your own build, use the normal (not the fresh-install) flash. That keeps the unit's own settings and the card as they are. A card still on an older default hotspot name becomes "Travel"; any other name is kept.
 3. Check: admin panel, Firmware says "Updates from tunlezah/nomad on GitHub. Accepts firmware signed with ..." and a key id. Compare that id with the one on the flash page and in this repository's release notes.
 
 The key ids will be listed here once the keys are made ([todo.md](todo.md)).
@@ -161,20 +170,21 @@ The short version. Every step is explained in detail, with troubleshooting, in t
 
 1. Build the firmware with `tools/build.sh` or the Arduino IDE and flash it over USB (see the [guide](docs/INSTALL.md)), or, from the first release, use the browser flasher.
 2. Copy everything inside `/SD_Card_Template/` to the root of the card. Any exFAT or FAT32 card works as-is; you only need to format if the card is brand new or broken.
-3. Place media in `/Movies`, `/Shows`, `/Books`, `/Music`, `/Gallery`, `/Files`, `/Games`, `/Cookbook`, `/Workshop`. (ZIMs, Maps and Translate packs get prepared with the card tools, see below.)
-4. Insert the SD card and plug Nomad into a USB port.
-5. Look at Nomad's screen: it shows its WiFi name (`Nomad`) and password, and a QR code. Scan the code with your phone's camera, or join the WiFi and type the password. A build from this repository's source makes its own password the first time it starts (12 letters in three groups, like `kmpx-rtqe-wnab`, typed with the dashes) and keeps it. To compile in a password of your own instead, put `#define NOMAD_DEFAULT_AP_PASSWORD "your-password"` (8 to 63 characters) in `firmware/JcorpNomadProject/NomadLocal.h`, which git ignores.
-6. Open the browser interface (most phones open it by themselves; otherwise go to `http://nomad.lan/`).
-7. Open the admin panel (gear icon). The first time, it asks you to set an admin password: tap **Show the code on Nomad's screen**, type the 8-digit code that appears on Nomad's screen, and choose a password of 10 or more characters (a few words in a row works well). Until then nobody, including you, can change Nomad's settings. Then go to **Library index** → **Start scan**.
+3. Place media in `/Movies`, `/Shows`, `/Books`, `/Music`, `/Gallery`, `/Files`, `/Games`, `/Cookbook`, `/Workshop`. (ZIMs, Maps and Translate packs get prepared with Travel Card Tools, see below.)
+4. Insert the SD card and plug Travel into a USB port.
+5. Look at Travel's screen: it shows its WiFi name (`Travel`) and password, and a QR code. Scan the code with your phone's camera, or join the WiFi and type the password. A build from this repository's source makes its own password the first time it starts (12 letters in three groups, like `kmpx-rtqe-wnab`, typed with the dashes) and keeps it. To compile in a password of your own instead, put `#define NOMAD_DEFAULT_AP_PASSWORD "your-password"` (8 to 63 characters) in `firmware/JcorpNomadProject/NomadLocal.h`, which git ignores.
+6. Open the browser interface (most phones open it by themselves; otherwise go to `http://traveller.lan/`).
+7. Open the admin panel (gear icon). The first time, it asks you to set an admin password: tap **Show the code on Travel's screen**, type the 8-digit code that appears on Travel's screen, and choose a password of 10 or more characters (a few words in a row works well). Until then nobody, including you, can change Travel's settings. Then go to **Library index** → **Start scan**.
 8. The first scan may take a few minutes on a big card.
-9. Turn on the pages you want under **Pages** (Games, Maps, Archive, Translate, Cookbook, Workshop and Chat start hidden), go back to the home screen and enjoy your media.
-10. Optional: to serve an existing network (and TVs) instead of running a hotspot, open the admin panel → **WiFi Mode** and join it from there. It needs an admin password. What it still can't do, because Nomad speaks plain HTTP:
-    - Anyone on the same network who can capture traffic (anyone with its password, in practice) can copy the admin sign-in while you use it, or answer `nomad.local` in Nomad's place. The sign-in itself never sends your password, but a captured one can be guessed at offline, which is why a long admin password matters. A guest network, or one that keeps devices apart, is still the better choice.
-    - The network's password and the admin password aren't on the card, so they don't leave with it or show up in USB mode. They are in Nomad's own memory, which someone holding Nomad and a computer can still read. Older copies of `settings.json` can stay in the card's free space until overwritten: if you've lent the card out, change that WiFi password.
-    - A card moved to another Nomad doesn't take the network with it: that belongs to the device and the place.
+9. Turn on the pages you want under **Pages** (Games, Maps, Archive, Translate, Cookbook, Workshop and Chat start hidden, and so does Play on TV), go back to the home screen and enjoy your media.
+10. Optional: to join a network (a travel router, for Play on TV and TVs) instead of running a hotspot, open the admin panel → **WiFi Mode** and join it from there. It needs an admin password. What it still can't do, because Travel speaks plain HTTP:
+    - Anyone on the same network who can capture traffic (anyone with its password, in practice) can copy the admin sign-in while you use it, or answer `traveller.local` in Travel's place. The sign-in itself never sends your password, but a captured one can be guessed at offline, which is why a long admin password matters. Your own travel router is better than a shared network.
+    - The network's password and the admin password aren't on the card, so they don't leave with it or show up in USB mode. They are in Travel's own memory, which someone holding Travel and a computer can still read. Older copies of `settings.json` can stay in the card's free space until overwritten: if you've lent the card out, change that WiFi password.
+    - A card moved to another unit doesn't take the network with it: that belongs to the device and the place.
+    - WiFi Mode joins a network with a name and password only. It can't get past a hotel network's sign-in page, so in a hotel let a travel router do that, or use the hotspot.
     - Going back to firmware from before this fork's WiFi Mode change finds no admin password on the card; set one again.
 
-**Forgot a password?** The WiFi password is on the screen's QR code, and in the admin panel under Hotspot. For the admin password: unplug Nomad, plug it back in, and once the main screen shows, hold the BOOT button for 10 seconds (within 2 minutes of plugging in). Nomad shows a reset code and its WiFi details. Open the admin panel, choose "set a new password", and type the code within 10 minutes. Your old password keeps working until then. Don't hold BOOT while plugging in: that starts the chip's flashing mode (unplug and try again).
+**Forgot a password?** The WiFi password is on the screen's QR code, and in the admin panel under Hotspot. For the admin password: unplug Travel, plug it back in, and once the main screen shows, hold the BOOT button for 10 seconds (within 2 minutes of plugging in). Travel shows a reset code and its WiFi details. Open the admin panel, choose "set a new password", and type the code within 10 minutes. Your old password keeps working until then. Don't hold BOOT while plugging in: that starts the chip's flashing mode (unplug and try again).
 
 ---
 
@@ -252,16 +262,16 @@ The short version. Every step is explained in detail, with troubleshooting, in t
 /Maps
     /pennsylvania
         manifest.json
-        (map data, built with the card tools)
+        (map data, built with Travel Card Tools)
 
 /Translate
     manifest.json
-    (language packs, installed with the card tools)
+    (language packs, installed with Travel Card Tools)
 
 /Archive
     wikipedia_en_all_maxi.zim
     /.nomad-zim
-        (search index, built by the card tools)
+        (search index, built by Travel Card Tools)
 
 (plus the web interface files from SD_Card_Template, in the card's root)
 ```
@@ -270,36 +280,36 @@ The short version. Every step is explained in detail, with troubleshooting, in t
 
 ## Supported Formats
 
-- **Video:** `.mp4, .webm, .m4v` play everywhere. `.mkv, .avi, .mov` are listed too, but whether they play is down to your browser (Safari is usually fine with `.mov`, Chrome usually is not with `.mkv`). Remux to `.mp4`, or run **Fix videos** in the card tools.
+- **Video:** `.mp4, .webm, .m4v` play everywhere. `.mkv, .avi, .mov` are listed too, but whether they play is down to your browser (Safari is usually fine with `.mov`, Chrome usually is not with `.mkv`). Remux to `.mp4`, or run **Fix videos** in Travel Card Tools.
 - **Audio:** `.mp3, .flac, .wav, .ogg, .aac, .m4a`, plus `.opus` with the same browser caveat as above.
 - **Subtitles:** `.srt, .vtt, .ass, .ssa, .sub` - drop them next to the video with the same name. `Movie.srt` or `Movie.en.srt` both attach, language suffixes become selectable tracks, and `.srt` is converted to WebVTT on the fly because browsers render nothing for raw SRT.
 - **Books:** `.pdf, .epub, .cbz, .cbr`
 - **Images:** `.jpg, .jpeg, .png, .webp, .gif, .bmp, .avif`
-- **Archives:** `.zim` (offline Wikipedia and other ZIM-format wikis). These need preparing: you can't just drop a `.zim` in. Add them with the card tools' **Add ZIM archives**.
+- **Archives:** `.zim` (offline Wikipedia and other ZIM-format wikis). These need preparing: you can't just drop a `.zim` in. Add them with **Add ZIM archives** in [Travel Card Tools](#travel-card-tools).
 - **Games:** ROMs for the systems EmulatorJS supports (GB, GBC, GBA, NES, SNES, Genesis, and others), `.wad` files for DOOM, plus `.html` files for built-in games
-- **Maps:** map packs built with the card tools, in `/Maps`
+- **Maps:** map packs built with Travel Card Tools, in `/Maps`
 - **Recipes:** `.md`, `.cook`, or `.json` files in `/Cookbook`
 - **3D Models:** `.stl`, `.3mf`, `.obj` in `/Workshop`
-- **Translation:** language packs installed into `/Translate` with the card tools
+- **Translation:** language packs installed into `/Translate` with Travel Card Tools
 
 ---
 
-## Card Tools
+## Travel Card Tools
 
-Some content needs a one-time prep step on your computer before Nomad can use it: ZIM archives, maps and translation packs. **Nomad Card Tools** ([`tools/card-tools`](tools/card-tools/README.md)) does that, along with adding media, checking a card, fixing videos and rebuilding the index, all from one menu on Windows or Linux.
+Some content needs a one-time prep step on your computer before Travel can use it: ZIM archives, maps and translation packs. **Travel Card Tools** ([`tools/card-tools`](tools/card-tools/README.md)) does that, along with adding media, checking a card, fixing videos and rebuilding the index, all from one menu on Windows or Linux.
 
-A copy comes on every card as `Nomad-Card-Tools.zip`, so you always have one with you.
+A copy comes on every card as `Travel-Card-Tools.zip`, so you always have one with you. Its format option names the card "Travel", which is also the name a computer shows for the drive in USB mode.
 
 ---
 
 ## Roadmap
 
-What this fork still needs, including everything above that's marked as coming with the first release, is in [todo.md](todo.md).
+What Travel still needs, including everything above that's marked as coming with the first release, is in [todo.md](todo.md).
 
 ---
 
 ## License
 
-GPL-3.0-or-later ([LICENSE](LICENSE)); the case models are CC BY-SA 4.0. Build it, change it, sell it, as long as you share the source with whoever gets it. [LICENSING.md](LICENSING.md) explains what's covered, and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists the other projects that ship with it.
+GPL-3.0-or-later ([LICENSE](LICENSE)); the case models are CC BY-SA 4.0. Build it, change it, sell it, as long as you share the source with whoever gets it and give your version its own name and logo. [LICENSING.md](LICENSING.md) explains what's covered, and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists the other projects that ship with it.
 
 Contributions via pull requests are welcome.

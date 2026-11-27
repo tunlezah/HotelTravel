@@ -19,29 +19,29 @@
 </head>
 <body>
 <h1>{{NAME}} updates</h1>
-<p>This site is where Nomad units running <a href="{{REPO}}">tunlezah/nomad</a> firmware look for
+<p>This site is where Travel units running <a href="{{REPO}}">tunlezah/nomad</a> firmware look for
 updates. It is built only from this project's published
 <a href="{{REPO}}/releases">releases</a>, and every firmware file and interface list on it is signed
-offline by the project owner. Nomad checks that signature itself before it installs anything, so
+offline by the project owner. Travel checks that signature itself before it installs anything, so
 the site being here, or anywhere else, is not what makes an update trusted.</p>
 
 <h2>Channels</h2>
-<p>Each Nomad follows one channel, chosen on its admin page (Firmware). New units follow Stable.</p>
+<p>Each unit follows one channel, chosen on its admin page (Firmware). New units follow Stable.</p>
 <table>
 <tr><th>Channel</th><th>Release</th><th>Firmware</th><th>Interface</th><th>Signed by</th></tr>
 {{CHANNELS}}
 </table>
 
 <h2>Keys</h2>
-<p>A Nomad on this firmware shows which keys it accepts on its admin page (Firmware). They should
+<p>A unit on this firmware shows which keys it accepts on its admin page (Firmware). They should
 match these:</p>
 <ul>
 {{KEYS}}
 </ul>
 
 <h2>Install over USB</h2>
-<p>A Nomad still on the original Jcorp Nomad firmware only accepts that author's updates. Moving it to
-this project's updates takes one USB flash from a computer: <a href="flash/">the flash page</a>.
+<p>A Jcorp Nomad still on its original firmware only accepts that author's updates. Moving it to
+this project's firmware and updates takes one USB flash from a computer: <a href="flash/">the flash page</a>.
 Your settings and the card are kept.</p>
 
 <h2>Source</h2>
@@ -51,10 +51,10 @@ Your settings and the card are kept.</p>
 </ul>
 
 <h2>Privacy</h2>
-<p>Nomad never contacts this site by itself. A unit asks for a firmware update only when an admin
+<p>Travel never contacts this site by itself. A unit asks for a firmware update only when an admin
 presses "Check for updates" in WiFi Mode, and an interface update is fetched by the admin's own phone
 or computer. GitHub, which hosts this site, logs the public IP address of whoever asks (the unit's
-or the phone's), and the phone's request names the Nomad page it came from (its local address or
+or the phone's), and the phone's request names the Travel page it came from (its local address or
 name, in the Origin header).</p>
 </body>
 </html>

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-map_packs: download map packs onto a Nomad card, and take them off again.
+map_packs: download map packs onto a Travel card, and take them off again.
 
-Packs come from Nomad's download site (map_catalog.py builds them). An area pack (a US
+Packs come from Travel's download site (map_catalog.py builds them). An area pack (a US
 state, a Canadian province, a country or part of one) is its street map, turn by turn
 directions and place search. It builds on packs every card with maps has: World (zoomed
 out), its continent's overview (the map between the areas you have) and its continent's
@@ -80,7 +80,7 @@ class Catalog:
             self.base = p.parent.as_uri() + "/"
             self.idx = json.loads(p.read_text(encoding="utf-8"))
         if self.idx.get("format") != 2:
-            raise ValueError("this pack list is in a format this version can't read. Update Nomad Tools and try again")
+            raise ValueError("this pack list is in a format this version can't read. Update Travel Tools and try again")
         self.packs = [p for p in self.idx["packs"] if p.get("kind") == "maps"]
         # a pack id becomes a folder name on the card, so a strange one drops the pack
         for p in [p for p in self.packs if not nc.pack_id_ok(p.get("id"))]:
@@ -466,7 +466,7 @@ def browse(cat: Catalog, card: Card, have: dict) -> list[str] | None:
 def run(dest: str | None = None, index: str = INDEX, want: list[str] | None = None, list_only: bool = False,
         drop: list[str] | None = None, assume_yes: bool = False) -> int:
     nc.banner("Download map packs")
-    print("Maps for Nomad's Maps page, by area, with street maps, turn by turn directions and")
+    print("Maps for Travel's Maps page, by area, with street maps, turn by turn directions and")
     print("place search. Packs join up into one map, and nothing is stored twice.")
     try:
         cat = Catalog(index)
@@ -545,7 +545,7 @@ def run(dest: str | None = None, index: str = INDEX, want: list[str] | None = No
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Download map packs onto a Nomad card, or take them off.")
+    ap = argparse.ArgumentParser(description="Download map packs onto a Travel card, or take them off.")
     ap.add_argument("card", nargs="?", help="where the card is mounted (skips the card picker)")
     ap.add_argument("--index", default=INDEX, help="pack list URL (or a local catalog folder, for testing)")
     ap.add_argument("--list", action="store_true", help="show what's available without downloading anything")

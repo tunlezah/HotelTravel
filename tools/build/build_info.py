@@ -75,7 +75,7 @@ def main():
         # here so a change to it shows up in the release diff (plan 6.7 §4.9)
         with zipfile.ZipFile(a.card_tools) as z:
             names = sorted(n for n in z.namelist() if not n.endswith("/"))
-        info["cardTools"] = {"zip": "SD_Card_Template/Nomad-Card-Tools.zip", "sha256": sha256_file(a.card_tools),
+        info["cardTools"] = {"zip": "SD_Card_Template/Travel-Card-Tools.zip", "sha256": sha256_file(a.card_tools),
                              "files": len(names),
                              "namesSha256": hashlib.sha256("\n".join(names).encode()).hexdigest()}
     for board in a.board:

@@ -2,7 +2,7 @@
 """
 mp4_rechunk: lay an MP4 out in one-second chunks so its index (moov) is smaller.
 
-A browser plays nothing until it has the whole index, and Nomad sends ~0.4 MB/s to
+A browser plays nothing until it has the whole index, and Travel sends ~0.4 MB/s to
 one viewer, so a 4 MB index is 10 s of black screen. Encoders usually write every
 frame as its own chunk, which costs two table rows a frame (chunk offset, chunk map)
 in each track. One chunk a second per track holds the same samples in the same order
