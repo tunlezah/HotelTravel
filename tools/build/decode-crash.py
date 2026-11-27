@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn the crash in a Nomad support file into function names:
+"""Turn the crash in a Travel support file into function names:
 
     python3 -I tools/build/decode-crash.py support.json --elf-dir dist/ [--addr2line PATH]
 

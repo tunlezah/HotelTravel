@@ -32,7 +32,7 @@ from pmtiles.tile import (Compression, deserialize_directory, deserialize_header
                           zxy_to_tileid)
 from pmtiles.writer import Writer
 
-UA = "nomad-map-packs/1.0 (offline map packs for Jcorp Nomad)"
+UA = "travel-map-packs/1.0 (offline map packs for Travel)"
 GAP = 512 * 1024          # merge ranges closer than this; the gap is read and thrown away
 CHUNK = 48 * 1024 * 1024  # but never fetch more than this in one request
 THREADS = 4

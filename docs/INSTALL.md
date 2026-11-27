@@ -327,7 +327,7 @@ accident):
 ```c
 // firmware/JcorpNomadProject/NomadLocal.h
 #define NOMAD_DEFAULT_AP_PASSWORD "your-password-here"   // 8 to 63 characters
-// #define NOMAD_DEFAULT_AP_SSID "MyNomad"               // optional, 1 to 32 bytes; default "Travel"
+// #define NOMAD_DEFAULT_AP_SSID "MyTravel"              // optional, 1 to 32 bytes; default "Travel"
 ```
 
 - It's the starting value only. A card that already holds its own hotspot settings keeps them,
@@ -516,10 +516,11 @@ tools/flash-nomad.sh firmware/JcorpNomadProject "" /dev/ttyACM1   # name the por
 - It uses the pinned toolchain's esptool and resets with `--after watchdog-reset`, so the board
   restarts into Travel without a replug.
 - It finds the port with `udevadm`. At the end it waits up to 100 seconds for the hotspot to
-  come back, using NetworkManager (`nmcli`). **That check still looks for a hotspot named
-  `Nomad`, the name before the rename to Travel, so for now it always ends with
-  `AP did not return in 100s`, even though the flash worked** ([todo.md](../todo.md)). It does
-  the same on a machine without WiFi or NetworkManager. Check the board's screen instead.
+  come back, using NetworkManager (`nmcli`). It looks for the build's default hotspot name:
+  `NOMAD_DEFAULT_AP_SSID` from your `NomadLocal.h` if it sets one, otherwise `Travel` (from
+  `NomadBrand.h`). If your card gives the hotspot its own name, run it with
+  `NOMAD_AP_SSID="that name"`; `NOMAD_AP_SSID=` skips the wait. Without NetworkManager or WiFi
+  it doesn't wait: check the board's screen. Either way, a flash that worked exits 0.
 
 ### 7.4 Option 2: esptool by hand (any OS)
 
@@ -853,7 +854,7 @@ starts. Don't run Card Tools' **Speed up archives** over USB mode; use a card re
 | Flashing stops part way, or the port disappears (Linux) | ModemManager sometimes grabs new serial ports. Try `sudo systemctl stop ModemManager` while flashing. Also try a lower `--baud 460800`. |
 | `no Espressif device found` (`flash-nomad.sh`) | The script didn't see USB ID `303a:1001`. Check the cable, or pass the port yourself as the third argument. |
 | After flashing, the log shows `ESP-ROM:esp32s3-20210327` and nothing else | The board stayed in the boot loader. Unplug it and plug it back in, and use `--after watchdog-reset` next time. |
-| `flash-nomad.sh` says `AP did not return in 100s` | Expected for now: the check still looks for the old hotspot name `Nomad` ([7.3](#73-option-1-toolsflash-nomadsh-linux-builds-and-flashes)). It also needs NetworkManager and WiFi on your computer. Look at the board's screen. |
+| `flash-nomad.sh` says `flashed, but no hotspot '…' in 100s` | The flash itself worked. The board's hotspot has another name (the card's own, or the unit is in WiFi Mode), or it didn't start: look at the board's screen. For a hotspot with its own name, run with `NOMAD_AP_SSID="that name"` ([7.3](#73-option-1-toolsflash-nomadsh-linux-builds-and-flashes)). |
 
 ### On the board
 

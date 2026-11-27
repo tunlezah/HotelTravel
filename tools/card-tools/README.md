@@ -379,5 +379,5 @@ you, but if you want to make one by hand:
 ## License
 
 Same as Travel itself: [GPL-3.0](LICENSE). Build it, change it, sell it, as long as you share the
-source with whoever gets it and give your version its own name. The Jcorp, Travel and Travel names
+source with whoever gets it and give your version its own name. The Jcorp, Nomad and Travel names
 and logos aren't covered. These tools come from the original author's Nomad Tools.

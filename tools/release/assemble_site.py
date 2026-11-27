@@ -301,7 +301,7 @@ def check_ui(manifest_data, zip_path, v, keys, signed=True):
     try:
         fields, files, removes, signed_len, sig = uim.parse(manifest_data)
     except nomadfw.ToolError as e:
-        raise Refused("the interface list doesn't parse the way Nomad reads it: %s" % e)
+        raise Refused("the interface list doesn't parse the way Travel reads it: %s" % e)
     who = None
     if signed:
         if sig is None:
@@ -413,7 +413,7 @@ def check_release(d, tag, keys, draft=False):
         code, fmeta, who = nomadfw.parse_trailer(t, len(data), hashlib.sha256(image).digest(),
                                                  keys if signed else [("unsigned", b"x")])
         if signed and code != "ok":
-            raise Refused("%s: %s fails Nomad's check: %s%s" % (
+            raise Refused("%s: %s fails Travel's check: %s%s" % (
                 tag, os.path.basename(fw), code,
                 " (not signed)" if code == "sig_len" else
                 " (no key in NomadReleaseKeys.h signed it)" if code == "bad_sig" else
@@ -466,7 +466,7 @@ def firmware_json(channel, conf, rel):
                 "size": b["size"], "sha256": b["sha256"], "usbOnly": conf["usbOnly"], "notes": rel["url"]}
     data = (json.dumps(doc, indent=1) + "\n").encode()
     if len(data) > MAX_FIRMWARE_JSON:
-        raise Refused("%s/firmware.json would be %d bytes; Nomad reads at most %d" % (channel, len(data), MAX_FIRMWARE_JSON))
+        raise Refused("%s/firmware.json would be %d bytes; Travel reads at most %d" % (channel, len(data), MAX_FIRMWARE_JSON))
     return data
 
 
@@ -580,7 +580,7 @@ def build_site(chans, rels, keys, out, ewt_tgz, max_bytes):
             # the same signed bytes on every channel it names (D2): promotion needs no re-signing
             total += write_file(os.path.join(upd, ch, "ui-manifest.txt"), rel["ui_manifest"])
         elif ch in REQUIRED_CHANNELS:
-            raise Refused("%s's interface list is signed for %s, not %s; Nomad on %s would refuse it "
+            raise Refused("%s's interface list is signed for %s, not %s; Travel on %s would refuse it "
                           "(re-sign it with that channel to promote it, decision D2)" % (
                               rel["tag"], " ".join(rel["ui_fields"]["channels"]), ch, ch))
     for tag, rel in sorted(rels.items()):

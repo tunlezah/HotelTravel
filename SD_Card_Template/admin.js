@@ -2325,7 +2325,7 @@ async function backupDownload() {
     const file = { nomadBackup: 1, saved: new Date().toISOString(), settings, pages: ui, theme: theme || null };
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
-    a.download = 'nomad-settings-' + new Date().toISOString().slice(0, 10) + '.json';
+    a.download = 'travel-settings-' + new Date().toISOString().slice(0, 10) + '.json';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     msg.textContent = 'Saved. Keep it private, it has the hotspot password in it.';
@@ -2433,7 +2433,7 @@ const Support = {
       support, firmware, card, log, settings, pages, usage };
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
-    a.download = `nomad-support-${(support && support.version) || 'x'}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `travel-support-${(support && support.version) || 'x'}-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     if (msg) msg.textContent = 'Saved. It lists your file and network names, only send it to someone you trust.';

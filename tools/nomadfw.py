@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""nomadfw.py - make keys, write key headers, and pack, sign and verify Nomad .nomadfw files.
+"""nomadfw.py - make keys, write key headers, and pack, sign and verify Travel's .nomadfw files.
 
 A .nomadfw file is the firmware image exactly as arduino-cli builds it, then a 512-byte trailer
 that firmware/JcorpNomadProject/NomadFwTrailer.h checks before Nomad takes an update over the air:
@@ -19,7 +19,7 @@ Commands (run with python3 -I; `python3 -I tools/nomadfw.py <command> -h` for ea
     info       what an app image says about itself (build stamp, size, ELF hash, IDF)
     pack       wrap an app image into a .nomadfw, signed, or .unsigned for signing later
     sign       sign a .nomadfw.unsigned
-    verify     check .nomadfw files the way Nomad does, plus the PC-side checks
+    verify     check .nomadfw files the way Travel does, plus the PC-side checks
     sign-blob  ECDSA-P256-SHA256 over any file's bytes (for interface manifests)
 
 Exit codes: 0 ok, 1 usage, 2 a check failed, 3 the signer failed.
@@ -93,7 +93,7 @@ def slurp(path, text=False):
 # ---------------------------------------------------------------- keys
 
 def key_id(der):
-    """A key's short id: the first 8 bytes of SHA-256 over its DER, in hex (what Nomad shows)."""
+    """A key's short id: the first 8 bytes of SHA-256 over its DER, in hex (what Travel shows)."""
     return hashlib.sha256(der).hexdigest()[:16]
 
 
@@ -148,7 +148,7 @@ def header_keys(text, where="header"):
             return []
         stem = os.path.splitext(os.path.basename(where))[0] or "key"
         return [(stem, check_spki(arrays["NOMAD_FW_PUBKEY"], where))]
-    raise ToolError("%s has no Nomad key list" % where)
+    raise ToolError("%s has no Travel key list" % where)
 
 
 def load_pub_file(path):
@@ -440,7 +440,7 @@ def check_image(img, board=None, version=None):
     if board not in BOARDS:
         raise ToolError("unknown board %r (expected one of %s)" % (board, ", ".join(BOARDS)))
     if not VERSION_RE.match(version):
-        raise ToolError("version %r isn't numeric (1-4 numbers: Nomad compares them as numbers)" % version)
+        raise ToolError("version %r isn't numeric (1-4 numbers: Travel compares them as numbers)" % version)
     return board, version, chan
 
 

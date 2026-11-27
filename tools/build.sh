@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tools/build.sh - build Nomad's firmware for one board or both, with the pinned toolchain.
+# tools/build.sh - build Travel's firmware for one board or both, with the pinned toolchain.
 #
 #   tools/build.sh [--board s3-usba|s3-usbc|all] [--out DIR] [--build-dir DIR]
 #                  [--reproducible | --release] [--docker] [--no-ota] [--expect-channel NAME]

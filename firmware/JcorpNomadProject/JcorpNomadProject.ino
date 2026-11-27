@@ -18,7 +18,7 @@
 #include "src/AsyncWebServer/ESPAsyncWebServer.h"   // vendored 3.12.1 with Nomad's request limits (README there)
 // Needs Async TCP 3.6.0 or newer from the library manager.
 #if !defined(ASYNCTCP_VERSION_NUM) || ASYNCTCP_VERSION_NUM < ASYNCTCP_VERSION_VAL(3, 6, 0)
-#error "Nomad needs Async TCP 3.6.0 or newer. Update it in Arduino IDE: Tools > Manage Libraries."
+#error "Travel needs Async TCP 3.6.0 or newer. Update it in Arduino IDE: Tools > Manage Libraries."
 #endif
 // NomadSD replaces SD_MMC: same pins, SdFat underneath, so exFAT, FAT32 and FAT16 all
 // mount. Included early because StreamHandle below holds a NomadFile64. NomadSD.h hides
@@ -6772,7 +6772,7 @@ void setup() {
     delay(100);
     nomadFirmwareBoot();   // new firmware proving itself, or the result of going back
     nomadSafeBoot();       // count crash restarts, safe mode at three in a row, read the stored crash
-    Serial.println("=== Booting Nomad (debug) ===");
+    Serial.println("=== Booting " NOMAD_APP_NAME " (debug) ===");
     // Crash Diagnostic, checks what went wrong, and helps me when yall send me logs.
     {
       esp_reset_reason_t rr = esp_reset_reason();

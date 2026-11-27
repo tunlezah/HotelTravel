@@ -109,7 +109,7 @@ fields, files, _, _, _ = A.uim.parse(open(sys.argv[2], "rb").read())
 root = urllib.parse.urljoin(sys.argv[3], fields["base"])
 for size, sha, p in random.SystemRandom().sample(files, min(int(sys.argv[4]), len(files))):
     print(root + urllib.parse.quote(p[1:]), size, sha)' "$here" "$m" "$murl" "$nfiles")" \
-    || { fail "$ch/ui-manifest.txt doesn't parse the way Nomad reads it"; continue; }
+    || { fail "$ch/ui-manifest.txt doesn't parse the way Travel reads it"; continue; }
   n=0
   while read -r u want_size want_sha; do
     [ -n "$u" ] || continue

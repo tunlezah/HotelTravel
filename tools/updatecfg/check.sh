@@ -127,7 +127,7 @@ echo "== this fork's old name"
 # the release tools or the docs points at nothing. Only the dated design records in
 # docs/security-fixes/ and the plan in todo-plan.md may still say it.
 old_hits="$(grep -rIn -E 'tunlezah(/|\.github\.io/)nomad\b' "$repo" \
-              --exclude-dir=.git --exclude-dir=security-fixes --exclude-dir=node_modules \
+              --exclude-dir=.git --exclude-dir=.claude --exclude-dir=security-fixes --exclude-dir=node_modules \
               --exclude-dir=build --exclude-dir=dist --exclude=todo-plan.md \
               | sed "s|^$repo/||" || true)"
 if [ -z "$old_hits" ]; then ok "nothing names the old repository or its old Pages site"

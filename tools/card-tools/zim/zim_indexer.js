@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * zim_indexer.js - Nomad ZIM preprocessing.
+ * zim_indexer.js - Travel's ZIM preprocessing.
  *
  * The ESP32 can't random-access a multi-GB ZIM to answer a search: a title
  * binary search is dozens of scattered range reads into a 2GB FAT32 file, which
@@ -107,7 +107,7 @@ function checkCardReader(cardRoot, ours) {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) return;
     if (st.size > CARD_READER_MAX) {
-      log('Note: this card\'s assets/nomad-zim.js is over 2 MB, so it is not a Nomad reader. Its version was not checked.');
+      log('Note: this card\'s assets/nomad-zim.js is over 2 MB, so it is not a Travel reader. Its version was not checked.');
       return;
     }
     const buf = Buffer.alloc(st.size);
@@ -122,7 +122,7 @@ function checkCardReader(cardRoot, ours) {
   const t = theirs === null ? 'none' : String(theirs);
   if (theirs !== null && theirs > ours) {
     log(`WARNING: this card's interface is newer than these tools (ZIM reader format ${t}, the tools have ${ours}). ` +
-        'Update the tools: download them again from the Nomad releases page.');
+        'Update the tools: download them again from the Travel releases page.');
   } else {
     log(`WARNING: this card's interface is older than these tools (ZIM reader format ${t}, the tools have ${ours}). ` +
         'Update the card\'s interface so it reads the index these tools build.');

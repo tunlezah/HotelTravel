@@ -294,7 +294,7 @@ class Refusals(Fixture):
             data[-512 + 46 + 60] ^= 1                   # inside the signature
         d = self.make_release("v5.0.1")
         self.patch(d, A.asset("nomadfw", "5.0.1", "s3-usba"), flip)
-        self.refused(self.channels("v5.0.1"), "fails Nomad's check")
+        self.refused(self.channels("v5.0.1"), "fails Travel's check")
 
     def test_wrong_board(self):
         self.make_release("v5.0.1", meta_board={"s3-usba": "s3-usbc"})
