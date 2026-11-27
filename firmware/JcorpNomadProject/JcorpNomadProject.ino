@@ -31,6 +31,7 @@
 #endif
 #include "NomadDNS.h"
 #include "NomadGuardWeb.h" // path rules for every request: /config, the interface, guest writes
+#include "NomadLimit.h"    // the size limit every request is held to before its body is read
 #include "NomadReadAhead.h" // aligned card reads for media fills (off unless switched on)
 #include <ESPmDNS.h>
 #include <ArduinoJson.h>
@@ -4856,28 +4857,6 @@ public:
   size_t _ack(AsyncWebServerRequest *r, size_t len, uint32_t time) override {
     if (!_inner) { begin(); return 0; }
     return _inner->_ack(r, len, time);
-  }
-};
-
-// The first handler asked about every request: one that is too big is taken here and answered
-// 413 before its body is read. Upstream's server has no limit on body size, and each parameter
-// is an allocation in internal RAM, so one request could take the memory films need (the
-// carried copy also caps parameters, see src/AsyncWebServer/README.md). Bodies that are
-// streamed to the card (uploads, interface and firmware stages) pass.
-class NomadLimitHandler : public AsyncWebHandler {
-public:
-  bool canHandle(AsyncWebServerRequest *r) const override {
-    if (r->params() > 64) return true;                           // the address line alone
-    const size_t len = r->contentLength();
-    if (!len) return false;
-    if (r->contentType().startsWith("multipart/")) return false; // /upload: streamed to a part file
-    const String &u = r->url();
-    if (u == "/api/update/stage" || u == "/api/firmware/stage") return false;
-    if (u == "/api/update/manifest") return len > 384u * 1024u;   // NOMAD_UI_MANIFEST_MAX, in PSRAM
-    return len > (u == "/save" ? 256u * 1024u : 16u * 1024u);
-  }
-  void handleRequest(AsyncWebServerRequest *r) override {
-    r->send(413, "application/json", "{\"error\":\"Too large\"}");
   }
 };
 

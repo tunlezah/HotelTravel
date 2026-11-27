@@ -477,6 +477,7 @@ private:
   uint8_t *_itemBuffer;
   size_t _itemBufferIndex;
   bool _itemIsFile;
+  size_t _nomadFormBytes = 0;  // NOMAD PATCH: what the multipart parser has kept (NOMAD_WS_MAX_FORM)
 
   size_t _chunkStartIndex;  // Offset from start of the chunked data stream
   size_t _chunkOffset;      // Offset into the current chunk
