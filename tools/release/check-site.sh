@@ -42,9 +42,9 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 # get URL FILE: the body into FILE, the headers into FILE.h; prints "<status> <redirects>".
-# The Origin is what a phone on a Nomad's page sends, so the CORS answer is the real one.
+# The Origin is what a phone on a Travel page sends, so the CORS answer is the real one.
 get() {
-  curl -sS --retry 3 --retry-delay 5 --max-time 300 -H "Origin: http://nomad.local" \
+  curl -sS --retry 3 --retry-delay 5 --max-time 300 -H "Origin: http://traveller.local" \
        -o "$2" -D "$2.h" -w '%{http_code} %{num_redirects}' "$1" 2>"$2.err" || true
 }
 header() {   # FILE NAME: one response header's value (the last response's), or empty

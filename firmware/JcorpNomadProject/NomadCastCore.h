@@ -1,0 +1,873 @@
+// NomadCastCore.h - Play on TV: the Google Cast sender, as pure rules (docs/play-on-tv.md).
+//
+// Travel tells a Chromecast on the same network to play a film from Travel itself: it opens
+// the Cast channel (TLS to port 8009), starts Google's Default Media Receiver and hands it
+// http://<Travel's address>/media?file=..., which the Chromecast then fetches on its own. The
+// phone only talks to Travel, so any browser can do it, an iPhone's included.
+//
+// No Arduino and no sockets here, so tools/casttest runs this file unchanged on a PC:
+//   - the Cast channel's framing: a 4-byte big-endian length, then a protobuf CastMessage
+//     (cast_channel.proto: protocol_version 1, source_id 2, destination_id 3, namespace 4,
+//     payload_type 5, payload_utf8 6, payload_binary 7)
+//   - a small JSON writer and reader for the messages' payloads
+//   - the messages Travel sends, and what it reads out of the receiver's and the player's status
+//   - .srt to WebVTT, the same rules as the pages' NomadSubs.srtToVtt (nomad-utils.js)
+//   - Session: the request and reply rules over any byte transport (NomadCast.h gives it TLS)
+//
+// What Travel relies on (from Google's receiver code and the pychromecast and catt senders):
+// a sender that only drops its connection leaves the film playing; only a CLOSE from the last
+// sender stops the Default Media Receiver. So Travel never sends CLOSE, and holds a connection
+// only while someone is using the remote. A new connection joins the running film the way catt
+// does: the receiver's status names the app's transportId, CONNECT to it, ask the player's
+// status for its mediaSessionId.
+#pragma once
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace nomadcast {
+
+static const char *const NS_CONNECTION = "urn:x-cast:com.google.cast.tp.connection";
+static const char *const NS_HEARTBEAT = "urn:x-cast:com.google.cast.tp.heartbeat";
+static const char *const NS_RECEIVER = "urn:x-cast:com.google.cast.receiver";
+static const char *const NS_MEDIA = "urn:x-cast:com.google.cast.media";
+static const char *const RECEIVER_ID = "receiver-0";
+static const char *const SENDER_ID = "sender-travel";
+static const char *const DEFAULT_MEDIA_RECEIVER = "CC1AD845";
+static const uint16_t CAST_PORT = 8009;
+static const uint32_t MAX_FRAME = 64 * 1024;   // the Cast channel's limit for one message
+
+// ---------------------------------------------------------------- the frame
+
+struct Message {
+  std::string src, dst, ns, payload;
+  bool binary = false;
+};
+
+inline void putVarint(std::string &o, uint64_t v) {
+  while (v >= 0x80) { o += (char)(uint8_t)((v & 0x7f) | 0x80); v >>= 7; }
+  o += (char)(uint8_t)v;
+}
+
+inline void putBytes(std::string &o, unsigned field, const std::string &s) {
+  putVarint(o, ((uint64_t)field << 3) | 2);
+  putVarint(o, s.size());
+  o += s;
+}
+
+// The whole frame: length, then the message. proto2 writes required fields even at their
+// default, so protocol_version (0) and payload_type are always there, as Google's library does.
+inline std::string encode(const Message &m) {
+  std::string body;
+  putVarint(body, (1u << 3) | 0); putVarint(body, 0);   // CASTV2_1_0
+  putBytes(body, 2, m.src);
+  putBytes(body, 3, m.dst);
+  putBytes(body, 4, m.ns);
+  putVarint(body, (5u << 3) | 0); putVarint(body, m.binary ? 1 : 0);
+  putBytes(body, m.binary ? 7 : 6, m.payload);
+  std::string frame;
+  const uint32_t n = (uint32_t)body.size();
+  frame += (char)(uint8_t)(n >> 24); frame += (char)(uint8_t)(n >> 16);
+  frame += (char)(uint8_t)(n >> 8); frame += (char)(uint8_t)n;
+  return frame + body;
+}
+
+inline bool getVarint(const uint8_t *&p, const uint8_t *end, uint64_t &v) {
+  v = 0;
+  for (int shift = 0; shift < 64; shift += 7) {
+    if (p >= end) return false;
+    const uint8_t b = *p++;
+    v |= (uint64_t)(b & 0x7f) << shift;
+    if (!(b & 0x80)) return true;
+  }
+  return false;   // more than 10 bytes: not a varint
+}
+
+// One message, without its length. Unknown fields are skipped; groups (wire types 3 and 4,
+// never used here) and anything truncated are refused.
+inline bool decode(const uint8_t *p, size_t n, Message &m) {
+  m = Message();
+  const uint8_t *end = p + n;
+  bool haveNs = false;
+  while (p < end) {
+    uint64_t key;
+    if (!getVarint(p, end, key)) return false;
+    const unsigned field = (unsigned)(key >> 3), wire = (unsigned)(key & 7);
+    if (field == 0) return false;
+    if (wire == 0) {
+      uint64_t v;
+      if (!getVarint(p, end, v)) return false;
+      if (field == 5) m.binary = (v == 1);
+    } else if (wire == 2) {
+      uint64_t len;
+      if (!getVarint(p, end, len) || len > (uint64_t)(end - p)) return false;
+      std::string s((const char *)p, (size_t)len);
+      p += len;
+      if (field == 2) m.src = s;
+      else if (field == 3) m.dst = s;
+      else if (field == 4) { m.ns = s; haveNs = true; }
+      else if (field == 6 || field == 7) m.payload = s;
+    } else if (wire == 1) {
+      if (end - p < 8) return false;
+      p += 8;
+    } else if (wire == 5) {
+      if (end - p < 4) return false;
+      p += 4;
+    } else {
+      return false;
+    }
+  }
+  return haveNs;
+}
+
+// Bytes in, messages out, across any split. A length over MAX_FRAME, or a message that doesn't
+// decode, is a broken channel: next() says -1 from then on.
+class Framer {
+ public:
+  void feed(const uint8_t *p, size_t n) { if (!broken_) buf_.append((const char *)p, n); }
+  int next(Message &m) {
+    if (broken_) return -1;
+    if (buf_.size() < 4) return 0;
+    const uint8_t *b = (const uint8_t *)buf_.data();
+    const uint32_t len = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3];
+    if (len == 0 || len > MAX_FRAME) { broken_ = true; return -1; }
+    if (buf_.size() < 4 + (size_t)len) return 0;
+    const bool ok = decode(b + 4, len, m);
+    buf_.erase(0, 4 + (size_t)len);
+    if (!ok) { broken_ = true; return -1; }
+    return 1;
+  }
+  bool broken() const { return broken_; }
+  void reset() { buf_.clear(); broken_ = false; }
+
+ private:
+  std::string buf_;
+  bool broken_ = false;
+};
+
+// ---------------------------------------------------------------- JSON out
+
+// A JSON string, quoted. Bytes that aren't UTF-8 become U+FFFD, so a file name in some old
+// encoding can't make the whole message unreadable to the receiver.
+inline void jsonStr(std::string &o, const std::string &s) {
+  o += '"';
+  const uint8_t *p = (const uint8_t *)s.data(), *end = p + s.size();
+  while (p < end) {
+    const uint8_t c = *p;
+    if (c == '"') { o += "\\\""; p++; continue; }
+    if (c == '\\') { o += "\\\\"; p++; continue; }
+    if (c < 0x20) {
+      char u[8];
+      if (c == '\n') o += "\\n";
+      else if (c == '\r') o += "\\r";
+      else if (c == '\t') o += "\\t";
+      else { snprintf(u, sizeof(u), "\\u%04x", c); o += u; }
+      p++;
+      continue;
+    }
+    if (c < 0x80) { o += (char)c; p++; continue; }
+    // a whole, shortest-form UTF-8 sequence, or U+FFFD for the first byte
+    int len = (c >= 0xc2 && c <= 0xdf) ? 2 : (c >= 0xe0 && c <= 0xef) ? 3 : (c >= 0xf0 && c <= 0xf4) ? 4 : 0;
+    bool ok = len > 0 && end - p >= len;
+    for (int i = 1; ok && i < len; i++) ok = (p[i] & 0xc0) == 0x80;
+    if (ok && len == 3 && ((c == 0xe0 && p[1] < 0xa0) || (c == 0xed && p[1] >= 0xa0))) ok = false;   // overlong, surrogate
+    if (ok && len == 4 && ((c == 0xf0 && p[1] < 0x90) || (c == 0xf4 && p[1] >= 0x90))) ok = false;   // overlong, > U+10FFFF
+    if (ok) { o.append((const char *)p, len); p += len; }
+    else { o += "\xef\xbf\xbd"; p++; }
+  }
+  o += '"';
+}
+
+// A number as JSON: at most 3 decimals, no exponent, no trailing zeros; not-a-number is 0, and
+// anything past +-1e15 (no time, volume or id comes near) is held there, so it always fits.
+inline void jsonNum(std::string &o, double v) {
+  if (!isfinite(v)) v = 0;
+  if (v > 1e15) v = 1e15;
+  if (v < -1e15) v = -1e15;
+  char b[40];
+  snprintf(b, sizeof(b), "%.3f", v);
+  size_t n = strlen(b);
+  while (n > 0 && b[n - 1] == '0') n--;
+  if (n > 0 && b[n - 1] == '.') n--;
+  b[n] = 0;
+  if (!strcmp(b, "-0")) strcpy(b, "0");
+  o += b;
+}
+
+// ---------------------------------------------------------------- JSON in
+
+struct Json {
+  enum Type { NUL, BOOL, NUM, STR, ARR, OBJ };
+  Type t = NUL;
+  bool b = false;
+  double n = 0;
+  std::string s;
+  std::vector<Json> a;
+  std::vector<std::pair<std::string, Json>> o;
+
+  const Json *get(const char *k) const {
+    if (t != OBJ) return nullptr;
+    for (const auto &kv : o) if (kv.first == k) return &kv.second;
+    return nullptr;
+  }
+  std::string str(const char *k, const char *def = "") const {
+    const Json *v = get(k);
+    return v && v->t == STR ? v->s : std::string(def);
+  }
+  double num(const char *k, double def = 0) const {
+    const Json *v = get(k);
+    return v && v->t == NUM ? v->n : def;
+  }
+  bool has(const char *k) const { return get(k) != nullptr; }
+};
+
+class JsonParser {
+ public:
+  JsonParser(const char *p, size_t n, int maxDepth) : p_(p), end_(p + n), maxDepth_(maxDepth) {}
+  bool parse(Json &out) {
+    if (!value(out, 0)) return false;
+    ws();
+    return p_ == end_;
+  }
+
+ private:
+  const char *p_, *end_;
+  int maxDepth_;
+
+  void ws() { while (p_ < end_ && (*p_ == ' ' || *p_ == '\t' || *p_ == '\n' || *p_ == '\r')) p_++; }
+  bool lit(const char *w) {
+    const size_t n = strlen(w);
+    if ((size_t)(end_ - p_) < n || memcmp(p_, w, n)) return false;
+    p_ += n;
+    return true;
+  }
+  static void utf8(std::string &o, uint32_t cp) {
+    if (cp < 0x80) o += (char)cp;
+    else if (cp < 0x800) { o += (char)(0xc0 | (cp >> 6)); o += (char)(0x80 | (cp & 0x3f)); }
+    else if (cp < 0x10000) { o += (char)(0xe0 | (cp >> 12)); o += (char)(0x80 | ((cp >> 6) & 0x3f)); o += (char)(0x80 | (cp & 0x3f)); }
+    else { o += (char)(0xf0 | (cp >> 18)); o += (char)(0x80 | ((cp >> 12) & 0x3f)); o += (char)(0x80 | ((cp >> 6) & 0x3f)); o += (char)(0x80 | (cp & 0x3f)); }
+  }
+  bool hex4(uint32_t &v) {
+    if (end_ - p_ < 4) return false;
+    v = 0;
+    for (int i = 0; i < 4; i++) {
+      const char c = *p_++;
+      v <<= 4;
+      if (c >= '0' && c <= '9') v |= (uint32_t)(c - '0');
+      else if (c >= 'a' && c <= 'f') v |= (uint32_t)(c - 'a' + 10);
+      else if (c >= 'A' && c <= 'F') v |= (uint32_t)(c - 'A' + 10);
+      else return false;
+    }
+    return true;
+  }
+  bool string(std::string &s) {
+    if (p_ >= end_ || *p_ != '"') return false;
+    p_++;
+    while (p_ < end_) {
+      const char c = *p_++;
+      if (c == '"') return true;
+      if ((uint8_t)c < 0x20) return false;
+      if (c != '\\') { s += c; continue; }
+      if (p_ >= end_) return false;
+      const char e = *p_++;
+      switch (e) {
+        case '"': s += '"'; break;
+        case '\\': s += '\\'; break;
+        case '/': s += '/'; break;
+        case 'b': s += '\b'; break;
+        case 'f': s += '\f'; break;
+        case 'n': s += '\n'; break;
+        case 'r': s += '\r'; break;
+        case 't': s += '\t'; break;
+        case 'u': {
+          uint32_t cp;
+          if (!hex4(cp)) return false;
+          if (cp >= 0xd800 && cp <= 0xdbff) {   // a pair makes one character above U+FFFF
+            uint32_t lo;
+            if (end_ - p_ >= 6 && p_[0] == '\\' && p_[1] == 'u') {
+              p_ += 2;
+              if (!hex4(lo)) return false;
+              if (lo >= 0xdc00 && lo <= 0xdfff) cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+              else { utf8(s, 0xfffd); cp = lo; }
+            } else {
+              cp = 0xfffd;
+            }
+          }
+          if (cp >= 0xd800 && cp <= 0xdfff) cp = 0xfffd;   // a lone half
+          utf8(s, cp);
+          break;
+        }
+        default: return false;
+      }
+    }
+    return false;
+  }
+  bool number(double &v) {
+    const char *start = p_;
+    if (p_ < end_ && *p_ == '-') p_++;
+    if (p_ >= end_ || !(*p_ >= '0' && *p_ <= '9')) return false;
+    while (p_ < end_ && ((*p_ >= '0' && *p_ <= '9') || *p_ == '.' || *p_ == 'e' || *p_ == 'E' || *p_ == '+' || *p_ == '-')) p_++;
+    const size_t n = (size_t)(p_ - start);
+    if (n > 40) return false;
+    char b[48];
+    memcpy(b, start, n);
+    b[n] = 0;
+    char *e = nullptr;
+    v = strtod(b, &e);
+    return e == b + n && isfinite(v);
+  }
+  bool value(Json &v, int depth) {
+    if (depth > maxDepth_) return false;
+    ws();
+    if (p_ >= end_) return false;
+    const char c = *p_;
+    if (c == '{') {
+      p_++;
+      v.t = Json::OBJ;
+      ws();
+      if (p_ < end_ && *p_ == '}') { p_++; return true; }
+      for (;;) {
+        ws();
+        std::string k;
+        if (!string(k)) return false;
+        ws();
+        if (p_ >= end_ || *p_ != ':') return false;
+        p_++;
+        v.o.emplace_back(std::move(k), Json());
+        if (!value(v.o.back().second, depth + 1)) return false;
+        ws();
+        if (p_ < end_ && *p_ == ',') { p_++; continue; }
+        if (p_ < end_ && *p_ == '}') { p_++; return true; }
+        return false;
+      }
+    }
+    if (c == '[') {
+      p_++;
+      v.t = Json::ARR;
+      ws();
+      if (p_ < end_ && *p_ == ']') { p_++; return true; }
+      for (;;) {
+        v.a.emplace_back();
+        if (!value(v.a.back(), depth + 1)) return false;
+        ws();
+        if (p_ < end_ && *p_ == ',') { p_++; continue; }
+        if (p_ < end_ && *p_ == ']') { p_++; return true; }
+        return false;
+      }
+    }
+    if (c == '"') { v.t = Json::STR; return string(v.s); }
+    if (c == 't') { v.t = Json::BOOL; v.b = true; return lit("true"); }
+    if (c == 'f') { v.t = Json::BOOL; v.b = false; return lit("false"); }
+    if (c == 'n') { v.t = Json::NUL; return lit("null"); }
+    v.t = Json::NUM;
+    return number(v.n);
+  }
+};
+
+inline bool parseJson(const std::string &text, Json &out, int maxDepth = 24) {
+  out = Json();
+  JsonParser p(text.data(), text.size(), maxDepth);
+  return p.parse(out);
+}
+
+// ---------------------------------------------------------------- what Travel sends
+
+inline std::string msgType(const char *type) { return std::string("{\"type\":\"") + type + "\"}"; }
+inline std::string msgConnect() { return "{\"type\":\"CONNECT\",\"origin\":{}}"; }
+inline std::string msgClose() { return "{\"type\":\"CLOSE\"}"; }
+
+inline std::string withRequest(const char *type, int req) {
+  std::string o = "{\"type\":\"";
+  o += type;
+  o += "\",\"requestId\":";
+  jsonNum(o, req);
+  return o;
+}
+
+// receiver
+inline std::string msgGetStatus(int req) { return withRequest("GET_STATUS", req) + "}"; }
+inline std::string msgLaunch(int req, const char *appId) {
+  std::string o = withRequest("LAUNCH", req) + ",\"appId\":";
+  jsonStr(o, appId);
+  return o + "}";
+}
+inline std::string msgStopApp(int req, const std::string &sessionId) {
+  std::string o = withRequest("STOP", req) + ",\"sessionId\":";
+  jsonStr(o, sessionId);
+  return o + "}";
+}
+inline std::string msgSetVolume(int req, double level) {
+  if (!(level >= 0)) level = 0;
+  if (level > 1) level = 1;
+  std::string o = withRequest("SET_VOLUME", req) + ",\"volume\":{\"level\":";
+  jsonNum(o, level);
+  return o + "}}";
+}
+inline std::string msgSetMuted(int req, bool muted) {
+  return withRequest("SET_VOLUME", req) + ",\"volume\":{\"muted\":" + (muted ? "true" : "false") + "}}";
+}
+
+// media
+struct LoadRequest {
+  std::string url;                     // http://<Travel>/media?file=...
+  std::string contentType = "video/mp4";
+  std::string title, imageUrl;
+  std::string subUrl, subLang, subName;   // a WebVTT track, or none
+  bool subOn = true;                      // shown from the start (else loaded, for the remote to turn on)
+  double start = 0;
+  bool autoplay = true;
+};
+
+static const int SUB_TRACK_ID = 1;
+
+inline std::string msgLoad(int req, const std::string &sessionId, const LoadRequest &r) {
+  std::string o = withRequest("LOAD", req);
+  if (!sessionId.empty()) { o += ",\"sessionId\":"; jsonStr(o, sessionId); }
+  o += ",\"media\":{\"contentId\":";
+  jsonStr(o, r.url);
+  o += ",\"contentUrl\":";
+  jsonStr(o, r.url);
+  o += ",\"streamType\":\"BUFFERED\",\"contentType\":";
+  jsonStr(o, r.contentType);
+  o += ",\"metadata\":{\"metadataType\":0,\"title\":";
+  jsonStr(o, r.title);
+  if (!r.imageUrl.empty()) { o += ",\"images\":[{\"url\":"; jsonStr(o, r.imageUrl); o += "}]"; }
+  o += "}";
+  if (!r.subUrl.empty()) {
+    o += ",\"tracks\":[{\"trackId\":";
+    jsonNum(o, SUB_TRACK_ID);
+    o += ",\"type\":\"TEXT\",\"subtype\":\"SUBTITLES\",\"trackContentType\":\"text/vtt\",\"trackContentId\":";
+    jsonStr(o, r.subUrl);
+    o += ",\"language\":";
+    jsonStr(o, r.subLang.empty() ? std::string("en") : r.subLang);
+    o += ",\"name\":";
+    jsonStr(o, r.subName.empty() ? std::string("Subtitles") : r.subName);
+    o += "}],\"textTrackStyle\":{\"backgroundColor\":\"#00000000\",\"edgeType\":\"OUTLINE\",\"edgeColor\":\"#000000FF\"}";
+  }
+  o += "},\"autoplay\":";
+  o += r.autoplay ? "true" : "false";
+  o += ",\"currentTime\":";
+  jsonNum(o, r.start > 0 ? r.start : 0);
+  if (!r.subUrl.empty() && r.subOn) { o += ",\"activeTrackIds\":["; jsonNum(o, SUB_TRACK_ID); o += "]"; }
+  return o + "}";
+}
+inline std::string msgMedia(int req, const char *type, long mediaSessionId) {
+  std::string o = withRequest(type, req) + ",\"mediaSessionId\":";
+  jsonNum(o, (double)mediaSessionId);
+  return o + "}";
+}
+inline std::string msgSeek(int req, long mediaSessionId, double t) {
+  std::string o = withRequest("SEEK", req) + ",\"mediaSessionId\":";
+  jsonNum(o, (double)mediaSessionId);
+  o += ",\"currentTime\":";
+  jsonNum(o, t > 0 ? t : 0);
+  return o + "}";
+}
+inline std::string msgTracks(int req, long mediaSessionId, bool on) {
+  std::string o = withRequest("EDIT_TRACKS_INFO", req) + ",\"mediaSessionId\":";
+  jsonNum(o, (double)mediaSessionId);
+  o += ",\"activeTrackIds\":[";
+  if (on) jsonNum(o, SUB_TRACK_ID);
+  return o + "]}";
+}
+
+// ---------------------------------------------------------------- what Travel reads
+
+struct ReceiverStatus {
+  bool have = false;            // a RECEIVER_STATUS was read
+  bool appRunning = false;      // the app asked about is the one running
+  std::string sessionId, transportId;
+  std::string otherApp;         // what runs instead (Netflix, the backdrop, ...), its name
+  bool volKnown = false;
+  double volume = 1;
+  bool muted = false;
+};
+
+// msg: a RECEIVER_STATUS payload. Keeps what it doesn't find (volume comes on its own at times).
+inline bool parseReceiverStatus(const Json &msg, const char *appId, ReceiverStatus &rs) {
+  if (msg.str("type") != "RECEIVER_STATUS") return false;
+  const Json *st = msg.get("status");
+  if (!st || st->t != Json::OBJ) return false;
+  rs.have = true;
+  if (const Json *vol = st->get("volume")) {
+    if (vol->t == Json::OBJ) {
+      if (vol->get("level") && vol->get("level")->t == Json::NUM) { rs.volume = vol->num("level"); rs.volKnown = true; }
+      if (const Json *m = vol->get("muted")) if (m->t == Json::BOOL) rs.muted = m->b;
+    }
+  }
+  const Json *apps = st->get("applications");
+  if (!apps) {
+    // no applications list at all: a volume-only update, the running app is unchanged
+    return true;
+  }
+  rs.appRunning = false;
+  rs.sessionId.clear();
+  rs.transportId.clear();
+  rs.otherApp.clear();
+  if (apps->t != Json::ARR) return true;
+  for (const Json &a : apps->a) {
+    if (a.t != Json::OBJ) continue;
+    if (a.str("appId") == appId && !a.str("transportId").empty()) {
+      rs.appRunning = true;
+      rs.sessionId = a.str("sessionId");
+      rs.transportId = a.str("transportId");
+    } else if (!a.get("isIdleScreen") || !a.get("isIdleScreen")->b) {
+      rs.otherApp = a.str("displayName", "another app");
+    }
+  }
+  return true;
+}
+
+struct MediaStatus {
+  bool have = false;           // the player has a film (a status entry)
+  long mediaSessionId = 0;
+  std::string playerState;     // PLAYING, PAUSED, BUFFERING, IDLE, LOADING
+  std::string idleReason;      // FINISHED, CANCELLED, INTERRUPTED, ERROR (IDLE only)
+  double currentTime = 0;
+  double duration = 0;
+  bool hasDuration = false;
+  std::string contentId;
+  bool subsOn = false;
+  bool hasSubs = false;
+};
+
+// msg: a MEDIA_STATUS payload. A status entry only lists what changed (media only at first, or
+// after a load), so what isn't there is kept from `ms`. An empty list means no film.
+inline bool parseMediaStatus(const Json &msg, MediaStatus &ms) {
+  if (msg.str("type") != "MEDIA_STATUS") return false;
+  const Json *st = msg.get("status");
+  if (!st || st->t != Json::ARR) return false;
+  if (st->a.empty() || st->a[0].t != Json::OBJ) { ms = MediaStatus(); return true; }
+  const Json &s = st->a[0];
+  const long id = (long)s.num("mediaSessionId", 0);
+  if (id != ms.mediaSessionId) {   // another film: nothing carries over
+    const MediaStatus fresh;
+    ms = fresh;
+  }
+  ms.have = true;
+  ms.mediaSessionId = id;
+  if (s.get("playerState")) ms.playerState = s.str("playerState");
+  ms.idleReason = s.str("idleReason");
+  if (s.get("currentTime") && s.get("currentTime")->t == Json::NUM) ms.currentTime = s.num("currentTime");
+  if (const Json *m = s.get("media")) {
+    if (m->t == Json::OBJ) {
+      if (m->get("contentId")) ms.contentId = m->str("contentId");
+      if (m->get("duration") && m->get("duration")->t == Json::NUM) { ms.duration = m->num("duration"); ms.hasDuration = ms.duration > 0; }
+      if (const Json *tr = m->get("tracks")) ms.hasSubs = tr->t == Json::ARR && !tr->a.empty();
+    }
+  }
+  if (const Json *at = s.get("activeTrackIds")) {
+    ms.subsOn = false;
+    if (at->t == Json::ARR) for (const Json &x : at->a) if (x.t == Json::NUM && (int)x.n == SUB_TRACK_ID) ms.subsOn = true;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- subtitles
+
+inline bool validUtf8(const std::string &s) {
+  const uint8_t *p = (const uint8_t *)s.data(), *end = p + s.size();
+  while (p < end) {
+    const uint8_t c = *p;
+    if (c < 0x80) { p++; continue; }
+    int len = (c >= 0xc2 && c <= 0xdf) ? 2 : (c >= 0xe0 && c <= 0xef) ? 3 : (c >= 0xf0 && c <= 0xf4) ? 4 : 0;
+    if (!len || end - p < len) return false;
+    for (int i = 1; i < len; i++) if ((p[i] & 0xc0) != 0x80) return false;
+    if (len == 3 && ((c == 0xe0 && p[1] < 0xa0) || (c == 0xed && p[1] >= 0xa0))) return false;
+    if (len == 4 && ((c == 0xf0 && p[1] < 0x90) || (c == 0xf4 && p[1] >= 0x90))) return false;
+    p += len;
+  }
+  return true;
+}
+
+// Windows-1252 to UTF-8, what the pages fall back to for a file that isn't UTF-8
+inline std::string fromCp1252(const std::string &s) {
+  static const uint16_t hi[32] = {0x20ac, 0xfffd, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160,
+                                  0x2039, 0x0152, 0xfffd, 0x017d, 0xfffd, 0xfffd, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022,
+                                  0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0xfffd, 0x017e, 0x0178};
+  std::string o;
+  o.reserve(s.size() + s.size() / 8);
+  for (unsigned char c : s) {
+    uint32_t cp = c < 0x80 ? c : (c < 0xa0 ? hi[c - 0x80] : c);
+    if (cp < 0x80) o += (char)cp;
+    else if (cp < 0x800) { o += (char)(0xc0 | (cp >> 6)); o += (char)(0x80 | (cp & 0x3f)); }
+    else { o += (char)(0xe0 | (cp >> 12)); o += (char)(0x80 | ((cp >> 6) & 0x3f)); o += (char)(0x80 | (cp & 0x3f)); }
+  }
+  return o;
+}
+
+// .srt to WebVTT, as NomadSubs.srtToVtt: no BOM, no \r, "00:01:02,345" -> "00:01:02.345", trimmed,
+// "WEBVTT" and a blank line in front. A file that isn't UTF-8 is read as Windows-1252.
+inline std::string srtToVtt(const std::string &raw) {
+  std::string s = validUtf8(raw) ? raw : fromCp1252(raw);
+  if (s.size() >= 3 && (uint8_t)s[0] == 0xef && (uint8_t)s[1] == 0xbb && (uint8_t)s[2] == 0xbf) s.erase(0, 3);
+  std::string t;
+  t.reserve(s.size());
+  for (char c : s) if (c != '\r') t += c;
+  auto d = [&](size_t i) { return t[i] >= '0' && t[i] <= '9'; };
+  for (size_t i = 0; i + 12 <= t.size();) {
+    if (d(i) && d(i + 1) && t[i + 2] == ':' && d(i + 3) && d(i + 4) && t[i + 5] == ':' && d(i + 6) && d(i + 7) &&
+        t[i + 8] == ',' && d(i + 9) && d(i + 10) && d(i + 11)) {
+      t[i + 8] = '.';
+      i += 12;
+    } else {
+      i++;
+    }
+  }
+  size_t a = 0, b = t.size();
+  auto sp = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f'; };
+  while (a < b && sp(t[a])) a++;
+  while (b > a && sp(t[b - 1])) b--;
+  return "WEBVTT\n\n" + t.substr(a, b - a) + "\n";
+}
+
+// A .vtt as it is, minus a BOM; one that doesn't start with WEBVTT gets the header.
+inline std::string vttAsIs(const std::string &raw) {
+  std::string s = validUtf8(raw) ? raw : fromCp1252(raw);
+  if (s.size() >= 3 && (uint8_t)s[0] == 0xef && (uint8_t)s[1] == 0xbb && (uint8_t)s[2] == 0xbf) s.erase(0, 3);
+  if (s.compare(0, 6, "WEBVTT") != 0) s = "WEBVTT\n\n" + s;
+  return s;
+}
+
+// ---------------------------------------------------------------- the session
+
+// Bytes to and from the Chromecast. NomadCast.h gives it a TLS socket; casttest a fake receiver
+// in memory and a TLS socket to a fake receiver in Python.
+class Transport {
+ public:
+  virtual ~Transport() {}
+  virtual bool write(const uint8_t *p, size_t n) = 0;
+  virtual int read(uint8_t *p, size_t n, uint32_t waitMs) = 0;   // >0 bytes, 0 nothing yet, <0 closed
+  virtual uint32_t millis() = 0;
+};
+
+// One connection to one Chromecast: request and reply, the heartbeat, and the last statuses it
+// heard (the receiver also sends them unasked, to every connected sender, when anything changes).
+class Session {
+ public:
+  explicit Session(Transport &t) : t_(t) {}
+
+  ReceiverStatus rs;
+  MediaStatus ms;
+  const std::string &error() const { return err_; }
+  bool alive() const { return alive_; }
+  uint32_t lastHeard() const { return lastHeard_; }
+
+  // CONNECT to the receiver; nothing comes back for it
+  bool open() {
+    alive_ = true;
+    lastSent_ = lastHeard_ = t_.millis();
+    return send(RECEIVER_ID, NS_CONNECTION, msgConnect());
+  }
+
+  // The receiver's status: is the Default Media Receiver running, and its transportId.
+  bool receiverStatus(uint32_t timeoutMs = 6000) {
+    Json r;
+    if (!request(RECEIVER_ID, NS_RECEIVER, msgGetStatus, r, timeoutMs, "RECEIVER_STATUS")) return false;
+    return true;
+  }
+
+  // The Default Media Receiver running and joined: launched if it isn't (which replaces any
+  // other app on the TV), then CONNECTed to.
+  bool ensureApp(uint32_t launchTimeoutMs = 20000) {
+    if (!receiverStatus()) return false;
+    if (!rs.appRunning) {
+      const int req = nextReq();
+      if (!send(RECEIVER_ID, NS_RECEIVER, msgLaunch(req, DEFAULT_MEDIA_RECEIVER))) return false;
+      const uint32_t t0 = t_.millis();
+      uint32_t asked = t0;
+      while (!rs.appRunning) {
+        if (t_.millis() - t0 > launchTimeoutMs) return fail("the TV didn't start the player");
+        if (!pump(250)) return false;
+        if (!lastError_.empty()) { std::string e = lastError_; lastError_.clear(); return fail(e); }
+        if (!rs.appRunning && t_.millis() - asked > 2000) {   // some receivers only say it when asked
+          asked = t_.millis();
+          if (!send(RECEIVER_ID, NS_RECEIVER, msgGetStatus(nextReq()))) return false;
+        }
+      }
+    }
+    if (joined_ != rs.transportId) {
+      if (!send(rs.transportId, NS_CONNECTION, msgConnect())) return false;
+      joined_ = rs.transportId;
+    }
+    return true;
+  }
+
+  bool load(const LoadRequest &r, uint32_t timeoutMs = 25000) {
+    if (!ensureApp()) return false;
+    Json reply;
+    const std::string sid = rs.sessionId;
+    auto make = [&](int req) { return msgLoad(req, sid, r); };
+    return request(rs.transportId, NS_MEDIA, make, reply, timeoutMs, "MEDIA_STATUS");
+  }
+
+  // The player's status, joining the app first. No app, or no film: ms.have is false.
+  bool mediaStatus(uint32_t timeoutMs = 6000) {
+    if (!receiverStatus()) return false;
+    if (!rs.appRunning) { ms = MediaStatus(); return true; }
+    if (joined_ != rs.transportId) {
+      if (!send(rs.transportId, NS_CONNECTION, msgConnect())) return false;
+      joined_ = rs.transportId;
+    }
+    Json reply;
+    return request(rs.transportId, NS_MEDIA, msgGetStatus, reply, timeoutMs, "MEDIA_STATUS");
+  }
+
+  // PLAY, PAUSE or STOP on the film playing
+  bool command(const char *type) {
+    if (!needFilm()) return false;
+    Json reply;
+    const long id = ms.mediaSessionId;
+    auto make = [&](int req) { return msgMedia(req, type, id); };
+    return request(rs.transportId, NS_MEDIA, make, reply, 8000, "MEDIA_STATUS");
+  }
+  bool seek(double t) {
+    if (!needFilm()) return false;
+    Json reply;
+    const long id = ms.mediaSessionId;
+    auto make = [&](int req) { return msgSeek(req, id, t); };
+    return request(rs.transportId, NS_MEDIA, make, reply, 8000, "MEDIA_STATUS");
+  }
+  bool subtitles(bool on) {
+    if (!needFilm()) return false;
+    Json reply;
+    const long id = ms.mediaSessionId;
+    auto make = [&](int req) { return msgTracks(req, id, on); };
+    return request(rs.transportId, NS_MEDIA, make, reply, 8000, "MEDIA_STATUS");
+  }
+  bool volume(double level) {
+    Json reply;
+    auto make = [&](int req) { return msgSetVolume(req, level); };
+    return request(RECEIVER_ID, NS_RECEIVER, make, reply, 6000, "RECEIVER_STATUS");
+  }
+  bool mute(bool on) {
+    Json reply;
+    auto make = [&](int req) { return msgSetMuted(req, on); };
+    return request(RECEIVER_ID, NS_RECEIVER, make, reply, 6000, "RECEIVER_STATUS");
+  }
+  // Quit the player: the TV goes back to its backdrop.
+  bool stopApp() {
+    if (!receiverStatus()) return false;
+    if (!rs.appRunning) return true;
+    Json reply;
+    const std::string sid = rs.sessionId;
+    auto make = [&](int req) { return msgStopApp(req, sid); };
+    if (!request(RECEIVER_ID, NS_RECEIVER, make, reply, 8000, "RECEIVER_STATUS")) return false;
+    ms = MediaStatus();
+    joined_.clear();
+    return true;
+  }
+
+  // Read what has come in for up to waitMs, answer PINGs, keep the statuses. Also sends a PING
+  // after 5 s of quiet, so the receiver (it drops a sender after 10 s) keeps us. false once the
+  // connection has gone.
+  bool pump(uint32_t waitMs) {
+    if (!alive_) return false;
+    if (t_.millis() - lastSent_ > 5000 && !send(RECEIVER_ID, NS_HEARTBEAT, msgType("PING"))) return false;
+    uint8_t buf[512];
+    const int n = t_.read(buf, sizeof(buf), waitMs);
+    if (n < 0) return lost("the TV closed the connection");
+    if (n > 0) framer_.feed(buf, (size_t)n);
+    Message m;
+    int r;
+    while ((r = framer_.next(m)) > 0) handle(m);
+    if (r < 0) return lost("the TV sent something unreadable");
+    if (t_.millis() - lastHeard_ > 20000) return lost("the TV stopped answering");
+    return true;
+  }
+
+  // Drops nothing: the caller closes the socket. Travel never says CLOSE (see the top).
+
+ private:
+  Transport &t_;
+  Framer framer_;
+  std::string err_, lastError_, joined_;
+  bool alive_ = false;
+  int req_ = 0;
+  uint32_t lastSent_ = 0, lastHeard_ = 0;
+  int waitReq_ = -1;
+  bool gotReply_ = false;
+  Json reply_;
+
+  int nextReq() { if (++req_ > 1000000) req_ = 1; return req_; }
+  bool fail(const std::string &e) { err_ = e; return false; }
+  bool lost(const std::string &e) { alive_ = false; return fail(e); }
+
+  bool needFilm() {
+    if (!mediaStatus()) return false;
+    if (!ms.have || !ms.mediaSessionId) return fail("nothing is playing on the TV");
+    return true;
+  }
+
+  bool send(const std::string &dst, const char *ns, const std::string &payload) {
+    Message m;
+    m.src = SENDER_ID;
+    m.dst = dst;
+    m.ns = ns;
+    m.payload = payload;
+    const std::string f = encode(m);
+    if (!t_.write((const uint8_t *)f.data(), f.size())) return lost("couldn't send to the TV");
+    lastSent_ = t_.millis();
+    return true;
+  }
+
+  // Send what make(requestId) gives, then wait for the reply with that requestId. A reply of
+  // another kind than `want` (LOAD_FAILED, LAUNCH_ERROR, INVALID_REQUEST ...) is a failure.
+  template <class F>
+  bool request(const std::string &dst, const char *ns, F make, Json &reply, uint32_t timeoutMs, const char *want) {
+    const int req = nextReq();
+    waitReq_ = req;
+    gotReply_ = false;
+    if (!send(dst, ns, make(req))) { waitReq_ = -1; return false; }
+    const uint32_t t0 = t_.millis();
+    while (!gotReply_) {
+      if (t_.millis() - t0 > timeoutMs) { waitReq_ = -1; return fail("the TV didn't answer"); }
+      if (!pump(200)) { waitReq_ = -1; return false; }
+    }
+    waitReq_ = -1;
+    reply = reply_;
+    const std::string type = reply.str("type");
+    if (type == want) return true;
+    std::string why = reply.str("reason");
+    if (why.empty()) why = reply.str("detailedErrorCode");
+    return fail("the TV said " + type + (why.empty() ? "" : " (" + why + ")"));
+  }
+
+  void handle(const Message &m) {
+    lastHeard_ = t_.millis();
+    if (m.binary) return;
+    Json j;
+    if (!parseJson(m.payload, j) || j.t != Json::OBJ) return;
+    const std::string type = j.str("type");
+    if (m.ns == NS_HEARTBEAT) {
+      if (type == "PING") send(m.src, NS_HEARTBEAT, msgType("PONG"));
+      return;
+    }
+    if (m.ns == NS_CONNECTION) {
+      // the app (or the receiver) closed our virtual connection: the film was stopped elsewhere
+      if (type == "CLOSE") {
+        if (m.src == joined_) { joined_.clear(); rs.appRunning = false; ms = MediaStatus(); }
+        else if (m.src == RECEIVER_ID) lost("the TV closed the connection");
+      }
+      return;
+    }
+    if (m.ns == NS_RECEIVER) {
+      if (type == "RECEIVER_STATUS") parseReceiverStatus(j, DEFAULT_MEDIA_RECEIVER, rs);
+      else if (type == "LAUNCH_ERROR") lastError_ = "the TV couldn't start the player (" + j.str("reason", "LAUNCH_ERROR") + ")";
+    } else if (m.ns == NS_MEDIA) {
+      if (type == "MEDIA_STATUS") parseMediaStatus(j, ms);
+    }
+    const Json *rid = j.get("requestId");
+    if (waitReq_ > 0 && rid && rid->t == Json::NUM && (int)rid->n == waitReq_) {
+      reply_ = j;
+      gotReply_ = true;
+    }
+  }
+};
+
+}  // namespace nomadcast

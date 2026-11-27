@@ -3,7 +3,7 @@
 # workstreams add"). Needs python3, node and git.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-echo "== the committed Nomad-Card-Tools.zip matches tools/card-tools/"
+echo "== the committed Travel-Card-Tools.zip matches tools/card-tools/"
 bash "$here/check-zip.sh"
 echo "== zim_indexer.js loads only its own pinned reader"
 node "$here/tests/indexer_test.js"

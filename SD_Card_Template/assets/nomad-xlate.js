@@ -348,7 +348,7 @@
 
     if (isOffOrigin(url)) {
       console.error('[xlate] BLOCKED off-device request to ' + url +
-                    ' - a Nomad has no internet; everything must come off the card');
+                    ' - translation runs offline; everything must come off the card');
       return Promise.reject(new Error('offline: refused off-device request to ' + url));
     }
 

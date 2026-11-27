@@ -3,12 +3,12 @@
 <html lang="en">
 <head>
     <link rel="stylesheet" href="/master.css">
-    <script src="/theme-boot.js?v=10"></script>
+    <script src="/theme-boot.js?v=11"></script>
 <script src="/nomad-icons.js?v=1"></script>
   <meta charset="UTF-8">
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Nomad • Admin</title>
+  <title>Travel • Admin</title>
   <style>
     /* the colours are the design system's (master.css, theme-boot.js); only the
        admin page's lighter shadows are its own */
@@ -701,7 +701,7 @@
       transform: translateX(26px);
     }
   </style>
-  <script src="theme-manager.js?v=7"></script>
+  <script src="theme-manager.js?v=8"></script>
 
   <style>
   /* Admin page layout: one sticky top, one section at a time, one card and control
@@ -991,7 +991,7 @@
         <p id="wifi-need-pw" hidden>WiFi Mode needs an admin password: everyone on your network could otherwise change <span data-brand></span>.
           <button type="button" class="btn btn-secondary" id="wifi-go-pw">Set the admin password</button></p>
         <p id="wifi-uploads-open" hidden></p>
-        <p><span data-brand></span> answers only to its own address and nomad.local on that network. A guest network is still the better choice: everyone on the same WiFi can see what <span data-brand></span> sends.</p>
+        <p><span data-brand></span> answers only to its own address and <span data-brand="host">traveller.local</span> on that network. A guest network is still the better choice: everyone on the same WiFi can see what <span data-brand></span> sends.</p>
       </div>
 
       <div class="wifi-actions">
@@ -1105,7 +1105,7 @@
       <div class="card" data-sec="activity" id="use-card">
         <div class="adm-h2row"><h2>Activity</h2>
           <div class="adm-seg use-when" role="group" aria-label="Which totals">
-            <button class="btn btn-primary" data-v="now" title="Resets when Nomad restarts" data-brand-attr="title">Since restart</button>
+            <button class="btn btn-primary" data-v="now" title="Resets when Travel restarts" data-brand-attr="title">Since restart</button>
             <button class="btn btn-secondary" data-v="all">All time</button>
           </div></div>
         <div class="adm-tiles" id="use-tiles"><div class="adm-tiles-note">Counting&hellip;</div></div>
@@ -1174,10 +1174,22 @@
           <label class="toggle-switch"><input type="checkbox" id="dlna-enabled"><span class="slider"></span></label>
         </div>
         <div class="adm-row">
-          <span title="In WiFi Mode, every TV and phone on that network could find Nomad" data-brand-attr="title">Also on the home network (WiFi Mode)</span>
+          <span title="In WiFi Mode, every TV and phone on that network could find Travel" data-brand-attr="title">Also on the home network (WiFi Mode)</span>
           <label class="toggle-switch"><input type="checkbox" id="dlna-sta"><span class="slider"></span></label>
         </div>
         <div id="dlna-msg" class="adm-msg"></div>
+        <div class="adm-row" id="cast-row" hidden>
+          <span title="Movies and Shows get a TV button: Travel plays the film on a Chromecast on the same network. WiFi Mode only." data-brand-attr="title">Play on TV (Chromecast)</span>
+          <label class="toggle-switch"><input type="checkbox" id="cast-enabled"><span class="slider"></span></label>
+        </div>
+        <div class="adm-row" id="cast-host-row" hidden>
+          <span title="Only needed if the TV isn't found: its address on the network, from the router's list of devices">TV's address, if it isn't found</span>
+          <div class="adm-inline">
+            <input type="text" id="cast-host" class="form-control" maxlength="15" inputmode="decimal" placeholder="192.168.8.20" autocomplete="off">
+            <button type="button" id="cast-host-save" class="btn btn-primary">Save</button>
+          </div>
+        </div>
+        <div id="cast-msg" class="adm-msg"></div>
         <div class="adm-row">
           <span title="Movies, Shows and the Games page">Watch Together</span>
           <label class="toggle-switch"><input type="checkbox" id="ui-watch" checked><span class="slider"></span></label>
@@ -1222,7 +1234,7 @@
         <div class="adm-power">
           <button id="btn-restart" class="btn btn-secondary">Restart</button>
           <button id="btn-shutdown" class="btn btn-danger">Shut down</button>
-          <button id="btn-usbmode" class="btn btn-secondary" title="Shows the card to the computer Nomad is plugged into" data-brand-attr="title">USB mode</button>
+          <button id="btn-usbmode" class="btn btn-secondary" title="Shows the card to the computer Travel is plugged into" data-brand-attr="title">USB mode</button>
           <button id="btn-flashmode" class="btn btn-secondary" title="For new firmware over USB">Flash mode</button>
         </div>
       </div>
@@ -1384,9 +1396,9 @@
 
   <!-- version query busts the firmware's max-age file caching (bump when admin.js changes) -->
   <script src="/nomad-utils.js?v=55"></script>
-  <script src="/assets/nomad-files.js?v=7"></script>
+  <script src="/assets/nomad-files.js?v=8"></script>
   <script src="/assets/nomad-crypto.js?v=1"></script>
-  <script src="admin.js?v=66"></script>
+  <script src="admin.js?v=68"></script>
 </body>
 </html>
 

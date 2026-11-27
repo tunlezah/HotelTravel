@@ -3,7 +3,21 @@
 #include <USB.h>
 #include <USBMSC.h>
 #include "NomadSD.h"
+#include "NomadBrand.h"   // NOMAD_APP_NAME: what a computer shows for the device
 #define BOOT_BUTTON_PIN 0
+
+// The name a computer shows for the USB device (lsusb, System Information, the router's USB
+// list) comes from USB_MANUFACTURER and USB_PRODUCT in build_opt.h, not from here: with
+// CDC-on-boot the core starts USB in app_main(), before any of our code runs, and the names
+// can't change after that. Keep them the same as NOMAD_APP_NAME; this stops a build where
+// they differ (an IDE or ESP-IDF build without build_opt.h has neither, and isn't checked).
+#if defined(USB_PRODUCT) && defined(USB_MANUFACTURER)
+static constexpr bool nomadSameText(const char *a, const char *b) {
+  return *a == *b && (*a == '\0' || nomadSameText(a + 1, b + 1));
+}
+static_assert(nomadSameText(USB_PRODUCT, NOMAD_APP_NAME) && nomadSameText(USB_MANUFACTURER, NOMAD_APP_NAME),
+              "build_opt.h's USB_PRODUCT and USB_MANUFACTURER must be NOMAD_APP_NAME (NomadBrand.h)");
+#endif
 
 // TinyUSB soft connect/disconnect (compiled into the prebuilt core lib).
 // Used to re-enumerate once the disk is actually ready, see usb_setup().
@@ -94,9 +108,11 @@ void usb_setup() {
     return;
   }
 
-  // Configure MSC
-  msc.vendorID("ESP32");
-  msc.productID("USB_MSC");
+  // Configure MSC. The SCSI names are what Windows calls the drive ("Travel Media Card USB
+  // Device"): vendor up to 8 bytes, product up to 16. The name the drive shows in Explorer or
+  // Finder is the card's own volume label, which the card tools set (format_card.py).
+  msc.vendorID(NOMAD_APP_NAME);
+  msc.productID("Media Card");
   msc.productRevision("1.0");
   msc.onRead(onRead);
   msc.onWrite(onWrite);

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuild SD_Card_Template/Nomad-Card-Tools.zip from this folder (plan 6.4 §4.3.1).
+# Rebuild SD_Card_Template/Travel-Card-Tools.zip from this folder (plan 6.4 §4.3.1).
 #
 #   tools/card-tools/build-zip.sh                  rewrite the template's zip
 #   tools/card-tools/build-zip.sh --out FILE       write it somewhere else

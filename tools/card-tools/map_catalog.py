@@ -25,8 +25,8 @@ sizes count a shared file once.
 What lands on the card matches the site: /Maps/<pack>/... and /Maps/blocks/9/<x>/<y>.pmtiles.
 The catalog is a folder you put on the web as it is (nomadflash.jcorptech.net/packs/v2/).
 index.json (format 2) lists the packs and collections (title, size, what each needs), and
-packs/<id>.json lists each pack's files and blocks with their size and SHA-256. Nomad-Tools
-reads it, and so could a phone fetching packs for Nomad, since it only reads the lists.
+packs/<id>.json lists each pack's files and blocks with their size and SHA-256. Travel-Tools
+reads it, and so could a phone fetching packs for Travel, since it only reads the lists.
 
     map_catalog.py areas --geofabrik index-v1.json --pick north-america,europe -o areas.json
     map_catalog.py roads --areas areas.json --roads ~/maps/roads           # directions + search

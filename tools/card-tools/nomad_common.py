@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Shared bits every Nomad card tool uses: the colours, the live progress bar,
+Shared bits every Travel card tool uses: the colours, the live progress bar,
 and the "pick a card" menu.
 
 Card discovery works on Linux, Windows and macOS (see cards.py). This folder is
@@ -154,7 +154,7 @@ class CardSpace:
         space.added("Washington map", n)               # one line per step: what went on, what's left
 
     A reserve stays free (1% of the card, at least 256 MB). A card filled to the last
-    byte is slow to write and leaves no room for Nomad's own index files."""
+    byte is slow to write and leaves no room for Travel's own index files."""
 
     BAR_W = 30
 
@@ -366,7 +366,7 @@ def choose_card(explicit: str | None = None,
 
 
 def looks_like_nomad(root: str | Path) -> bool:
-    """True if `root` has the shape of a Nomad card (best-effort)."""
+    """True if `root` has the shape of a Travel card (best-effort)."""
     try:
         return bool(cards.is_nomad_mount(root))
     except Exception:

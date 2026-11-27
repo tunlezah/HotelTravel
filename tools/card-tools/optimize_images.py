@@ -25,7 +25,7 @@ def run(dest: str | None = None, dirs: list[str] | None = None,
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Shrink the covers in Movies, Shows and Books on a Nomad card. Replaces them in place.")
+        description="Shrink the covers in Movies, Shows and Books on a Travel card. Replaces them in place.")
     ap.add_argument("card", nargs="?", help="where the card is mounted (skips the card picker)")
     ap.add_argument("-o", "--output", help="same as giving the card on its own")
     ap.add_argument("--dirs", help="folders split by commas, like Movies,Books (all three if you leave it out)")

@@ -1,7 +1,7 @@
 /* nomad-maps.js - the Maps page: every map pack on the card as one map, with search,
    directions and turn-by-turn, offline.
 
-   Packs live in /Maps/<id>/ with a manifest.json (Nomad-Tools build_map_pack.py): a
+   Packs live in /Maps/<id>/ with a manifest.json (Travel-Tools build_map_pack.py): a
    vector map (.pmtiles), and optionally routing (nomad-route.js) and places. "All maps"
    takes each tile from the most detailed pack that has it, so overviews and state packs
    read as one map. Older raster regions (a tiles/ folder of images) open as a layer.
@@ -51,7 +51,7 @@ function whyFailed(e) {
   const m = String((e && e.message) || e || '');
   if (/busy/i.test(m)) return NOMAD_NAME + "'s card is busy. Try again in a moment.";
   if (e instanceof TypeError || /fetch|network|load failed/i.test(m)) return "Lost touch with " + NOMAD_NAME + ". Check this phone is still on " + NOMAD_NAME + "'s WiFi, then try again.";
-  if (/HTTP 404/.test(m)) return 'A map file is missing from the card. Copy the map pack again with Nomad-Tools.';
+  if (/HTTP 404/.test(m)) return 'A map file is missing from the card. Copy the map pack again with Travel-Tools.';
   if (/HTTP 5\d\d/.test(m)) return NOMAD_NAME + " couldn't read the card. Try again, or restart " + NOMAD_NAME + ".";
   return 'Something went wrong (' + esc(m) + '). Try again.';
 }
@@ -105,7 +105,7 @@ async function loadPacks() {
   }
   const missing = new Set();
   for (const p of packs) for (const r of p.man.requires || []) if (!packs.some((q) => q.id === r)) missing.add(r);
-  if (missing.size) setTimeout(() => toast(`Some maps need the ${[...missing].join(', ')} pack${missing.size > 1 ? 's' : ''} too. Add ${missing.size > 1 ? 'them' : 'it'} with Nomad-Tools.`, 5000), 1500);
+  if (missing.size) setTimeout(() => toast(`Some maps need the ${[...missing].join(', ')} pack${missing.size > 1 ? 's' : ''} too. Add ${missing.size > 1 ? 'them' : 'it'} with Travel-Tools.`, 5000), 1500);
 }
 const blocks = new Map();                 // 'x/y' on blockSpec.zoom's grid -> {path, packs, pm}
 let blockSpec = null;
@@ -404,7 +404,7 @@ function renderPanel() {
     <div class="seg">${COORD_FMTS.map(([k, n]) => `<button data-cf="${k}" class="${prefs.coords === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     <h3>On this card</h3>
     <div class="areas">${packs.map((p) => `<div><span>${esc(p.name)}${p.man.routing ? ' · directions' : ''}</span><span>${mb(p.man.sizeBytes || 0)}</span></div>`).join('') || '<div><span>No map packs</span><span></span></div>'}</div>
-    <div class="foot">Add areas in Nomad-Tools › Download map packs</div>`;
+    <div class="foot">Add areas in Travel-Tools › Download map packs</div>`;
   if ($('packSel')) $('packSel').onchange = () => {
     prefs.pack = $('packSel').value; savePrefs(); resetRouter(); applyStyle();
     const b = boundsOf(activePacks());
@@ -546,7 +546,7 @@ async function placesNamed(q) {
   const words = fold(q).split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
   if (!words.length) return { list: out, note: out.length ? '' : 'Keep typing…' };
   const src = activePacks().filter((p) => p.man.places);
-  if (!src.length) return { list: out, note: out.length ? '' : 'No place search on these maps: add an area pack with Nomad-Tools. Waypoints and coordinates (like 47.6, -122.3) still work.' };
+  if (!src.length) return { list: out, note: out.length ? '' : 'No place search on these maps: add an area pack with Travel-Tools. Waypoints and coordinates (like 47.6, -122.3) still work.' };
   const first = words[0];
   const [got, addrs] = await Promise.all([Promise.all(src.map((p) => placeLines(p, first))), addressSearch(q).catch(() => [])]);
   const failed = got.some((g) => g && g.fail), more = got.some((g) => g && g.more), lists = got.filter(Array.isArray);
@@ -747,7 +747,7 @@ async function openNearby(atPlace) {
   const pins = waypointsFor('').map((x) => ({ ...x, d: NR.hav(at.lat, at.lon, x.lat, x.lon) })).sort((a, b) => a.d - b.d);
   const haveData = activePacks().some((p) => p.man.essentials);
   if (!haveData && !pins.length) {
-    openSheet(head('Nearby') + '<div class="pnote">Nearby needs an area pack from Nomad-Tools.</div>', { ctx: 'list' });
+    openSheet(head('Nearby') + '<div class="pnote">Nearby needs an area pack from Travel-Tools.</div>', { ctx: 'list' });
     return;
   }
   openSheet(head('Nearby', 'Looking…'), { ctx: 'list' });
@@ -932,7 +932,7 @@ function openReach(p, mins) {
 async function runReach(p, mins) {
   const out = $('reachOut');
   const R = await getRouter().catch(() => null);
-  if (!R) { out.innerHTML = 'These maps have no directions. Add an area pack with Nomad-Tools.'; return; }
+  if (!R) { out.innerHTML = 'These maps have no directions. Add an area pack with Travel-Tools.'; return; }
   if (R.nodeCount() > 150000) R.trim();
   R.prefer = plan.mode === 'drive' ? 'fast' : (prefs.walk === 'trails' ? 'trails' : 'fast');
   out.textContent = 'Reading roads…';
@@ -1254,7 +1254,7 @@ async function computeRoute(fromOverride) {
   say('<div class="pnote" id="rp">Finding a route…</div>');
   let R;
   try { R = await getRouter(); } catch (e) { say(errBox(whyFailed(e), 'pRetry')); return null; }
-  if (!R) { say('<div class="pnote">These maps have no directions. Add an area pack with Nomad-Tools.</div>'); return null; }
+  if (!R) { say('<div class="pnote">These maps have no directions. Add an area pack with Travel-Tools.</div>'); return null; }
   const t0 = performance.now();
   R.prefer = plan.mode === 'drive' ? prefs.route : (prefs.walk === 'trails' ? 'trails' : 'fast');
   const tick = setInterval(() => {
@@ -1653,7 +1653,7 @@ function showEmpty(html) { const E = $('empty'); E.style.display = 'flex'; E.inn
     return;
   }
   if (!packs.length && !rasters.length) {
-    showEmpty('<b>No maps on this card yet</b><span>Add map packs with Nomad-Tools.</span><a class="btn" href="/menu">Back to the menu</a>');
+    showEmpty('<b>No maps on this card yet</b><span>Add map packs with Travel-Tools.</span><a class="btn" href="/menu">Back to the menu</a>');
     return;
   }
   if (!packs.length && rasters.length && !prefs.raster.length) prefs.raster = rasters.map((r) => r.id);

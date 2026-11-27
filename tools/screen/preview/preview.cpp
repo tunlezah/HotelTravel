@@ -103,13 +103,13 @@ int main(int argc, char **argv) {
     statusMake(&m, SI_FOLDER, ST_WORK, "Indexing", "Shows", 40, SF_KEEP_PLUGGED, "");
     statusShowNow(&m);
     SetupScreenMsg s = {};
-    strcpy(s.k1, "WiFi"); strcpy(s.v1, "Nomad");
+    strcpy(s.k1, "WiFi"); strcpy(s.v1, "Travel");
     strcpy(s.k2, "Password"); strcpy(s.v2, "kmpx-rtqe-wnab");
     setupScreenShow(&s);
     run(400); lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL); save("18-setup-strip");
     SetupScreenMsg c = {};
     c.full = 1; strcpy(c.title, "Admin setup"); strcpy(c.code, "4829 1375");
-    strcpy(c.k1, "WiFi"); strcpy(c.v1, "Nomad"); strcpy(c.k2, "Password"); strcpy(c.v2, "kmpx-rtqe-wnab");
+    strcpy(c.k1, "WiFi"); strcpy(c.v1, "Travel"); strcpy(c.k2, "Password"); strcpy(c.v2, "kmpx-rtqe-wnab");
     strcpy(c.foot, "Works for 10 minutes");
     setupScreenShow(&c);
     run(400); lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL); save("19-setup-code");

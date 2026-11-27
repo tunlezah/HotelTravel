@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
 route_pack: turns the road network of one area into an NRG3 routing pack for the Maps
-app on Nomad.
+app on Travel.
 
-It's built for Nomad's card, where every read costs about 25 ms plus 4.5 ms per KB, and
+It's built for Travel's card, where every read costs about 25 ms plus 4.5 ms per KB, and
 four reads can run at once (measured 2026-10-27). So the data is cut into many small
 cells, each packed with varints and 1 m coordinates, and kept at three levels:
 

@@ -1,4 +1,4 @@
-# What Nomad-Tools needs beyond Python itself. This is the list people read and edit.
+# What Travel-Tools needs beyond Python itself. This is the list people read and edit.
 # The launchers install from requirements.lock instead: exact versions of these and of
 # everything they pull in, each with the sha256 of every published file, so pip refuses a
 # download that differs (pip's --require-hashes). They install into .venv (a folder beside

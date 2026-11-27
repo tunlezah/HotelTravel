@@ -33,7 +33,7 @@ LV_IMG_DECLARE(nomad_icon_k_workshop);
 LV_IMG_DECLARE(nomad_icon_k_translate);
 LV_IMG_DECLARE(nomad_icon_k_files);
 LV_IMG_DECLARE(nomad_icon_k_other);
-LV_IMG_DECLARE(ui_img_1859342711);   // Nomad's logo from the main screen
+LV_IMG_DECLARE(nomad_logo_status);   // the logo (brand/travel-mark.svg), drawn at LOGO_W x LOGO_H
 
 // The pages' dark theme (SD_Card_Template/master.css, body.dark and :root)
 #define C_BG        0x071226   // --bg
@@ -45,12 +45,12 @@ LV_IMG_DECLARE(ui_img_1859342711);   // Nomad's logo from the main screen
 #define C_DANGER    0xdc3545   // --danger
 #define C_INFO      0x17a2b8   // --info
 #define C_SECONDARY 0x6c757d   // --secondary
+#define C_BRAND     0x0878f9   // the logo's blue (brand/), the interface's default primary
 
 static const int SW = 172, SH = 320;
 static const int ICON = 112;
 static const int ICON_COMPACT = 80;        // pages with a big number
-static const int LOGO_ZOOM = 358;            // 1.4x of the 83 x 110 logo
-static const int LOGO_H = 154;
+static const int LOGO_W = 116, LOGO_H = 154;   // nomad_logo_status: drawn at this size, not zoomed
 static const int BAR_X = 12, BAR_W = 148, BAR_H = 18, BAR_Y = 262;
 static const int SLIDE_W = 44;
 static const int TEXT_W = 164;
@@ -250,9 +250,9 @@ extern "C" void statusInit(void) {
   s_icon = lv_img_create(s_body);
   lv_obj_set_style_img_recolor_opa(s_icon, LV_OPA_COVER, 0);
   s_logo = lv_img_create(s_body);
-  lv_img_set_src(s_logo, &ui_img_1859342711);
-  lv_img_set_zoom(s_logo, LOGO_ZOOM);
-  lv_img_set_antialias(s_logo, true);
+  lv_img_set_src(s_logo, &nomad_logo_status);
+  lv_obj_set_style_img_recolor(s_logo, lv_color_hex(C_BRAND), 0);   // an alpha-only image: this is its colour
+  lv_obj_set_style_img_recolor_opa(s_logo, LV_OPA_COVER, 0);
 
   s_col = plainObj(s_body);
   lv_obj_set_size(s_col, TEXT_W, LV_SIZE_CONTENT);
@@ -434,7 +434,7 @@ static void showIconLayout(const StatusMsg *m, bool first) {
     int top = iconH ? (logo ? ICON_TOP - 12 : ICON_TOP) : (bottom - colH) / 2;
     if (top + iconH + gap + colH > bottom) top = bottom - (iconH + gap + colH);
     if (top < 6) top = 6;
-    if (logo) lv_obj_set_pos(s_logo, (SW - 83) / 2, top + (LOGO_H - 110) / 2);
+    if (logo) lv_obj_set_pos(s_logo, (SW - LOGO_W) / 2, top);
     else lv_obj_set_pos(s_icon, (SW - iconH) / 2, top);
     lv_obj_set_pos(s_col, (SW - TEXT_W) / 2, top + iconH + gap);
   }

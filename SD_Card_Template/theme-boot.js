@@ -23,10 +23,16 @@
 (function () {
   'use strict';
 
-  // ---- the name: change it here and every page follows (the firmware has NOMAD_APP_NAME)
-  var BRAND = { name: 'Nomad', tagline: 'Your personal media library' };
+  // ---- the name: change it here and every page follows (the firmware has NOMAD_APP_NAME).
+  // host is the name on the network, <host>.local (the firmware's NOMAD_HOST_NAME, where
+  // NomadBrand.h says why it isn't the product's name). SHIPPED is the name the pages'
+  // HTML is written with (tab titles, descriptions, data-brand-attr), swapped for BRAND.name
+  // below when the two differ.
+  var BRAND = { name: 'Travel', host: 'traveller', tagline: 'Your personal media library' };
+  var SHIPPED = 'Travel';
   window.NOMAD_BRAND = BRAND;
   window.NOMAD_NAME = BRAND.name;   // for messages built in script: 'Couldn't reach ' + NOMAD_NAME
+  window.NOMAD_HOST = BRAND.host + '.local';   // the address to type: 'open http://' + NOMAD_HOST
 
   var OWN_MODE = 'nomad_dark_mode';       // this browser's mode: 'true' dark, 'false' light, 'auto'
   var CARD_MODE = 'nomad_dark_default';   // the card's mode, copied: 'dark', 'auto' or none (light)
@@ -305,19 +311,21 @@
     var els = document.querySelectorAll('[data-brand]');
     for (var i = 0; i < els.length; i++) {
       var what = els[i].getAttribute('data-brand');
-      els[i].textContent = what === 'tagline' ? BRAND.tagline : BRAND.name;
+      els[i].textContent = what === 'tagline' ? BRAND.tagline : what === 'host' ? window.NOMAD_HOST : BRAND.name;
     }
+    if (BRAND.name === SHIPPED) return;
     // an attribute that names it (a title or a placeholder): data-brand-attr="title"
+    var shipped = new RegExp('\\b' + SHIPPED + '\\b', 'g');
     var at = document.querySelectorAll('[data-brand-attr]');
     for (var j = 0; j < at.length; j++) {
       var names = at[j].getAttribute('data-brand-attr').split(' ');
       for (var k = 0; k < names.length; k++) {
         var v = at[j].getAttribute(names[k]);
-        if (v) at[j].setAttribute(names[k], v.replace(/\bNomad\b/g, BRAND.name));
+        if (v) at[j].setAttribute(names[k], v.replace(shipped, BRAND.name));
       }
     }
-    // titles are written "Nomad • Movies"; the first word is the name
-    if (/^Nomad\b/.test(document.title) && BRAND.name !== 'Nomad') document.title = document.title.replace(/^Nomad/, BRAND.name);
+    // titles are written "Travel • Movies"; the first word is the name
+    document.title = document.title.replace(new RegExp('^' + SHIPPED + '\\b'), BRAND.name);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', brand);
   else brand();
@@ -326,7 +334,7 @@
   // data-nomad="theme" flips light and dark as this browser's own choice, data-nomad=
   // "settings" opens the Appearance panel. One listener for the page, nothing per button.
   // The panel's script is fetched the first time someone opens it, not before.
-  var SETTINGS_JS = '/nomad-settings.js?v=3';
+  var SETTINGS_JS = '/nomad-settings.js?v=4';
   var loading = null;
   function openSettings(from) {
     if (!loading) {

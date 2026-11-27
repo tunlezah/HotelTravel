@@ -413,7 +413,7 @@ for d in "${DEFINES[@]+"${DEFINES[@]}"}"; do defs_json+=("$d"); done
 python3 -I "$TOOLS/build/build_info.py" --out "$OUT" --commit "$COMMIT_FULL" --sde "$SOURCE_DATE_EPOCH" \
   --mode "$MODE" --version "$VERSION" --channel "$CHANNEL" --cli "$CLI_VERSION" --lock "$LOCK" \
   --fqbn "$FQBN" --sketch "$SKETCH" --no-ota "$NO_OTA" --profile "$((1 - NO_PROFILE))" \
-  --card-tools "$SRC/SD_Card_Template/Nomad-Card-Tools.zip" \
+  --card-tools "$SRC/SD_Card_Template/Travel-Card-Tools.zip" \
   "${defs_json[@]/#/--define=}" "${BOARDS[@]/#/--board=}"
 sums="$(cd "$OUT" && find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name '*.part' -printf '%f\n' | LC_ALL=C sort \
          | xargs sha256sum)"
