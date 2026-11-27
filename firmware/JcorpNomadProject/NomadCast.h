@@ -166,6 +166,13 @@ static void *castCalloc(size_t n, size_t size) {
 }
 static void castFree(void *p) { heap_caps_free(p); }
 
+// The Cast channel's buffer and the JSON reader's values (NomadCastCore.h's memAlloc): PSRAM
+// only, whoever asks (only the cast task does). With CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL each
+// small std::string and vector would otherwise come from internal RAM first, and a status every
+// 5 s, or a hostile frame of small values, would be paid for by the films. Short of PSRAM the
+// message is dropped and the TV can't be reached (design rule 5: no fallback to internal RAM).
+static void *castPsramAlloc(size_t n) { return heap_caps_malloc(n ? n : 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+
 // ---------------------------------------------------------------- the socket
 
 class CastTls : public nomadcast::Transport {
@@ -720,6 +727,8 @@ static const char *const kCastImages[] = {".jpg", ".jpeg", ".png", ".webp", null
 
 static void nomadCastRegister(AsyncWebServer &server) {
   if (!s_castLock) s_castLock = xSemaphoreCreateMutex();
+  nomadcast::memAlloc = castPsramAlloc;   // before any Session: what it allocates, it frees through castFree
+  nomadcast::memFree = castFree;
   g_nomadPreflightHook = castPreflight;
 
   server.on("/api/cast/status", HTTP_GET, [](AsyncWebServerRequest *r) {

@@ -17,6 +17,39 @@
 
 using namespace nomadcast;
 
+// What a receiver's messages cost, counted. memAlloc's memory (PSRAM on the device) through
+// counting hooks main() installs, which can also be told to fail; the ordinary heap (internal
+// RAM first on the device, for anything under 4 KB) through operator new.
+static long g_memAllocs = 0, g_memLive = 0, g_memPeak = 0, g_memFailAfter = -1;
+static long g_heapAllocs = 0;
+static const size_t kHead = 16;   // keeps malloc's alignment
+static void *countAlloc(size_t n) {
+  if (g_memFailAfter == 0) return nullptr;
+  if (g_memFailAfter > 0) g_memFailAfter--;
+  char *p = (char *)malloc(n + kHead);
+  if (!p) return nullptr;
+  memcpy(p, &n, sizeof(n));
+  g_memAllocs++;
+  g_memLive += (long)n;
+  if (g_memLive > g_memPeak) g_memPeak = g_memLive;
+  return p + kHead;
+}
+static void countFree(void *q) {
+  if (!q) return;
+  char *p = (char *)q - kHead;
+  size_t n;
+  memcpy(&n, p, sizeof(n));
+  g_memLive -= (long)n;
+  free(p);
+}
+void *operator new(size_t n) {
+  g_heapAllocs++;
+  if (void *p = malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { free(p); }
+void operator delete(void *p, size_t) noexcept { free(p); }
+
 static int g_pass = 0, g_fail = 0;
 static void check(bool ok, const char *what, int line) {
   if (ok) { g_pass++; return; }
@@ -114,8 +147,8 @@ static void testDecoder() {
 static void testFramer() {
   Message a, b;
   a.src = "s"; a.dst = "d"; a.ns = NS_HEARTBEAT; a.payload = "{\"type\":\"PING\"}";
-  b = a; b.payload = std::string(70000 - 200, 'q');   // big, but under the limit
-  b.payload = "{\"x\":\"" + std::string(60000, 'q') + "\"}";
+  b = a;
+  b.payload = "{\"x\":\"" + std::string(MAX_FRAME - 200, 'q') + "\"}";   // big, but under the limit
   const std::string both = encode(a) + encode(b);
   Framer fr;
   Message m;
@@ -132,7 +165,7 @@ static void testFramer() {
   T(whole.next(m) == 1 && m.payload == a.payload);
   T(whole.next(m) == 1 && m.payload == b.payload);
   T(whole.next(m) == 0);
-  // a length over 64 KB breaks the channel for good
+  // a length over 64 KB (the Cast channel's own limit) breaks the channel for good
   Framer big;
   const uint8_t huge[4] = {0x00, 0x01, 0x00, 0x01};
   big.feed(huge, 4);
@@ -140,6 +173,43 @@ static void testFramer() {
   const std::string fine = encode(a);
   big.feed((const uint8_t *)fine.data(), fine.size());
   T(big.next(m) == -1);
+  // over MAX_FRAME but within 64 KB: dropped as it comes, never held, and the channel goes on
+  Message tooLong = a;
+  tooLong.payload = "{\"x\":\"" + std::string(40000, 'q') + "\"}";
+  const std::string three = encode(a) + encode(tooLong) + encode(b) + encode(a);
+  for (int split : {1, 7, 512, 70000}) {   // a byte at a time, odd pieces, socket-sized, all at once
+    Framer sk;
+    int msgs = 0;
+    size_t most = 0;
+    for (size_t i = 0; i < three.size(); i += split) {
+      const size_t n = three.size() - i < (size_t)split ? three.size() - i : (size_t)split;
+      sk.feed((const uint8_t *)three.data() + i, n);
+      most = sk.held() > most ? sk.held() : most;
+      int r;
+      while ((r = sk.next(m)) == 1) {
+        msgs++;
+        T(m.payload == (msgs == 2 ? b.payload : a.payload));
+      }
+      T(r == 0);
+    }
+    T(msgs == 3 && sk.skipped() == 1 && sk.lastSkipped() == encode(tooLong).size() - 4);
+    // never more than one message's worth held (plus a piece of the next), however it arrived
+    if (split < 70000) T(most <= 2 * (MAX_FRAME + 4 + (size_t)split));
+  }
+  // exactly at the limit is read; one byte more is dropped
+  Message edge = a;
+  size_t fill = MAX_FRAME - 100;
+  for (;;) {   // the payload's length is a varint: find the fill that makes the body MAX_FRAME exactly
+    edge.payload = "{\"x\":\"" + std::string(fill, 'q') + "\"}";
+    const size_t body = encode(edge).size() - 4;
+    if (body == MAX_FRAME) break;
+    fill += MAX_FRAME - body;
+  }
+  T(encode(edge).size() == 4 + MAX_FRAME && decodeFrame(encode(edge), m) && m.payload == edge.payload);
+  edge.payload += " ";
+  Framer over;
+  over.feed((const uint8_t *)encode(edge).data(), encode(edge).size());
+  T(over.next(m) == 0 && over.skipped() == 1 && !over.broken());
   Framer zero;
   const uint8_t z[4] = {0, 0, 0, 0};
   zero.feed(z, 4);
@@ -199,13 +269,35 @@ static void testJsonIn() {
   const char *bad[] = {"", " ", "{", "[1,]", "{\"a\":}", "{\"a\" 1}", "{a:1}", "tru", "nul", "01x", "-", "1 2",
                        "\"unterminated", "\"ctl\x01\"", "\"\\x\"", "\"\\u12\"", "{\"a\":1}}", "[1 2]", "1e999", "NaN"};
   for (const char *b : bad) check(!parseJson(b, j), (std::string("refused: ") + b).c_str(), __LINE__);
-  // deep nesting stops at the limit instead of the stack
+  // deep nesting stops at the limit (16 levels) instead of the stack
+  JsonRefusal why = JSON_OK;
   std::string deep(100000, '[');
-  T(!parseJson(deep, j));
-  std::string ok24 = std::string(24, '[') + std::string(24, ']');
-  T(parseJson(ok24, j));
-  std::string over = std::string(26, '[') + std::string(26, ']');
-  T(!parseJson(over, j));
+  T(!parseJson(deep.data(), deep.size(), j, &why) && why == JSON_DEPTH && j.t == Json::NUL);
+  std::string ok16 = std::string(MAX_DEPTH, '[') + std::string(MAX_DEPTH, ']');
+  T(parseJson(ok16.data(), ok16.size(), j, &why) && why == JSON_OK);
+  std::string over = std::string(MAX_DEPTH + 1, '[') + std::string(MAX_DEPTH + 1, ']');
+  T(!parseJson(over.data(), over.size(), j, &why) && why == JSON_DEPTH);
+  std::string deepObj;
+  for (int i = 0; i <= MAX_DEPTH; i++) deepObj += "{\"a\":";
+  deepObj += "1" + std::string(MAX_DEPTH + 1, '}');
+  T(!parseJson(deepObj.data(), deepObj.size(), j, &why) && why == JSON_DEPTH);
+  // at most MAX_VALUES values: the array and 1023 numbers is the most
+  auto list = [](int n, const char *v) {
+    std::string s = "[";
+    for (int i = 0; i < n; i++) { if (i) s += ","; s += v; }
+    return s + "]";
+  };
+  std::string most = list(MAX_VALUES - 1, "0");
+  T(parseJson(most.data(), most.size(), j, &why) && j.a.size() == (size_t)MAX_VALUES - 1);
+  std::string tooMany = list(MAX_VALUES, "0");
+  T(!parseJson(tooMany.data(), tooMany.size(), j, &why) && why == JSON_TOO_MANY && j.t == Json::NUL);
+  std::string manyKeys = "{";
+  for (int i = 0; i < MAX_VALUES; i++) manyKeys += (i ? ",\"k" : "\"k") + std::to_string(i) + "\":null";
+  T(!parseJson(manyKeys + "}", j));
+  std::string nested = list(600, "[0]");   // 1 + 600 + 600 values
+  T(!parseJson(nested.data(), nested.size(), j, &why) && why == JSON_TOO_MANY);
+  T(!parseJson("[1,", 3, j, &why) && why == JSON_SYNTAX);
+  for (int r = JSON_OK; r <= JSON_NO_MEMORY; r++) T(strcmp(jsonRefusalText((JsonRefusal)r), "?") != 0);
 }
 
 // ---------------------------------------------------------------- messages
@@ -687,8 +779,232 @@ static void testSession() {
   }
 }
 
+// ---------------------------------------------------------------- what a receiver can cost
+
+// A MEDIA_STATUS as the CAF Default Media Receiver writes it, every field its reference lists.
+// worst: the longest path Travel sends (255 bytes, every one %-encoded), a 200-byte title, and
+// the media repeated in items[] and extendedStatus; else an ordinary film.
+static std::string cafMedia(const std::string &url, const std::string &img, const std::string &title) {
+  std::string o = "{\"contentId\":";
+  jsonStr(o, url);
+  o += ",\"contentUrl\":";
+  jsonStr(o, url);
+  o += ",\"streamType\":\"BUFFERED\",\"contentType\":\"video/x-matroska\",\"metadata\":{\"metadataType\":0,\"title\":";
+  jsonStr(o, title);
+  o += ",\"images\":[{\"url\":";
+  jsonStr(o, img);
+  o += "}]},\"duration\":5400.123456,\"tracks\":[{\"trackId\":1,\"type\":\"TEXT\",\"subtype\":\"SUBTITLES\","
+       "\"trackContentType\":\"text/vtt\",\"trackContentId\":\"http://192.168.100.200/api/cast/sub?v=4294967295\","
+       "\"language\":\"en\",\"name\":\"EN\",\"customData\":null}],\"textTrackStyle\":{\"backgroundColor\":\"#00000000\","
+       "\"edgeType\":\"OUTLINE\",\"edgeColor\":\"#000000FF\",\"fontScale\":1,\"foregroundColor\":\"#FFFFFFFF\"},"
+       "\"breakClips\":[],\"breaks\":[],\"mediaCategory\":\"VIDEO\",\"entity\":null,\"startAbsoluteTime\":null}";
+  return o;
+}
+static std::string cafUrl(bool worst) {
+  if (!worst) return "http://192.168.8.20/media?file=%2FMovies%2FFilm.mp4";
+  std::string u = "http://192.168.100.200/media?file=";
+  for (int i = 0; i < 85; i++) u += "%E2%96%88";
+  return u;
+}
+static std::string cafStatus(int req, bool worst) {
+  const std::string url = cafUrl(worst);
+  std::string title = "Film";
+  if (worst) { title.clear(); for (int i = 0; i < 100; i++) title += "\xc3\xa9"; }
+  const std::string media = cafMedia(url, url.substr(0, url.size() - 9) + "%2Ejpg", title);
+  std::string st = "{\"mediaSessionId\":1,\"playbackRate\":1,\"playerState\":\"PLAYING\",\"currentTime\":1234.567,"
+                   "\"supportedMediaCommands\":274447,\"volume\":{\"level\":1,\"muted\":false},\"activeTrackIds\":[1],"
+                   "\"media\":" + media + ",\"currentItemId\":1";
+  if (worst)
+    st += ",\"items\":[{\"itemId\":1,\"media\":" + media + ",\"orderId\":0,\"autoplay\":true,\"startTime\":0,\"activeTrackIds\":[1]}],"
+          "\"repeatMode\":\"REPEAT_OFF\",\"queueData\":{\"repeatMode\":\"REPEAT_OFF\",\"shuffle\":false,\"startIndex\":0},"
+          "\"extendedStatus\":{\"playerState\":\"LOADING\",\"media\":" + media + "},\"videoInfo\":{\"width\":1920,\"height\":1080,"
+          "\"hdrType\":\"sdr\"},\"liveSeekableRange\":null,\"customData\":{}";
+  return "{\"type\":\"MEDIA_STATUS\",\"status\":[" + st + "}],\"requestId\":" + std::to_string(req) + "}";
+}
+static std::string cafReceiverStatus() {
+  std::string ns;
+  for (const char *n : {"cac", "debugoverlay", "broadcast", "media", "debuglogger", "cast.receiver.debugoverlay", "sse", "remotecontrol"})
+    ns += std::string(ns.empty() ? "" : ",") + "{\"name\":\"urn:x-cast:com.google.cast." + n + "\"}";
+  return "{\"type\":\"RECEIVER_STATUS\",\"requestId\":1,\"status\":{\"applications\":[{\"appId\":\"CC1AD845\",\"appType\":\"WEB\","
+         "\"displayName\":\"Default Media Receiver\",\"iconUrl\":\"\",\"isIdleScreen\":false,\"launchedFromCloud\":false,"
+         "\"namespaces\":[" + ns + "],\"sessionId\":\"a1b2c3d4-e5f6-7890-abcd-ef1234567890\",\"statusText\":\"Default Media Receiver\","
+         "\"transportId\":\"a1b2c3d4-e5f6-7890-abcd-ef1234567890\",\"universalAppId\":\"CC1AD845\"}],\"userEq\":{},"
+         "\"volume\":{\"controlType\":\"attenuation\",\"level\":1,\"muted\":false,\"stepInterval\":0.05}}}";
+}
+static int countValues(const Json &j) {
+  int n = 1;
+  for (const auto &x : j.a) n += countValues(x);
+  for (const auto &kv : j.o) n += countValues(kv.second);
+  return n;
+}
+static int depthOf(const Json &j) {
+  int d = 0;
+  for (const auto &x : j.a) { const int k = depthOf(x); d = k > d ? k : d; }
+  for (const auto &kv : j.o) { const int k = depthOf(kv.second); d = k > d ? k : d; }
+  return (j.t == Json::ARR || j.t == Json::OBJ) ? d + 1 : 0;
+}
+
+struct Cost { long mem, heap, peak; };
+// what s.pump() costs until the receiver has nothing more to send
+static Cost pumpAll(Session &s, std::string &out) {
+  const long m0 = g_memAllocs, h0 = g_heapAllocs, live0 = g_memLive;
+  g_memPeak = g_memLive;
+  while (!out.empty() && s.pump(0)) {}
+  return Cost{g_memAllocs - m0, g_heapAllocs - h0, g_memPeak - live0};
+}
+
+static void testLimits() {
+  // the real messages fit with room: the frame limit, the value budget, the depth limit
+  for (bool worst : {false, true}) {
+    const std::string st = cafStatus(3, worst);
+    Message m;
+    m.src = "web-7"; m.dst = SENDER_ID; m.ns = NS_MEDIA; m.payload = st;
+    const size_t body = encode(m).size() - 4;
+    Json j;
+    T(parseJson(st, j));
+    const int values = countValues(j), depth = depthOf(j);
+    printf("casttest: a%s MEDIA_STATUS is %zu bytes, %d values, %d deep\n", worst ? " worst-case" : "n ordinary", body, values, depth);
+    T(body < MAX_FRAME * 3 / 4 && values < MAX_VALUES / 3 && depth <= MAX_DEPTH - 6);
+    MediaStatus ms;
+    T(parseMediaStatus(j, ms) && ms.contentId == cafUrl(worst) && ms.hasSubs && ms.subsOn && ms.playerState == "PLAYING");
+  }
+  {
+    Json j;
+    const std::string rs = cafReceiverStatus();
+    T(parseJson(rs, j) && rs.size() < 2048 && countValues(j) < 100);
+    ReceiverStatus r;
+    T(parseReceiverStatus(j, DEFAULT_MEDIA_RECEIVER, r) && r.appRunning && r.transportId.size() == 36);
+  }
+
+  FakeReceiver rx;
+  rx.appRunning = true;
+  Session s(rx);
+  T(s.open() && s.load(film(false)));
+  // an ordinary status, sent unasked: what it costs every 5 s
+  rx.sendTo("*", "web-7", NS_MEDIA, cafStatus(0, false));
+  Cost c = pumpAll(s, rx.out);
+  printf("casttest: an ordinary MEDIA_STATUS read: %ld allocations (peak %ld bytes) in PSRAM, %ld in the ordinary heap\n", c.mem, c.peak, c.heap);
+  T(c.heap <= 2 && c.mem > 0 && c.mem < 120 && c.peak < 24 * 1024);
+  rx.sendTo("*", "web-7", NS_MEDIA, cafStatus(0, true));
+  c = pumpAll(s, rx.out);
+  printf("casttest: a worst-case MEDIA_STATUS read: %ld allocations (peak %ld bytes) in PSRAM, %ld in the ordinary heap\n", c.mem, c.peak, c.heap);
+  T(c.heap <= 2 && c.peak < 96 * 1024 && s.ms.contentId == cafUrl(true));
+
+  // frames that must be refused, each ~16 KB: none costs the ordinary heap anything, none
+  // ends the connection, and the PSRAM each takes is bounded and given back
+  const size_t room = MAX_FRAME - 200;
+  struct Bad { const char *what; std::string payload; JsonRefusal why; };
+  std::string wide = "[0";
+  while (wide.size() < room) wide += ",0";
+  wide += "]";
+  std::string keys = "{\"a\":1";
+  while (keys.size() < room) keys += ",\"a\":1";
+  keys += "}";
+  std::string arrays = "[[]";
+  while (arrays.size() < room) arrays += ",[]";
+  arrays += "]";
+  std::string strings = "[\"\"";
+  while (strings.size() < room) strings += ",\"\"";
+  strings += "]";
+  std::string escapes = "\"";
+  while (escapes.size() < room) escapes += "\\u00e9";
+  escapes += "\"";   // valid: one string, read, then refused as not an object
+  const Bad bad[] = {
+      {"deep arrays", std::string(room, '['), JSON_DEPTH},
+      {"deep objects", [&] { std::string d; while (d.size() < room) d += "{\"a\":"; return d; }(), JSON_DEPTH},
+      {"8k numbers", wide, JSON_TOO_MANY},
+      {"5k keys", keys, JSON_TOO_MANY},
+      {"5k empty arrays", arrays, JSON_TOO_MANY},
+      {"5k empty strings", strings, JSON_TOO_MANY},
+      {"16 KB of escapes, not an object", escapes, JSON_SYNTAX},
+      {"not JSON", std::string(room, 'x'), JSON_SYNTAX},
+  };
+  uint32_t refused = s.refused();
+  const long live0 = g_memLive;
+  for (const Bad &b : bad) {
+    rx.sendTo(SENDER_ID, RECEIVER_ID, NS_RECEIVER, b.payload);
+    c = pumpAll(s, rx.out);
+    printf("casttest: refused %s: %ld allocations (peak %ld bytes) in PSRAM, %ld in the ordinary heap\n", b.what, c.mem, c.peak, c.heap);
+    check(s.alive() && s.refused() == ++refused && s.lastRefusal() == b.why, b.what, __LINE__);
+    check(c.heap == 0 && c.mem <= 40 && c.peak < 320 * 1024, b.what, __LINE__);
+  }
+  T(g_memLive <= live0 + (long)(2 * MAX_FRAME));   // only the channel's buffer is left
+  // longer than MAX_FRAME: dropped as it arrives, never held
+  rx.sendTo(SENDER_ID, RECEIVER_ID, NS_RECEIVER, std::string(60000, ' '));
+  c = pumpAll(s, rx.out);
+  T(s.alive() && s.skipped() == 1 && s.lastSkipped() > 60000 && c.heap == 0 && c.peak < 4096);
+  // and through all that the session still works
+  T(s.mediaStatus() && s.ms.have && s.command("PAUSE") && rx.state == "PAUSED");
+
+  // a hostile 1e300 where Travel wants an integer: held at the edge, not undefined
+  {
+    Json j;
+    MediaStatus ms;
+    T(parseJson("{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":1e300,\"activeTrackIds\":[1e300,-1e300,1]}]}", j));
+    T(parseMediaStatus(j, ms) && ms.mediaSessionId == 2147483647L && ms.subsOn);
+    T(clampLong(-1e300) == -2147483647L - 1 && clampLong(12.9) == 12 && clampLong(0) == 0);
+  }
+  // what Travel keeps of a receiver's strings is cut short
+  {
+    Json j;
+    const std::string longId(5000, 'x');
+    ReceiverStatus r;
+    T(parseJson("{\"type\":\"RECEIVER_STATUS\",\"status\":{\"applications\":[{\"appId\":\"CC1AD845\",\"sessionId\":\"s\",\"transportId\":\"" +
+                    longId + "\"},{\"appId\":\"X\",\"displayName\":\"" + std::string(500, 'N') + "\"}]}}", j));
+    T(parseReceiverStatus(j, DEFAULT_MEDIA_RECEIVER, r) && !r.appRunning && r.otherApp.size() == 64);
+    MediaStatus ms;
+    T(parseJson("{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":1,\"playerState\":\"" + std::string(300, 'P') +
+                    "\",\"media\":{\"contentId\":\"" + std::string(9000, 'c') + "\"}}]}", j));
+    T(parseMediaStatus(j, ms) && ms.playerState.size() == 32 && ms.contentId.size() == 2048);
+    T(cut("\xc3\xa9\xc3\xa9", 4, 3) == "\xc3\xa9" && cut("abc", 3, 9) == "abc" && cut("", 0, 4).empty());
+  }
+  // the reply Travel waits for, too long or unreadable: the error says so
+  {
+    struct Big : FakeReceiver {
+      std::string reply;
+      bool write(const uint8_t *p, size_t n) override {
+        in.feed(p, n);
+        Message m;
+        while (in.next(m) == 1) {
+          Json j;
+          if (parseJson(m.payload, j) && j.str("type") == "GET_STATUS") sendTo(m.src, RECEIVER_ID, NS_RECEIVER, reply);
+        }
+        return true;
+      }
+    };
+    Big tooLong;
+    tooLong.reply = "{\"type\":\"RECEIVER_STATUS\",\"requestId\":1,\"x\":\"" + std::string(30000, 'x') + "\"}";
+    Session a(tooLong);
+    T(a.open() && !a.receiverStatus(2000) && a.error().find("too long to read") != std::string::npos && a.alive());
+    Big deep;
+    deep.reply = std::string(100, '[');
+    Session b(deep);
+    T(b.open() && !b.receiverStatus(2000) && b.error() == "the TV's reply was unreadable (nested too deep)");
+  }
+  // out of PSRAM: the message is dropped (and the channel, if its buffer can't grow), never the task
+  {
+    FakeReceiver r2;
+    r2.appRunning = true;
+    Session s2(r2);
+    T(s2.open() && s2.load(film(false)));
+    r2.sendTo("*", "web-7", NS_MEDIA, cafStatus(0, false));
+    g_memFailAfter = 3;   // the buffer grows, then the reader runs out
+    pumpAll(s2, r2.out);
+    g_memFailAfter = -1;
+    T(s2.alive() && s2.lastRefusal() == JSON_NO_MEMORY);
+    r2.sendTo("*", "web-7", NS_MEDIA, cafStatus(0, true));
+    g_memFailAfter = 0;
+    bool alive = true;
+    while (!r2.out.empty() && (alive = s2.pump(0))) {}
+    g_memFailAfter = -1;
+    T(!alive && s2.error() == "the TV sent something unreadable");
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) { fprintf(stderr, "usage: casttest vectors.txt\n"); return 2; }
+  memAlloc = countAlloc;   // before anything is allocated through it
+  memFree = countFree;
   testVectors(argv[1]);
   testDecoder();
   testFramer();
@@ -699,6 +1015,7 @@ int main(int argc, char **argv) {
   testSubtitles();
   testDevices();
   testSession();
+  testLimits();
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }
