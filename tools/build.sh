@@ -366,12 +366,17 @@ for board in "${BOARDS[@]}"; do
   stamp="$(python3 -I "$TOOLS/nomadfw.py" info --json "$OUT/$n.bin" | python3 -I -c '
 import json, sys
 s = json.load(sys.stdin)["stamps"]
-print(len(s), *(s[0][k] for k in ("board", "version", "channel", "commit")) if s else "")')"
-  read -r ns sboard sversion schannel scommit <<<"$stamp"
+print(len(s), *(s[0][k] or "" for k in ("board", "version", "channel", "commit", "appw")) if s else "")')"
+  read -r ns sboard sversion schannel scommit sappw <<<"$stamp"
   [ "$ns" = 1 ] || die "$board: expected one build stamp in the image, found ${ns:-0}"
   if [ "$sboard" != "$board" ] || [ "$sversion" != "$VERSION" ] || [ "$schannel" != "$CHANNEL" ] || [ "$scommit" != "$COMMIT" ]; then
     die "$board: the stamp says $sboard $sversion $schannel $scommit; expected $board $VERSION $CHANNEL $COMMIT"
   fi
+  case "$sappw" in
+    board) ;;
+    builtin) note "$board: the hotspot password is compiled in (NomadLocal.h or --define): keep this build to yourself" ;;
+    *) die "$board: the build stamp doesn't say where the hotspot password comes from (no appw)" ;;
+  esac
   [ "$(python3 -I "$TOOLS/nomadfw.py" info --json "$OUT/$n.bin" | sed -n 's/.*"elfSha256": "\([0-9a-f]*\)".*/\1/p')" \
     = "$(sha256sum < "$OUT/$n.elf" | cut -d' ' -f1)" ] || die "$board: the image's ELF hash isn't the .elf's"
   # The folders this build controls must not appear in the output. Not $HOME: Espressif's
@@ -396,8 +401,11 @@ print(len(s), *(s[0][k] for k in ("board", "version", "channel", "commit")) if s
     [ "$leaks" = 0 ] || die "$board: build paths leaked into the output (see above)"
     [ "$dates" = 1 ] || die "$board: the image doesn't carry the commit's date ($d1 $d2): SOURCE_DATE_EPOCH wasn't used"
   fi
-  if [ "$MODE" = release ] && grep -aqF CHANGEBEFORECOMPILE "$OUT/$n.bin"; then
-    die "$board: the image still has the placeholder hotspot password; no build is published until 6.1's per-board password lands"
+  # A published build makes each board's own hotspot password (6.1 §4.1, decision R-Q4). The
+  # placeholder text is always in the image, as the value the firmware compares against, so
+  # the stamp says which kind this is. A "builtin" image would publish someone's password.
+  if [ "$MODE" = release ] && [ "$sappw" != board ]; then
+    die "$board: a release must make each board's hotspot password, but this image has one compiled in (appw=$sappw)"
   fi
   printf 'ESPTOOL=%q\nADDR2LINE=%q\nPLATFORM=%q\n' "$ESPTOOL" "$ADDR2LINE" "$PLATFORM" > "$B/tools.env"
 done

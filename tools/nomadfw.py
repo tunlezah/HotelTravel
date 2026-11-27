@@ -51,7 +51,8 @@ CHANNEL_RE = re.compile(r"^[a-z0-9-]{1,23}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 # the build stamp NomadSupport.h compiles in; tools/build.sh writes the commit
 STAMP = re.compile(rb"NOMADBUILD1;board=([a-z0-9-]{1,23});version=([0-9]+(?:\.[0-9]+){1,3});"
-                   rb"channel=([a-z0-9-]{1,23});commit=([0-9a-f]{12}(?:-dirty)?|unknown);\x00")
+                   rb"channel=([a-z0-9-]{1,23});commit=([0-9a-f]{12}(?:-dirty)?|unknown);"
+                   rb"(?:appw=(board|builtin);)?\x00")   # appw: absent before 2026-11-27
 # every key is a P-256 public key as SubjectPublicKeyInfo DER: this fixed prefix, then 04|X|Y
 SPKI_P256_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
 SPKI_LEN = 91
@@ -404,7 +405,7 @@ def image_info(img):
         info["elfSha256"] = img[d + 144:d + 176].hex()     # offset 0xb0 in the image
     stamps = STAMP.findall(img)
     info["stamps"] = [{"board": s[0].decode(), "version": s[1].decode(), "channel": s[2].decode(),
-                       "commit": s[3].decode()} for s in stamps]
+                       "commit": s[3].decode(), "appw": s[4].decode() or None} for s in stamps]
     return info
 
 
@@ -641,7 +642,8 @@ def cmd_info(a):
     if not i["stamps"]:
         print("stamp     none (built before the build stamp, or not by this repo)")
     for s in i["stamps"]:
-        print("stamp     board=%(board)s version=%(version)s channel=%(channel)s commit=%(commit)s" % s)
+        print("stamp     board=%(board)s version=%(version)s channel=%(channel)s commit=%(commit)s" % s
+              + (" appw=%s" % s["appw"] if s["appw"] else ""))
     return 0
 
 

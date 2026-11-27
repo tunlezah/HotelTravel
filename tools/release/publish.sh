@@ -277,6 +277,15 @@ do_upload() {
   [ -f "$work/final/SHA256SUMS" ] || die "nothing signed yet: run publish.sh sign $tag"
   command -v gh >/dev/null || die "upload needs the GitHub CLI (gh)"
   gh release view "$tag" --json isDraft --jq .isDraft | grep -qx true || die "$tag is no longer a draft"
+  # --channel ends in a commit: check everything that commit needs before anything is published,
+  # so a release is never left published with its channel half moved
+  if [ -n "$channel" ]; then
+    { git -C "$repo" var GIT_AUTHOR_IDENT && git -C "$repo" var GIT_COMMITTER_IDENT; } >/dev/null 2>&1 \
+      || die "--channel commits release/channels.json, but git doesn't know who you are; set user.name and user.email first"
+    if ! git -C "$repo" diff --quiet -- release/channels.json || ! git -C "$repo" diff --cached --quiet; then
+      die "release/channels.json or the index has uncommitted changes; commit them first, or leave out --channel"
+    fi
+  fi
   if [ "$yes" = 0 ]; then
     [ -r /dev/tty ] || die "no terminal to confirm on: use --yes"
     local answer

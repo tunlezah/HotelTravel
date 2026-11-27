@@ -192,4 +192,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Nomad ${GITHUB_REF_NAME#v}" dist/*
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Travel ${GITHUB_REF_NAME#v}" dist/*

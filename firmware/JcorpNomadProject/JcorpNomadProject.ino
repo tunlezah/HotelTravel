@@ -896,7 +896,14 @@ String encodeIndexName(const String &path);
 #endif
 #ifndef NOMAD_DEFAULT_AP_PASSWORD
 #define NOMAD_DEFAULT_AP_PASSWORD "CHANGEBEFORECOMPILE"
+#define NOMAD_AP_PW_MODE "board"     // each board makes its own (below): what published builds do
 #warning "Hotspot password is still the CHANGEBEFORECOMPILE placeholder: set NOMAD_DEFAULT_AP_PASSWORD (see JcorpNomadProject.ino)"
+#endif
+// The build stamp (NomadSupport.h) says which: "board", each board makes its own password, or
+// "builtin", the password above is compiled in and readable by anyone with the .bin.
+// tools/build.sh --release refuses a "builtin" image, so a personal build is never published.
+#ifndef NOMAD_AP_PW_MODE
+#define NOMAD_AP_PW_MODE "builtin"
 #endif
 static_assert(sizeof(NOMAD_DEFAULT_AP_PASSWORD) - 1 >= 8 && sizeof(NOMAD_DEFAULT_AP_PASSWORD) - 1 <= 63,
               "NOMAD_DEFAULT_AP_PASSWORD must be 8 to 63 characters (the radio refuses anything else)");
@@ -927,6 +934,11 @@ static bool nomadIsOldDefaultSsid(const String &ssid) {
 // a card swap doesn't change it, and shows it on the screen until an admin has seen it.
 #include "NomadSetup.h"
 static const char *const NOMAD_AP_PW_PLACEHOLDER = "CHANGEBEFORECOMPILE";
+static constexpr bool nomadSameText(const char *a, const char *b) {
+  return *a == *b && (*a == '\0' || nomadSameText(a + 1, b + 1));
+}
+static_assert(nomadSameText(NOMAD_DEFAULT_AP_PASSWORD, "CHANGEBEFORECOMPILE") == nomadSameText(NOMAD_AP_PW_MODE, "board"),
+              "NOMAD_DEFAULT_AP_PASSWORD is set to the placeholder itself: leave it undefined instead");
 static bool nomadBuildHasApPassword() { return strcmp(NOMAD_DEFAULT_AP_PASSWORD, NOMAD_AP_PW_PLACEHOLDER) != 0; }
 static uint32_t nomadRnd32() { return esp_random(); }
 static bool g_apPwReplace = false;         // loadSettings: the card's hotspot password is replaced at start-up

@@ -28,7 +28,7 @@ FW = os.path.join(os.path.dirname(HERE), "firmware", "JcorpNomadProject")
 
 
 def fake_image(board="s3-usba", version="5.0.1", channel="stable", commit="0123456789ab",
-               size=8192, chip=9, stamps=1, magic=0xE9, digest=True):
+               size=8192, chip=9, stamps=1, magic=0xE9, digest=True, appw="board"):
     """Bytes shaped like an ESP32-S3 app image: header, app description, build stamp(s),
     padding, and the appended SHA-256 the bootloader checks."""
     b = bytearray(size - 32)
@@ -39,7 +39,8 @@ def fake_image(board="s3-usba", version="5.0.1", channel="stable", commit="01234
     b[48:48 + 6] = b"5.0.1\0"
     b[144:144 + 7] = b"v5.5.1\0"
     b[176:208] = hashlib.sha256(b"elf").digest()
-    stamp = ("NOMADBUILD1;board=%s;version=%s;channel=%s;commit=%s;" % (board, version, channel, commit)).encode() + b"\0"
+    stamp = ("NOMADBUILD1;board=%s;version=%s;channel=%s;commit=%s;" % (board, version, channel, commit)
+             + ("appw=%s;" % appw if appw else "")).encode() + b"\0"
     at = 512
     for _ in range(stamps):
         b[at:at + len(stamp)] = stamp
@@ -181,6 +182,21 @@ class PackVerify(Base):
         j = json.loads(r.stdout)
         self.assertEqual((j["board"], j["version"], j["channel"], j["signer"]), ("s3-usba", "5.0.1", "stable", "prim"))
         self.assertEqual(j["stamp"]["commit"], "0123456789ab")
+
+    def test_stamp_says_where_the_hotspot_password_comes_from(self):
+        # appw: "board" (each board makes its own; what tools/build.sh --release needs),
+        # "builtin" (compiled in), or absent in a stamp from before the field existed
+        for appw, want in (("board", "board"), ("builtin", "builtin"), (None, None)):
+            img = self.write("appw-%s.bin" % appw, fake_image(appw=appw))
+            r = run("info", "--json", img)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            st = json.loads(r.stdout)["stamps"]
+            self.assertEqual(len(st), 1)
+            self.assertEqual((st[0]["board"], st[0]["commit"], st[0]["appw"]), ("s3-usba", "0123456789ab", want))
+        img = self.write("appw-odd.bin", fake_image(appw="maybe"))               # anything else isn't a stamp
+        self.assertEqual(json.loads(run("info", "--json", img).stdout)["stamps"], [])
+        src = slurp(os.path.join(FW, "NomadSupport.h")).decode()
+        self.assertIn('";appw=" NOMAD_AP_PW_MODE ";"', src)                     # the firmware writes it
 
     def test_backup_key_and_channel_override(self):
         self.assertEqual(self.pack("--channel", "experimental", key="back").returncode, 0)

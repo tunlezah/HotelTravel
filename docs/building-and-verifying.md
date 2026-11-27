@@ -20,7 +20,7 @@ The first run downloads arduino-cli, the esp32 core and the libraries (about 1.5
 |---|---|
 | (default) | Builds your working tree, incrementally. It includes your git-ignored `NomadLocal.h` (your own hotspot password), so **never publish one of these**. |
 | `--reproducible` | Builds the committed source (`git archive HEAD`) from scratch. It refuses uncommitted changes and fails unless the output is free of build-machine paths, carries the commit's date, and has a correct build stamp. CI runs this on every push. |
-| `--release` | `--reproducible`, plus: no `--define` or `--no-ota`, a numeric version that matches the `v*` tag, and no placeholder hotspot password in the image. |
+| `--release` | `--reproducible`, plus: no `--define` or `--no-ota`, a numeric version that matches the `v*` tag, and an image that makes each board's own hotspot password (`appw=board` in its build stamp), never one with a password compiled in. |
 | `--docker` | The same, inside `tools/build/Dockerfile` (Debian, pinned by digest). Use it on macOS or Windows, or as a second, independent build. |
 
 The outputs, named `nomad-<version>-<board>…`:
