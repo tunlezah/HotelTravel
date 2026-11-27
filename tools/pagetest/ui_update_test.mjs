@@ -87,7 +87,7 @@ let pass = 0, fail = 0;
 const check = (ok, what) => { if (ok) pass++; else { fail++; console.log('FAIL  ' + what); } };
 const browser = await chromium.launch();
 const ENV = { mode: 'station', firmware: '5.1', channel: 'stable', manifest: siteBase + '/update/v1/stable/ui-manifest.txt',
-              source: 'tunlezah/nomad on GitHub', flash: 'https://tunlezah.github.io/nomad/flash/', uiFormat: 2, keys: 1,
+              source: 'tunlezah/travel on GitHub', flash: 'https://tunlezah.github.io/travel/flash/', uiFormat: 2, keys: 1,
               installed: { build: 2026112601, version: '5.0.1' }, phase: 'idle' };
 
 async function open() {

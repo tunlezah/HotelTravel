@@ -1,5 +1,10 @@
 # Nomad security fix plan
 
+> **2026-11-27:** the repository was renamed to `tunlezah/travel` before any release. Read
+> `tunlezah/nomad` here as `tunlezah/travel`, and `https://tunlezah.github.io/nomad/` as
+> `https://tunlezah.github.io/travel/`. The live values are in `NomadUpdateConfig.h` and
+> `tools/updatecfg/check.sh`.
+
 This pack turns the security and reliability review of Jcorp Nomad (this fork, `tunlezah/nomad`, reviewed 2026-11-25) into work a coding agent can implement. It covers the seven "Before you use it" steps from section 6 of that review, plus moving all updates to this repo and the owner's UI redesign spec (R). Each step becomes a code fix, so the device is safe without the owner having to remember the advice. Everything else the review found is listed under [Future fixes](#future-fixes).
 
 **Status (2026-11-26): Phases 0 to 5 implemented** (Phase 4's code; the owner's keys and first release are still to come; Phase 5, then the owner's name and logo: **Travel**, with `traveller` as the name on the network because `.travel` is an internet TLD; see the README and `brand/`). Both boards compile with the pinned toolchain after every commit. Nothing has run on a device yet: each workstream's §7 on-device script is still the acceptance gate.

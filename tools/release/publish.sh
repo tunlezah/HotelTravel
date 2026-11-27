@@ -46,7 +46,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 tools="$(dirname "$here")"
 repo="$(dirname "$tools")"
 fwdir="firmware/JcorpNomadProject"
-export GH_REPO="${GH_REPO:-tunlezah/nomad}"
+export GH_REPO="${GH_REPO:-tunlezah/travel}"
 
 die() { echo "publish.sh: $*" >&2; exit 1; }
 note() { echo "==> $*" >&2; }

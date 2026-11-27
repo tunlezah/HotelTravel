@@ -4,7 +4,7 @@ This guide takes you from nothing to a working Travel unit: what to buy, how to 
 (or skip compiling), how to put it on the board, how to set up the microSD card, and what to do
 the first time it starts. It also covers updating later and fixing the usual problems.
 
-It is written for this fork, [tunlezah/nomad](https://github.com/tunlezah/nomad), and was last
+It is written for this fork, [tunlezah/travel](https://github.com/tunlezah/travel), and was last
 checked against its source on 2026-11-27 (firmware 5.0.1). Both the pinned build
 (`tools/build.sh`) and an Arduino-IDE-style build (plain `arduino-cli` with the same core and
 library versions) compiled cleanly in that check. The flashing steps follow the repository's own
@@ -50,8 +50,8 @@ for you), [prepare the card](#8-prepare-the-microsd-card) and do the
 [first start](#9-first-start).
 
 > **Prebuilt firmware comes with the first release.** This fork's browser flasher,
-> [tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/), goes live with the
-> fork's first release ([Releases](https://github.com/tunlezah/nomad/releases); what's left is in
+> [tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/), goes live with the
+> fork's first release ([Releases](https://github.com/tunlezah/travel/releases); what's left is in
 > [todo.md](../todo.md)). Until then, compiling (Route B or C) is the way to get this fork's
 > firmware. A unit running firmware from anywhere else moves to this fork's updates with one USB
 > flash ([README: Moving a unit to Travel's updates](../README.md#moving-a-unit-to-travels-updates)).
@@ -98,7 +98,7 @@ This works from this fork's first release ([section 1](#1-pick-your-route)).
 
 1. Use **Chrome or Edge on a computer**, or **Chrome on Android**. Firefox and Safari can't do
    this, because they don't support Web Serial.
-2. Open the flasher: **[tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/)**.
+2. Open the flasher: **[tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/)**.
 3. Put the board in download mode (see [7.1](#71-put-the-board-in-download-mode)) and plug it in.
 4. Pick **USB-A** or **USB-C** to match your board, choose **Install**, and pick the serial port
    the browser offers.
@@ -113,8 +113,8 @@ This works from this fork's first release ([section 1](#1-pick-your-route)).
 You need this for Routes B and C, and for the card's web interface in every route.
 
 ```bash
-git clone https://github.com/tunlezah/nomad.git
-cd nomad
+git clone https://github.com/tunlezah/travel.git
+cd travel
 ```
 
 No git? On the repository page choose **Code → Download ZIP** and unzip it. Route B needs a git
@@ -122,7 +122,7 @@ checkout, though (it reads the commit and date from git), so install git for tha
 
 **Put it in a folder whose path has no spaces or special characters.** `tools/build.sh` refuses
 paths containing spaces, quotes, `=` and similar, because they would end up inside compiler
-flags. `/home/sam/src/nomad` is fine; `/home/sam/My Projects/nomad` is not. The same applies to
+flags. `/home/sam/src/travel` is fine; `/home/sam/My Projects/travel` is not. The same applies to
 your home folder, since the toolchain is stored under it (set `NOMAD_TOOLCHAIN` to a plain path
 if your home folder has a space in it).
 
@@ -181,7 +181,7 @@ reuse all of it.
 **Build:**
 
 ```bash
-cd nomad
+cd travel
 tools/build.sh                      # both boards
 tools/build.sh --board s3-usba      # only the USB-A board (1.47)
 tools/build.sh --board s3-usbc      # only the USB-C board (1.47B)
@@ -197,7 +197,7 @@ What you will see on the first run (trimmed):
 ==> compiling s3-usba (dev)
 Sketch uses 2142743 bytes (68%) of program storage space. Maximum is 3145728 bytes.
 Global variables use 140664 bytes (42%) of dynamic memory, leaving 187016 bytes for local variables. Maximum is 327680 bytes.
-==> done: /home/you/nomad/dist (10 files, mode dev, commit 67f41fc1f298)
+==> done: /home/you/travel/dist (10 files, mode dev, commit 67f41fc1f298)
 ```
 
 On a 4-core machine with a fast connection the first run took about 4.5 minutes for one board.
@@ -228,15 +228,15 @@ it natively, with no Docker needed.
    ```bash
    sudo apt update && sudo apt install -y git curl python3 ca-certificates
    cd ~
-   git clone https://github.com/tunlezah/nomad.git
-   cd nomad
+   git clone https://github.com/tunlezah/travel.git
+   cd travel
    tools/build.sh --board s3-usba     # or s3-usbc
    ```
    **Clone inside the Linux home folder (`~`), not under `/mnt/c/...`.** Windows folders are
    much slower from WSL, and paths like `/mnt/c/Users/First Last/` contain a space, which the
    script refuses.
-3. The outputs are in `~/nomad/dist`. From Windows, open them in Explorer at
-   `\\wsl$\Ubuntu\home\<your-linux-user>\nomad\dist` (or type `explorer.exe dist` in the Ubuntu
+3. The outputs are in `~/travel/dist`. From Windows, open them in Explorer at
+   `\\wsl$\Ubuntu\home\<your-linux-user>\travel\dist` (or type `explorer.exe dist` in the Ubuntu
    window).
 4. Flash from the Windows side with esptool ([7.4](#74-option-2-esptool-by-hand-any-os)) or in
    the browser ([7.6](#76-option-4-in-the-browser-with-your-own-build)). A USB device isn't
@@ -277,8 +277,8 @@ The script's toolchain is Linux-only, so on a Mac it builds inside a Linux conta
 **Build:**
 
 ```bash
-git clone https://github.com/tunlezah/nomad.git
-cd nomad
+git clone https://github.com/tunlezah/travel.git
+cd travel
 tools/build.sh --reproducible --docker --board s3-usba    # or s3-usbc, or leave --board out for both
 ```
 

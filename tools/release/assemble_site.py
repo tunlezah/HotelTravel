@@ -16,7 +16,7 @@ Everything is checked before anything is written, and any doubt stops the build 
   - esp-web-tools, vendored for the flash page, is the npm tarball with the pinned SHA-512
   - the whole site is under 900 MB (Pages allows 1 GB)
 
-Layout (under --out; the site is https://tunlezah.github.io/nomad/):
+Layout (under --out; the site is https://tunlezah.github.io/travel/):
     index.html                                   channels, versions, key fingerprints, privacy
     update/v1/<channel>/firmware.json            the device's list (format 1, NomadFirmware.h)
     update/v1/<channel>/ui-manifest.txt          the phone's signed interface list (D3)
@@ -62,10 +62,10 @@ REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)                       # python3 -I leaves tools/ out of the path
 import nomadfw  # noqa: E402  (the key header reader and the .nomadfw trailer rules)
 
-OWNER_REPO = "tunlezah/nomad"
-SITE_URL = "https://tunlezah.github.io/nomad/"
+OWNER_REPO = "tunlezah/travel"
+SITE_URL = "https://tunlezah.github.io/travel/"
 REPO_URL = "https://github.com/" + OWNER_REPO
-SITE_NAME = "Travel (tunlezah/nomad)"
+SITE_NAME = "Travel (tunlezah/travel)"
 DEFAULT_TRUST = os.path.join(REPO, "firmware", "JcorpNomadProject", "NomadReleaseKeys.h")
 MAX_SITE_BYTES = 900 * 1000 * 1000             # Pages allows 1 GB; keep a margin
 MAX_FIRMWARE_JSON = 2048                        # the device parses it in a 4 KB document

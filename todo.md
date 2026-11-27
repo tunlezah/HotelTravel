@@ -16,7 +16,7 @@ Sections are in rough priority order. Each item names the files involved.
 - over-the-air firmware updates are refused, because `firmware/JcorpNomadProject/NomadReleaseKeys.h`
   is a placeholder with no keys (`NOMAD_FW_KEY_COUNT 0`)
 - interface updates from the admin panel have nothing to install
-- the browser flash page, [tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/), isn't live
+- the browser flash page, [tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/), isn't live
 - the README's "Moving a unit to Travel's updates" has no key ids to compare against
 - the README's status badge says pre-release
 
@@ -24,12 +24,11 @@ No `v*` tag or release exists yet. The full process is in
 [docs/security-fixes/U-update-hosting-on-your-repo.md](docs/security-fixes/U-update-hosting-on-your-repo.md)
 §4.9, and the owner steps in [docs/security-fixes/README.md](docs/security-fixes/README.md).
 
-- [ ] **Decide on the repository's name first.** The update address is compiled into the
-      firmware (`NOMAD_UPDATE_BASE` in `firmware/JcorpNomadProject/NomadUpdateConfig.h`:
-      `https://tunlezah.github.io/nomad/update/v1/`), and so are the flash page and releases
-      links. If the repository is going to be renamed to match "Travel", do it before the first
-      release. Renaming it later needs a release that points at the new address first (U §4.9,
-      "If the repo or Pages goes away").
+- [x] **Decide on the repository's name first.** Done on 2026-11-27: the repository is now
+      `tunlezah/travel`, and the firmware, interface, release tools and docs point at
+      `https://tunlezah.github.io/travel/`. `tools/updatecfg/check.sh` fails if the old name comes
+      back. Renaming it again after the first release needs a release that points at the new
+      address first (U §4.9, "If the repo or Pages goes away").
 - [ ] Make the signing keys: a primary and an offline backup (`python3 -I tools/nomadfw.py keygen`),
       then write `NomadReleaseKeys.h` with `nomadfw.py header --format fw-release` and commit it.
       Steps: [docs/building-and-verifying.md, "With your own signing key"](docs/building-and-verifying.md#with-your-own-signing-key).

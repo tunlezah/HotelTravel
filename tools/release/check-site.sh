@@ -20,7 +20,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 
-site="https://tunlezah.github.io/nomad/" channels="$repo/release/channels.json" nfiles=10
+site="https://tunlezah.github.io/travel/" channels="$repo/release/channels.json" nfiles=10
 while [ $# -gt 0 ]; do
   case "$1" in
     --site) site="${2:?}"; shift ;;

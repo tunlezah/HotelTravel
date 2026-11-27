@@ -1,5 +1,5 @@
 // NomadUpdateConfig.h - where this build of Nomad looks for updates, and whose signature it
-// accepts. Everything that makes this fork (github.com/tunlezah/nomad) different from the
+// accepts. Everything that makes this fork (github.com/tunlezah/travel) different from the
 // original Jcorp Nomad (nomadflash.jcorptech.net) in those respects lives here, so merging the
 // original's changes rarely touches it.
 //
@@ -23,12 +23,12 @@
 #endif
 
 // named in messages and the admin panel
-#define NOMAD_UPDATE_SOURCE "tunlezah/nomad on GitHub"
+#define NOMAD_UPDATE_SOURCE "tunlezah/travel on GitHub"
 
 // <base><channel>/firmware.json (the device) and <base><channel>/ui-manifest.txt (the phone).
 // A GitHub Pages site built from this repo's releases (plan U §4.2).
 #ifndef NOMAD_UPDATE_BASE
-#define NOMAD_UPDATE_BASE "https://tunlezah.github.io/nomad/update/v1/"
+#define NOMAD_UPDATE_BASE "https://tunlezah.github.io/travel/update/v1/"
 #endif
 
 // The channel a new unit follows. Main builds and release tags say "stable"; CI refuses a
@@ -37,8 +37,8 @@
 #define NOMAD_UPDATE_CHANNEL "stable"
 #endif
 
-#define NOMAD_FLASH_URL "https://tunlezah.github.io/nomad/flash/"     // flashing over USB, in a browser
-#define NOMAD_RELEASES_URL "https://github.com/tunlezah/nomad/releases"
+#define NOMAD_FLASH_URL "https://tunlezah.github.io/travel/flash/"     // flashing over USB, in a browser
+#define NOMAD_RELEASES_URL "https://github.com/tunlezah/travel/releases"
 
 // which board this firmware drives: an image for another one is refused (a USB-C image on a
 // USB-A board runs fine with a dark screen, which no self-test can see). Moved here from

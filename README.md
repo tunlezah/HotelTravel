@@ -2,7 +2,7 @@
 
 # <div align="center">Travel</div>
 
-> **Travel is [tunlezah/nomad](https://github.com/tunlezah/nomad), a fork of [Jcorp Nomad](https://github.com/Jstudner/jcorp-nomad) by Jcorp Tech, going in a different direction: Jcorp Nomad is built for camping, Travel is built for hotel rooms.** It's GPL-3.0 like the original. The "Jcorp" and "Nomad" names and logos belong to Jcorp Tech; Travel's name and logo are this fork's ([LICENSING.md](LICENSING.md)).
+> **Travel ([tunlezah/travel](https://github.com/tunlezah/travel)) is a fork of [Jcorp Nomad](https://github.com/Jstudner/jcorp-nomad) by Jcorp Tech, going in a different direction: Jcorp Nomad is built for camping, Travel is built for hotel rooms.** It's GPL-3.0 like the original. The "Jcorp" and "Nomad" names and logos belong to Jcorp Tech; Travel's name and logo are this fork's ([LICENSING.md](LICENSING.md)).
 
 <p align="center"><b>A portable, offline media server on an ESP32-S3, the size of a USB stick.</b><br>
 Pack it with your charger, and your own films, shows, music and books play on the phones, tablets and laptops you brought, and on the hotel TV through a Chromecast.</p>
@@ -134,7 +134,7 @@ You also need:
 
 **Build it yourself.** Until Travel's first release, this is the way. The [compiling and installing guide](docs/INSTALL.md) covers Linux, Windows (WSL2), macOS (Docker) and the Arduino IDE, then flashing, the card and the first start.
 
-**Flash it from your browser** (from the first release). Travel's flash page, **[tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/)**, goes live with the first release. It needs Chrome or Edge on a computer, or Chrome on Android, and writes Travel's firmware for either board in under a minute. It can't format a card (a web page has no access to drives), but you usually don't need to: exFAT, FAT32 and FAT16 cards all mount as they come.
+**Flash it from your browser** (from the first release). Travel's flash page, **[tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/)**, goes live with the first release. It needs Chrome or Edge on a computer, or Chrome on Android, and writes Travel's firmware for either board in under a minute. It can't format a card (a web page has no access to drives), but you usually don't need to: exFAT, FAT32 and FAT16 cards all mount as they come.
 
 ## Moving a unit to Travel's updates
 
@@ -142,7 +142,7 @@ A unit running firmware from anywhere else only accepts updates signed by that f
 
 1. Flash Travel over USB, from the flash page (once it's live) or your own build ([guide, section 7](docs/INSTALL.md#7-flash-the-firmware-onto-the-board)). The admin panel's "Flash mode" button puts the board into download mode.
 2. Keep the settings: on the flash page leave **"Erase device"** unticked; with your own build, use the normal (not the fresh-install) flash. That keeps the unit's own settings and the card as they are. A card still on an older default hotspot name becomes "Travel"; any other name is kept.
-3. Check: admin panel, Firmware says "Updates from tunlezah/nomad on GitHub. Accepts firmware signed with ..." and a key id. Compare that id with the one on the flash page and in this repository's release notes.
+3. Check: admin panel, Firmware says "Updates from tunlezah/travel on GitHub. Accepts firmware signed with ..." and a key id. Compare that id with the one on the flash page and in this repository's release notes.
 
 The key ids will be listed here once the keys are made ([todo.md](todo.md)).
 

@@ -1876,7 +1876,7 @@ setTimeout(computeLibraryStats, 2500);
 // to the signed sha, and swaps them all in at commit. Device side: NomadUpdate.h; the list is
 // made by tools/ui-manifest.py.
 // the flash page, for firmware too old to say where it is
-const NOMAD_FLASH_PAGE = 'https://tunlezah.github.io/nomad/flash/';
+const NOMAD_FLASH_PAGE = 'https://tunlezah.github.io/travel/flash/';
 const NomadUpdate = {
   el: {},
   env: null,
@@ -2512,7 +2512,7 @@ const Firmware = {
       if (!d.keys.length) this.flashLink(src, 'Flash page', d.flash);
     } else {
       // firmware from the original project: it takes the original author's updates only
-      src.textContent = "This firmware only takes updates from the original project's site. To get tunlezah/nomad updates, flash it once over USB:";
+      src.textContent = "This firmware only takes updates from the original project's site. To get tunlezah/travel updates, flash it once over USB:";
       this.flashLink(src, 'Flash page', d.flash);
     }
     const wrap = this.el('fw-chan-wrap'), sel = this.el('fw-chan');

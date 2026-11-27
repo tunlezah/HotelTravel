@@ -142,7 +142,7 @@ class Fixture(unittest.TestCase):
                 f.write(b)
         meta = {"tagName": tag, "isDraft": draft, "isPrerelease": False, "createdAt": "2026-11-26T09:00:00Z",
                 "publishedAt": None if draft else "2026-11-26T10:00:00Z",
-                "url": "https://github.com/tunlezah/nomad/releases/tag/" + tag}
+                "url": "https://github.com/tunlezah/travel/releases/tag/" + tag}
         with open(os.path.join(d, "release.json"), "w") as f:
             json.dump(meta, f)
         return d
