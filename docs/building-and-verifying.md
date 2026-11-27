@@ -1,6 +1,6 @@
 # Building and verifying Nomad's firmware
 
-Everything that goes into a firmware build is pinned in the repository, so anyone can rebuild a release and get the same bytes. This page covers:
+Everything that goes into a firmware build is pinned in the repository, so anyone can rebuild a release and get the same bytes. (New to building Nomad? Start with the step-by-step [compiling and installing guide](INSTALL.md).) This page covers:
 - building
 - checking that a published build matches this source
 - building without over-the-air updates, or with your own signing key
@@ -14,7 +14,7 @@ tools/build.sh
 
 This builds both boards (USB-A `s3-usba` and USB-C `s3-usbc`) into `dist/`. `--board s3-usba` or `--board s3-usbc` builds one.
 
-The first run downloads arduino-cli, the esp32 core and the libraries (about 1.5 GB) into `~/.cache/nomad-toolchain` (or `$NOMAD_TOOLCHAIN`). Every archive must match the SHA-256 in `tools/build/toolchain.lock` before anything runs, and the build fails if anything the lock doesn't name is downloaded.
+The first run downloads arduino-cli, the esp32 core and the libraries (about 1.5 GB, about 7 GB once unpacked) into `~/.cache/nomad-toolchain` (or `$NOMAD_TOOLCHAIN`). Every archive must match the SHA-256 in `tools/build/toolchain.lock` before anything runs, and the build fails if anything the lock doesn't name is downloaded.
 
 | Mode | What it does |
 |---|---|
