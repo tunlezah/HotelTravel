@@ -9,7 +9,10 @@
 //   "NOMADFW1" | image size (u32 LE) | SHA-256 of the image | meta length (u16 LE) | meta JSON
 //   | signature length (u16 LE) | ECDSA P-256 signature (DER) | zero padding
 // The signature is over SHA-256 of everything before the signature length, so the image hash
-// and the meta ({"board","version","channel"}) are both covered.
+// and the meta ({"board","version","channel"}) are both covered. The padding isn't signed, so
+// it must be zeros: otherwise one signed firmware could be passed round as many files, each
+// with its own SHA-256, and "the same file" by hash (firmware.json, SHA256SUMS) would mean
+// nothing.
 //
 // The checks run in the order the firmware has always run them, and each failure has its own
 // result so the caller can keep its plain-English message for it. Whether the board and
@@ -37,6 +40,7 @@ enum FwTrailerResult : uint8_t {
   FWT_NO_KEY,      // this build trusts no key, so it can't take anything over the air
   FWT_BAD_SIG,     // no trusted key signed it
   FWT_META_JSON,   // signed, but the meta isn't JSON, or a field is 24 bytes or longer
+  FWT_PADDING,     // a byte after the signature isn't zero: changed after it was signed
 };
 
 // what the signed meta says. 24 bytes each: a longer value is FWT_META_JSON, and only a key
@@ -61,6 +65,8 @@ static FwTrailerResult fwParseTrailer(const uint8_t *t, uint32_t total, const ui
   const size_t sigAt = 46 + metaLen;
   const size_t sigLen = t[sigAt] | (t[sigAt + 1] << 8);
   if (sigLen == 0 || sigAt + 2 + sigLen > NOMAD_FW_TRAILER_BYTES) return FWT_SIG_LEN;
+  for (size_t i = sigAt + 2 + sigLen; i < NOMAD_FW_TRAILER_BYTES; ++i)
+    if (t[i]) return FWT_PADDING;
   if (keyCount == 0) return FWT_NO_KEY;
   uint8_t signedSha[32];
   nomadSha256(t, sigAt, signedSha);

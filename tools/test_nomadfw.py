@@ -267,6 +267,39 @@ class PackVerify(Base):
         self.assertEqual(j["code"], "no_key")
         self.assertEqual(run("verify", self.path("app.nomadfw"), "--trust", self.trust, "--board", "s3-usbc").returncode, 2)
 
+    def test_padding_written_as_zeros_and_required(self):
+        # pack and sign both end the trailer in zeros
+        self.assertEqual(self.pack().returncode, 0)
+        r = run("pack", "--image", self.img, "--out", self.path("u.nomadfw.unsigned"), "--unsigned")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = run("sign", self.path("u.nomadfw.unsigned"), "--out", self.path("s.nomadfw"), "--key",
+                self.path("prim.key.pem"), "--trust", self.trust, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for name in ("app.nomadfw", "s.nomadfw", "u.nomadfw.unsigned"):
+            t = slurp(self.path(name))[-512:]
+            sig_at = 46 + struct.unpack_from("<H", t, 44)[0]
+            end = sig_at + 2 + struct.unpack_from("<H", t, sig_at)[0]
+            self.assertGreater(512 - end, 300, name)
+            self.assertEqual(t[end:], bytes(512 - end), name)
+        # one changed padding byte, first or last: the signature still checks out, the file doesn't
+        good = slurp(self.path("app.nomadfw"))
+        t = good[-512:]
+        end = 46 + struct.unpack_from("<H", t, 44)[0]
+        end += 2 + struct.unpack_from("<H", t, end)[0]
+        for at in (len(good) - 512 + end, len(good) - 1):
+            data = bytearray(good)
+            data[at] = 0x01
+            bad = self.write("pad.nomadfw", bytes(data))
+            r = run("verify", bad, "--trust", self.trust, "--json")
+            self.assertEqual(r.returncode, 2, r.stdout)
+            self.assertEqual(json.loads(r.stdout)["code"], "padding")
+            self.assertNotIn("signer", json.loads(r.stdout))   # refused before any key is tried
+        # a re-sign of a file with changed padding is refused (it is already signed)
+        r = run("sign", bad, "--out", self.path("x.nomadfw"), "--key", self.path("prim.key.pem"),
+                "--trust", self.trust, env=self.env)
+        self.assertEqual(r.returncode, 2)
+        self.assertFalse(os.path.exists(self.path("x.nomadfw")))
+
 
 class Upstream(unittest.TestCase):
     """The trailer of upstream's published 5.0 USB-A file, byte for byte."""
@@ -295,6 +328,14 @@ class Upstream(unittest.TestCase):
         t = bytearray(self.t)
         t[60] ^= 1
         self.assertEqual(nomadfw.parse_trailer(bytes(t), self.j["total"], sha, [("u", self.key)])[0], "bad_sig")
+
+    def test_padding(self):
+        # upstream's own file ends in zeros, and any other byte there is refused
+        sha = bytes.fromhex(self.j["imageSha"])
+        t = bytearray(self.t)
+        t[511] = 0xFF
+        self.assertEqual(nomadfw.parse_trailer(bytes(t), self.j["total"], sha, [("u", self.key)]), ("padding", None, -1))
+        self.assertEqual(nomadfw.parse_trailer(bytes(t), self.j["total"], sha, [])[0], "padding")
 
 
 if __name__ == "__main__":

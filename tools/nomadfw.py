@@ -8,7 +8,9 @@ that firmware/JcorpNomadProject/NomadFwTrailer.h checks before Nomad takes an up
     | signature length (u16 LE) | ECDSA P-256 signature (DER) | zero padding to 512 bytes
 
 The signature is ECDSA-P256-SHA256 over everything before the signature length, so it covers
-the image hash and the meta ({"board","version","channel"}). This tool writes byte-for-byte the
+the image hash and the meta ({"board","version","channel"}). The padding isn't signed, so both
+this tool and the firmware require it to be zeros: one signed firmware is then exactly one file,
+with one SHA-256. This tool writes byte-for-byte the
 same layout upstream's packer does, and its verifier mirrors the firmware's checks code for
 code; tools/fwtest runs both on the same files.
 
@@ -61,7 +63,8 @@ PASSPHRASE_ENV = "NOMAD_KEY_PASSPHRASE"
 MIN_PASSPHRASE = 16
 
 # the firmware's result codes, in NomadFwTrailer.h's order
-CODES = ("ok", "not_ours", "size", "image_sha", "meta_len", "sig_len", "no_key", "bad_sig", "meta_json")
+CODES = ("ok", "not_ours", "size", "image_sha", "meta_len", "sig_len", "no_key", "bad_sig", "meta_json",
+         "padding")
 
 
 class ToolError(Exception):
@@ -505,6 +508,8 @@ def parse_trailer(t, total, image_sha, keys):
     sig_len = struct.unpack_from("<H", t, sig_at)[0]
     if sig_len == 0 or sig_at + 2 + sig_len > TRAILER:
         return "sig_len", None, -1
+    if any(t[sig_at + 2 + sig_len:]):              # unsigned bytes: zeros, or the file was changed
+        return "padding", None, -1
     if not keys:
         return "no_key", None, -1
     signer = -1

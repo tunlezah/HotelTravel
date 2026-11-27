@@ -69,6 +69,15 @@ def main(out):
         return bytes(t)
 
     flip = lambda s: s[:-3] + bytes([s[-3] ^ 1]) + s[-2:]
+
+    def padded(t, at, value=1):
+        """t with one byte of its zero padding set; at counts from the end of the signature
+        (0 = the first padding byte), or from the trailer's end when negative."""
+        t = bytearray(t)
+        sig_at = 46 + struct.unpack_from("<H", t, 44)[0]
+        end = sig_at + 2 + struct.unpack_from("<H", t, sig_at)[0]
+        t[end + at if at >= 0 else 512 + at] = value
+        return bytes(t)
     vectors = [
         # name, trailer, total, image sha the device computed, trusted keys, expected code
         ("valid", make(), total, sha, ["primary.der", "backup.der"], "ok"),
@@ -91,12 +100,21 @@ def main(out):
         ("meta-missing-field", make(meta=b'{"board":"s3-usba"}'), total, sha, ["primary.der"], "ok"),
         ("zero-keys", make(), total, sha, [], "no_key"),
         ("unsigned", make(sig=b""), total, sha, ["primary.der"], "sig_len"),
+        # the padding isn't signed: anything but zeros there is a changed file
+        ("padding-first-byte", padded(make(), 0), total, sha, ["primary.der"], "padding"),
+        ("padding-last-byte", padded(make(), -1, 0x80), total, sha, ["primary.der"], "padding"),
+        ("padding-backup-key", padded(make(key=k2), 100), total, sha, ["primary.der", "backup.der"], "padding"),
+        ("padding-zero-keys", padded(make(), -1), total, sha, [], "padding"),
+        ("padding-wrong-key", padded(make(key=k3), -1), total, sha, ["primary.der"], "padding"),
+        ("padding-unsigned", padded(make(sig=b""), -1), total, sha, ["primary.der"], "sig_len"),
     ]
     up = nomadfw.slurp(os.path.join(HERE, "vectors", "upstream-5.0-main-s3-usba.trailer"))
     uj = json.loads(nomadfw.slurp(os.path.join(HERE, "vectors", "upstream-5.0-main-s3-usba.json"), text=True))
     vectors.append(("upstream-5.0", up, uj["total"], bytes.fromhex(uj["imageSha"]), ["upstream-key.der"], "ok"))
     vectors.append(("upstream-5.0-our-keys", up, uj["total"], bytes.fromhex(uj["imageSha"]),
                     ["primary.der", "backup.der"], "bad_sig"))
+    vectors.append(("upstream-5.0-padding", padded(up, 200), uj["total"], bytes.fromhex(uj["imageSha"]),
+                    ["upstream-key.der"], "padding"))
 
     # damage nobody planned: seeded, so every run checks the same 300. Whatever each gives in
     # nomadfw.py is what the firmware's code must give too.
