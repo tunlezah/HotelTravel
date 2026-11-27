@@ -41,7 +41,7 @@ Nomad and a microSD card with Nomad's web interface on it.
 
 | You want to... | Use | Needs | Section |
 |---|---|---|---|
-| Get a working Nomad without compiling anything | **Route A**: the browser flasher | Chrome or Edge on a computer | [3](#3-route-a-flash-a-prebuilt-firmware-from-your-browser-no-compiling) |
+| Get a working Nomad without compiling anything (from this fork's first release) | **Route A**: the browser flasher | Chrome or Edge on a computer, or Chrome on Android | [3](#3-route-a-flash-a-prebuilt-firmware-from-your-browser-no-compiling) |
 | Compile this fork's firmware yourself (recommended for building) | **Route B**: `tools/build.sh` | Linux x86-64, or Windows with WSL2, or macOS with Docker. About 7 GB of free disk space. | [5](#5-route-b-compile-with-toolsbuildsh-recommended) |
 | Compile in a graphical editor you already know | **Route C**: Arduino IDE 2 | Windows, macOS or Linux | [6](#6-route-c-compile-with-the-arduino-ide) |
 
@@ -49,14 +49,12 @@ Then, whatever the route: [flash it](#7-flash-the-firmware-onto-the-board) (Rout
 for you), [prepare the card](#8-prepare-the-microsd-card) and do the
 [first start](#9-first-start).
 
-> **About this fork's prebuilt firmware.** This fork's own browser flasher,
+> **Prebuilt firmware comes with the first release.** This fork's browser flasher,
 > [tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/), goes live with the
-> fork's first release ([Releases](https://github.com/tunlezah/nomad/releases)). Until then,
-> compiling (Route B or C) is the only way to get this fork's firmware and its security fixes.
-> The original author's flasher, [nomadflash.jcorptech.net](https://nomadflash.jcorptech.net),
-> works today but installs the **original** firmware, which takes updates only from the original
-> author. You can move a unit to this fork later with one USB flash
-> ([README: Moving a Nomad to this fork's updates](../README.md#moving-a-nomad-to-this-forks-updates)).
+> fork's first release ([Releases](https://github.com/tunlezah/nomad/releases); what's left is in
+> [todo.md](../todo.md)). Until then, compiling (Route B or C) is the way to get this fork's
+> firmware. A unit running firmware from anywhere else moves to this fork's updates with one USB
+> flash ([README: Moving a Nomad to this fork's updates](../README.md#moving-a-nomad-to-this-forks-updates)).
 
 **Route B or Route C?** Both compile the same source with the same versions. Route B downloads
 and checks the exact toolchain for you, builds both board variants, and produces every file you
@@ -79,9 +77,9 @@ most failed builds come from. Builds from Route C work but are not byte-identica
 | **A computer** | To compile and flash. See the routes above for what each needs. |
 | **A USB cable that carries data** (USB-C board) | Many cheap cables are power-only and the computer will never see the board. The USB-A board plugs straight into a USB-A port; a short USB-A extension cable makes it easier to reach. |
 | **SD card reader** | To set up the card from your computer. (Nomad's own USB mode can do this later, see [10.3](#103-reaching-the-card-without-taking-it-out).) |
-| Optional: microSD extender, 3D-printed case | See the main [README](../README.md#hardware-requirements) and the `case/` folder. |
+| Optional: microSD extender, 3D-printed case | A microSD extender makes the card easier to reach inside a case. The `case/` folder has a bottom and a top for each board. |
 
-Links to buy them are in the [README](../README.md#hardware-requirements).
+Drawings and a 3D model of both boards are on [Waveshare's wiki](https://www.waveshare.com/wiki/ESP32-S3-LCD-1.47).
 
 ### Which board do I have?
 
@@ -96,18 +94,17 @@ build and it lights up. Nomad's over-the-air updater refuses a file built for th
 
 ## 3. Route A: flash a prebuilt firmware from your browser (no compiling)
 
-1. Use **Chrome, Edge or Opera on a desktop computer** (this fork's page also supports Chrome on
-   Android). Firefox and Safari can't do this, because they don't support Web Serial.
-2. Open the flasher:
-   - this fork, once released: **[tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/)**
-   - or the original firmware: **[nomadflash.jcorptech.net](https://nomadflash.jcorptech.net)** (see the note in [section 1](#1-pick-your-route))
+This works from this fork's first release ([section 1](#1-pick-your-route)).
+
+1. Use **Chrome or Edge on a computer**, or **Chrome on Android**. Firefox and Safari can't do
+   this, because they don't support Web Serial.
+2. Open the flasher: **[tunlezah.github.io/nomad/flash](https://tunlezah.github.io/nomad/flash/)**.
 3. Put the board in download mode (see [7.1](#71-put-the-board-in-download-mode)) and plug it in.
 4. Pick **USB-A** or **USB-C** to match your board, choose **Install**, and pick the serial port
    the browser offers.
 5. On a board that already runs Nomad, leave **Erase device unticked**. That keeps its
    settings (admin password, hotspot, WiFi). On a brand-new board it doesn't matter.
 6. Wait for it to finish (under a minute), then go on to [8. Prepare the microSD card](#8-prepare-the-microsd-card).
-   The original author's flasher can also copy the web interface onto the card for you.
 
 ---
 
