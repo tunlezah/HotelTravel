@@ -13,6 +13,7 @@
 //   - the messages Travel sends, and what it reads out of the receiver's and the player's status
 //   - .srt to WebVTT, the same rules as the pages' NomadSubs.srtToVtt (nomad-utils.js)
 //   - Session: the request and reply rules over any byte transport (NomadCast.h gives it TLS)
+//   - deviceCheck: which addresses Travel may open the Cast channel to at all
 //
 // What Travel relies on (from Google's receiver code and the pychromecast and catt senders):
 // a sender that only drops its connection leaves the film playing; only a CLOSE from the last
@@ -41,6 +42,67 @@ static const char *const SENDER_ID = "sender-travel";
 static const char *const DEFAULT_MEDIA_RECEIVER = "CC1AD845";
 static const uint16_t CAST_PORT = 8009;
 static const uint32_t MAX_FRAME = 64 * 1024;   // the Cast channel's limit for one message
+
+// ---------------------------------------------------------------- which devices
+
+// Anything on the network can answer mDNS for _googlecast._tcp, with any address and port,
+// so an answer alone can't decide where Travel opens TLS. A device is one Travel may connect
+// to only when it is:
+//   - on Travel's own WiFi Mode network: the address and mask the router gave it (a contiguous
+//     mask, /8 to /30), so never the internet, loopback, multicast or "this network"
+//   - not Travel itself, not the router (the gateway), not the network's own or broadcast address
+//   - on port 8009, the Cast channel's port
+// The same rule goes for the admin's saved address, and it is asked again just before each
+// connection, against the network as it is then.
+enum DeviceVerdict : uint8_t {
+  DEVICE_OK,
+  DEVICE_NO_NETWORK,         // Travel has no usable address and mask (not joined, or a mask wider than /8)
+  DEVICE_BAD_ADDRESS,        // 0.x, 127.x, multicast or reserved
+  DEVICE_OTHER_NETWORK,      // not on Travel's subnet
+  DEVICE_NETWORK_OR_BROADCAST,
+  DEVICE_SELF,
+  DEVICE_GATEWAY,
+  DEVICE_PORT,               // not 8009
+};
+
+inline uint32_t ip4(const uint8_t a[4]) {
+  return ((uint32_t)a[0] << 24) | ((uint32_t)a[1] << 16) | ((uint32_t)a[2] << 8) | a[3];
+}
+inline bool ip4Usable(uint32_t a) {   // not 0.x, loopback, multicast or reserved
+  const uint32_t top = a >> 24;
+  return top != 0 && top != 127 && top < 224;
+}
+
+// ip and port: the device; self, mask, gateway: Travel's WiFi Mode interface (gateway 0.0.0.0: none)
+inline DeviceVerdict deviceCheck(const uint8_t ip[4], uint16_t port, const uint8_t self[4], const uint8_t mask[4],
+                                 const uint8_t gateway[4]) {
+  const uint32_t a = ip4(ip), s = ip4(self), m = ip4(mask), g = ip4(gateway);
+  const uint32_t host = ~m;
+  if (!ip4Usable(s) || (host & (host + 1)) != 0 || m < 0xff000000u || m > 0xfffffffcu) return DEVICE_NO_NETWORK;
+  if (!ip4Usable(a)) return DEVICE_BAD_ADDRESS;
+  if ((a ^ s) & m) return DEVICE_OTHER_NETWORK;
+  if ((a & host) == 0 || (a & host) == host) return DEVICE_NETWORK_OR_BROADCAST;
+  if (a == s) return DEVICE_SELF;
+  if (g && a == g) return DEVICE_GATEWAY;
+  if (port != CAST_PORT) return DEVICE_PORT;
+  return DEVICE_OK;
+}
+inline bool deviceOk(const uint8_t ip[4], uint16_t port, const uint8_t self[4], const uint8_t mask[4], const uint8_t gateway[4]) {
+  return deviceCheck(ip, port, self, mask, gateway) == DEVICE_OK;
+}
+inline const char *deviceVerdictText(DeviceVerdict v) {
+  switch (v) {
+    case DEVICE_OK: return "ok";
+    case DEVICE_NO_NETWORK: return "Travel isn't on a network";
+    case DEVICE_BAD_ADDRESS: return "not a device's address";
+    case DEVICE_OTHER_NETWORK: return "not on Travel's network";
+    case DEVICE_NETWORK_OR_BROADCAST: return "the network's own or broadcast address";
+    case DEVICE_SELF: return "Travel itself";
+    case DEVICE_GATEWAY: return "the router";
+    case DEVICE_PORT: return "not port 8009";
+  }
+  return "?";
+}
 
 // ---------------------------------------------------------------- the frame
 

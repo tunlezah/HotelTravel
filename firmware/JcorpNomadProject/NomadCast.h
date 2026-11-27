@@ -14,8 +14,10 @@
 //   - a task only while there is a command or a connection; a connection only while a command
 //     runs or a remote has asked for the status in the last CAST_REMOTE_MS. With Play on TV off,
 //     nothing here runs.
-//   - it connects only to a Chromecast it found, or the admin's saved address, on port 8009 (or
-//     the port the Chromecast announced): a visitor can't point it anywhere else
+//   - it connects only to a Chromecast it found, or the admin's saved address, and only when
+//     nomadcast::deviceCheck allows it (Travel's own subnet, not Travel, not the router, port
+//     8009), asked again just before each connection: neither a visitor nor anything that
+//     answers mDNS can point it anywhere else
 //   - its TLS memory is in PSRAM (castCalloc): the film the TV fetches can't be paused for it
 //   - never a CLOSE (NomadCastCore.h): dropping the connection leaves the film playing
 //   - CORS only for https://www.gstatic.com, only on the film and subtitle being cast
@@ -33,6 +35,8 @@
 static const uint32_t CAST_REMOTE_MS = 20000;      // a remote that asked within this keeps the connection
 static const uint32_t CAST_LIST_MS = 60000;        // a device list older than this is searched again
 static const int CAST_MAX_DEVICES = 8;
+static const int CAST_MAX_ANSWERS = 32;            // mDNS answers looked at in one search
+static const size_t CAST_NAME_MAX = 64;            // bytes of a TV's name kept (mDNS allows 255)
 static const size_t CAST_SUB_MAX = 1024 * 1024;    // a subtitle file bigger than this isn't cast
 static const char *const CAST_ORIGIN = "https://www.gstatic.com";   // where Google's receiver runs
 
@@ -53,6 +57,27 @@ struct CastDevice {
   uint16_t port = nomadcast::CAST_PORT;
   bool saved = false;   // the admin's address
 };
+
+// An mDNS answer the last search left out, and why: a nomadcast::DeviceVerdict, or one of these.
+// Plain bytes, kept in PSRAM beside the list, for /api/cast/debug.
+enum : uint8_t { CAST_SKIP_NO_ADDRESS = 100, CAST_SKIP_GROUP, CAST_SKIP_NO_VIDEO, CAST_SKIP_DUPLICATE, CAST_SKIP_FULL };
+struct CastSkipped {
+  char name[48];
+  uint8_t ip[4];
+  uint16_t port;
+  uint8_t why;
+};
+
+static const char *castSkipText(uint8_t why) {
+  switch (why) {
+    case CAST_SKIP_NO_ADDRESS: return "no address";
+    case CAST_SKIP_GROUP: return "a speaker group";
+    case CAST_SKIP_NO_VIDEO: return "no video out";
+    case CAST_SKIP_DUPLICATE: return "listed already";
+    case CAST_SKIP_FULL: return "the list is full";
+  }
+  return nomadcast::deviceVerdictText((nomadcast::DeviceVerdict)why);
+}
 
 enum CastKind : uint8_t { CAST_DISCOVER, CAST_PLAY, CAST_CONTROL, CAST_REFRESH, CAST_OFF };
 
@@ -89,6 +114,8 @@ static std::deque<CastCmd *> s_castQueue;
 static CastStatus s_cast;
 static CastDevice *s_castDevices = nullptr;   // CAST_MAX_DEVICES of them, in PSRAM, made at the first search
 static int s_castDeviceCount = 0;
+static CastSkipped *s_castSkipped = nullptr;  // CAST_MAX_DEVICES of them, in PSRAM, made with the list
+static int s_castSkippedCount = 0, s_castAnswers = 0;
 static uint32_t s_castListAt = 0;
 static bool s_castScanning = false;
 static volatile uint32_t s_castLastPoll = 0;
@@ -102,6 +129,23 @@ struct CastLock {
 };
 
 static bool castOn() { return settings.castEnabled && g_staMode && WiFi.status() == WL_CONNECTED; }
+
+// nomadcast::deviceCheck against Travel's WiFi Mode interface as it is now
+static nomadcast::DeviceVerdict castCheckDevice(const IPAddress &ip, uint16_t port) {
+  if (!g_staMode || WiFi.status() != WL_CONNECTED) return nomadcast::DEVICE_NO_NETWORK;
+  const IPAddress self = WiFi.localIP(), mask = WiFi.subnetMask(), gw = WiFi.gatewayIP();
+  uint8_t a[4], s[4], m[4], g[4];
+  for (int i = 0; i < 4; i++) { a[i] = ip[i]; s[i] = self[i]; m[i] = mask[i]; g[i] = gw[i]; }
+  return nomadcast::deviceCheck(a, port, s, m, g);
+}
+
+// At most `max` bytes of s, cut on a character boundary (an mDNS name can be 255 bytes)
+static String castCut(const String &s, size_t max) {
+  if (s.length() <= max) return s;
+  size_t n = max;
+  while (n > 0 && ((uint8_t)s[n] & 0xc0) == 0x80) n--;
+  return s.substring(0, n);
+}
 
 // ---------------------------------------------------------------- TLS memory in PSRAM
 
@@ -319,20 +363,41 @@ static void castDiscover() {
     s_castScanning = true;
   }
   CastDevice found[CAST_MAX_DEVICES];
-  int n = 0;
+  CastSkipped skipped[CAST_MAX_DEVICES];
+  int n = 0, k = 0;
   const int got = MDNS.queryService("googlecast", "tcp");   // 3 s
-  for (int i = 0; i < got && n < CAST_MAX_DEVICES; i++) {
+  for (int i = 0; i < got && i < CAST_MAX_ANSWERS; i++) {
     const IPAddress a = MDNS.address(i);
-    if (a == IPAddress()) continue;
-    const String model = MDNS.txt(i, "md");
-    if (model == "Google Cast Group") continue;                       // speaker groups: no picture
-    const String ca = MDNS.txt(i, "ca");
-    if (ca.length() && !(ca.toInt() & 1)) continue;                   // capability bit 0: video out
-    found[n].name = MDNS.txt(i, "fn");
-    if (!found[n].name.length()) found[n].name = model.length() ? model : "Chromecast";
+    // an answer without its SRV record says no port: the Cast port is the only one allowed anyway
+    const uint16_t port = MDNS.port(i) ? MDNS.port(i) : nomadcast::CAST_PORT;
+    const String model = castCut(MDNS.txt(i, "md"), 48);
+    String name = castCut(MDNS.txt(i, "fn"), CAST_NAME_MAX);
+    if (!name.length()) name = model.length() ? model : "Chromecast";
+    uint8_t why = 0;
+    if (a == IPAddress()) why = CAST_SKIP_NO_ADDRESS;
+    else if (model == "Google Cast Group") why = CAST_SKIP_GROUP;                     // speaker groups: no picture
+    else {
+      const String ca = MDNS.txt(i, "ca");
+      if (ca.length() && !(ca.toInt() & 1)) why = CAST_SKIP_NO_VIDEO;               // capability bit 0: video out
+      else why = (uint8_t)castCheckDevice(a, port);                                  // 0: allowed
+    }
+    for (int j = 0; !why && j < n; j++) if (found[j].ip == a) why = CAST_SKIP_DUPLICATE;
+    if (!why && n >= CAST_MAX_DEVICES) why = CAST_SKIP_FULL;
+    if (why) {
+      Serial.printf("[Cast] left out %s at %s:%u: %s\n", name.c_str(), a.toString().c_str(), port, castSkipText(why));
+      if (k < CAST_MAX_DEVICES) {
+        CastSkipped &s = skipped[k++];
+        strlcpy(s.name, name.c_str(), sizeof(s.name));
+        for (int b = 0; b < 4; b++) s.ip[b] = a[b];
+        s.port = port;
+        s.why = why;
+      }
+      continue;
+    }
+    found[n].name = name;
     found[n].model = model;
     found[n].ip = a;
-    found[n].port = MDNS.port(i) ? MDNS.port(i) : nomadcast::CAST_PORT;
+    found[n].port = port;
     n++;
   }
   CastLock l;
@@ -343,29 +408,41 @@ static void castDiscover() {
       for (int i = 0; i < CAST_MAX_DEVICES; i++) new (&s_castDevices[i]) CastDevice();
     }
   }
+  if (!s_castSkipped)
+    s_castSkipped = static_cast<CastSkipped *>(heap_caps_calloc(CAST_MAX_DEVICES, sizeof(CastSkipped), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!s_castDevices) n = 0;
+  if (!s_castSkipped) k = 0;
   for (int i = 0; i < n; i++) s_castDevices[i] = found[i];
+  for (int i = 0; i < k; i++) s_castSkipped[i] = skipped[i];
   s_castDeviceCount = n;
+  s_castSkippedCount = k;
+  s_castAnswers = got;
   s_castListAt = millis();
   s_castScanning = false;
 }
 
-// The devices a visitor may cast to: what the search found, and the admin's saved address.
-static bool castDeviceFor(const String &ipText, CastDevice &out) {
+// The devices a visitor may cast to: what the search found, and the admin's saved address, each
+// only while nomadcast::deviceCheck allows it on the network Travel is on now. 0, or the HTTP
+// code to answer: 404 not on the list, 409 on it but not on this network.
+static int castDeviceFor(const String &ipText, CastDevice &out) {
   IPAddress ip;
-  if (!ip.fromString(ipText)) return false;
-  CastLock l;
-  for (int i = 0; i < s_castDeviceCount; i++)
-    if (s_castDevices[i].ip == ip) { out = s_castDevices[i]; return true; }
+  if (!ip.fromString(ipText)) return 404;
+  bool listed = false;
+  {
+    CastLock l;
+    for (int i = 0; i < s_castDeviceCount; i++)
+      if (s_castDevices[i].ip == ip) { out = s_castDevices[i]; listed = true; break; }
+  }
   IPAddress saved;
-  if (settings.castHost.length() && saved.fromString(settings.castHost) && saved == ip) {
+  if (!listed && settings.castHost.length() && saved.fromString(settings.castHost) && saved == ip) {
     out = CastDevice();
     out.ip = ip;
     out.name = "TV at " + settings.castHost;
     out.saved = true;
-    return true;
+    listed = true;
   }
-  return false;
+  if (!listed) return 404;
+  return castCheckDevice(out.ip, out.port) == nomadcast::DEVICE_OK ? 0 : 409;
 }
 
 // The task's work, in a function of its own so its TLS client is destroyed before the task ends.
@@ -386,6 +463,13 @@ static void castWork() {
     if (ses && ses->alive() && sesIp == ip && sesPort == port) return true;
     drop();
     if (!castOn()) return false;
+    // the device rule again, against the network as it is now (Travel may have moved networks
+    // since the search, or since the film was cast and the remote came back)
+    const nomadcast::DeviceVerdict v = castCheckDevice(ip, port);
+    if (v != nomadcast::DEVICE_OK) {
+      Serial.printf("[Cast] not connecting to %s:%u: %s\n", ip.toString().c_str(), port, nomadcast::deviceVerdictText(v));
+      return false;
+    }
     const uint32_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     tls.reset(new CastTls());
     if (!tls->open(ip, port)) {
@@ -670,7 +754,10 @@ static void nomadCastRegister(AsyncWebServer &server) {
         if (settings.castHost.length() && d.ip.toString() == settings.castHost) savedListed = true;
         o += String(k++ ? "," : "") + "{\"name\":" + castJsonStr(d.name) + ",\"model\":" + castJsonStr(d.model) + ",\"ip\":\"" + d.ip.toString() + "\"}";
       }
-      if (settings.castHost.length() && !savedListed)
+      // the saved address only while Travel would connect to it (on this network: /api/cast/debug says why not)
+      IPAddress saved;
+      if (settings.castHost.length() && !savedListed && saved.fromString(settings.castHost) &&
+          castCheckDevice(saved, nomadcast::CAST_PORT) == nomadcast::DEVICE_OK)
         o += String(k++ ? "," : "") + "{\"name\":" + castJsonStr("TV at " + settings.castHost) + ",\"model\":\"\",\"ip\":\"" + settings.castHost + "\",\"saved\":true}";
       if (search) s_castScanning = true;
       o += String("],\"scanning\":") + (s_castScanning ? "true" : "false") + "}";
@@ -684,7 +771,9 @@ static void nomadCastRegister(AsyncWebServer &server) {
     JsonDocument doc;
     if (!castBody(r, doc)) return;
     CastDevice dev;
-    if (!castDeviceFor(doc["device"] | "", dev)) { castSendJson(r, 404, "{\"error\":\"That TV isn't on the list. Search again.\"}"); return; }
+    const int devCode = castDeviceFor(doc["device"] | "", dev);
+    if (devCode == 404) { castSendJson(r, 404, "{\"error\":\"That TV isn't on the list. Search again.\"}"); return; }
+    if (devCode) { castSendJson(r, devCode, "{\"error\":\"That TV isn't on " NOMAD_APP_NAME "'s network. Search again.\"}"); return; }
     std::unique_ptr<CastCmd> c(new CastCmd());
     c->kind = CAST_PLAY;
     c->ip = dev.ip;

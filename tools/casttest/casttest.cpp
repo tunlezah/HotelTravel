@@ -335,6 +335,61 @@ static void testSubtitles() {
   T(vttAsIs("00:01.000 --> 00:02.000\nx") == "WEBVTT\n\n00:01.000 --> 00:02.000\nx");
 }
 
+// ---------------------------------------------------------------- which devices
+
+struct Ip { uint8_t b[4]; };
+static Ip ip(int a, int b, int c, int d) { return Ip{{(uint8_t)a, (uint8_t)b, (uint8_t)c, (uint8_t)d}}; }
+// Travel on 192.168.8.20/24 behind the router at 192.168.8.1, as in docs/play-on-tv.md
+static DeviceVerdict dev(Ip d, uint16_t port = CAST_PORT, Ip self = ip(192, 168, 8, 20), Ip mask = ip(255, 255, 255, 0),
+                         Ip gw = ip(192, 168, 8, 1)) {
+  const DeviceVerdict v = deviceCheck(d.b, port, self.b, mask.b, gw.b);
+  T(deviceOk(d.b, port, self.b, mask.b, gw.b) == (v == DEVICE_OK));
+  return v;
+}
+
+static void testDevices() {
+  T(dev(ip(192, 168, 8, 120)) == DEVICE_OK);                       // the Chromecast
+  T(dev(ip(192, 168, 8, 2)) == DEVICE_OK && dev(ip(192, 168, 8, 254)) == DEVICE_OK);
+  // what a lying mDNS answer could name
+  T(dev(ip(127, 0, 0, 1)) == DEVICE_BAD_ADDRESS);                  // loopback
+  T(dev(ip(0, 0, 0, 0)) == DEVICE_BAD_ADDRESS && dev(ip(0, 1, 2, 3)) == DEVICE_BAD_ADDRESS);
+  T(dev(ip(224, 0, 0, 251)) == DEVICE_BAD_ADDRESS && dev(ip(255, 255, 255, 255)) == DEVICE_BAD_ADDRESS);
+  T(dev(ip(240, 1, 2, 3)) == DEVICE_BAD_ADDRESS);                  // reserved
+  T(dev(ip(8, 8, 8, 8)) == DEVICE_OTHER_NETWORK);                  // the internet
+  T(dev(ip(192, 168, 9, 120)) == DEVICE_OTHER_NETWORK);            // the next subnet
+  T(dev(ip(192, 168, 4, 1)) == DEVICE_OTHER_NETWORK);              // Travel's own hotspot address
+  T(dev(ip(10, 0, 0, 5)) == DEVICE_OTHER_NETWORK && dev(ip(169, 254, 1, 1)) == DEVICE_OTHER_NETWORK);
+  T(dev(ip(192, 168, 8, 20)) == DEVICE_SELF);
+  T(dev(ip(192, 168, 8, 1)) == DEVICE_GATEWAY);                    // the router's admin pages and services
+  T(dev(ip(192, 168, 8, 0)) == DEVICE_NETWORK_OR_BROADCAST && dev(ip(192, 168, 8, 255)) == DEVICE_NETWORK_OR_BROADCAST);
+  // the port: 8009 only (the router's 80 and 443, Travel's 80, anything else)
+  T(dev(ip(192, 168, 8, 120), 8008) == DEVICE_PORT && dev(ip(192, 168, 8, 120), 443) == DEVICE_PORT);
+  T(dev(ip(192, 168, 8, 120), 0) == DEVICE_PORT && dev(ip(192, 168, 8, 120), 80) == DEVICE_PORT);
+  T(dev(ip(192, 168, 8, 120), 65535) == DEVICE_PORT);
+  // the address comes first: a wrong host is never reported as just a wrong port
+  T(dev(ip(127, 0, 0, 1), 22) == DEVICE_BAD_ADDRESS && dev(ip(192, 168, 8, 20), 80) == DEVICE_SELF);
+  // other masks: a /16 hotel network, a /30, a /8
+  T(dev(ip(172, 16, 200, 9), CAST_PORT, ip(172, 16, 3, 4), ip(255, 255, 0, 0), ip(172, 16, 0, 1)) == DEVICE_OK);
+  T(dev(ip(172, 16, 255, 255), CAST_PORT, ip(172, 16, 3, 4), ip(255, 255, 0, 0), ip(172, 16, 0, 1)) == DEVICE_NETWORK_OR_BROADCAST);
+  T(dev(ip(172, 17, 0, 9), CAST_PORT, ip(172, 16, 3, 4), ip(255, 255, 0, 0), ip(172, 16, 0, 1)) == DEVICE_OTHER_NETWORK);
+  T(dev(ip(10, 0, 0, 2), CAST_PORT, ip(10, 0, 0, 1), ip(255, 255, 255, 252), ip(0, 0, 0, 0)) == DEVICE_OK);
+  T(dev(ip(10, 0, 0, 3), CAST_PORT, ip(10, 0, 0, 1), ip(255, 255, 255, 252), ip(0, 0, 0, 0)) == DEVICE_NETWORK_OR_BROADCAST);
+  T(dev(ip(10, 200, 1, 1), CAST_PORT, ip(10, 0, 0, 1), ip(255, 0, 0, 0), ip(10, 0, 0, 254)) == DEVICE_OK);
+  // no router known (0.0.0.0): nothing is taken for it
+  T(dev(ip(192, 168, 8, 1), CAST_PORT, ip(192, 168, 8, 20), ip(255, 255, 255, 0), ip(0, 0, 0, 0)) == DEVICE_OK);
+  // no usable network: not joined, a mask wider than /8 (it would reach past the LAN), holes in
+  // the mask, a /31 or /32, Travel itself on a reserved address
+  T(dev(ip(192, 168, 8, 120), CAST_PORT, ip(0, 0, 0, 0)) == DEVICE_NO_NETWORK);
+  T(dev(ip(8, 8, 8, 8), CAST_PORT, ip(192, 168, 8, 20), ip(0, 0, 0, 0)) == DEVICE_NO_NETWORK);
+  T(dev(ip(192, 168, 8, 120), CAST_PORT, ip(192, 168, 8, 20), ip(254, 0, 0, 0)) == DEVICE_NO_NETWORK);
+  T(dev(ip(192, 168, 8, 120), CAST_PORT, ip(192, 168, 8, 20), ip(255, 255, 0, 255)) == DEVICE_NO_NETWORK);
+  T(dev(ip(192, 168, 8, 21), CAST_PORT, ip(192, 168, 8, 20), ip(255, 255, 255, 254)) == DEVICE_NO_NETWORK);
+  T(dev(ip(192, 168, 8, 20), CAST_PORT, ip(192, 168, 8, 20), ip(255, 255, 255, 255)) == DEVICE_NO_NETWORK);
+  T(dev(ip(127, 0, 0, 2), CAST_PORT, ip(127, 0, 0, 1), ip(255, 0, 0, 0)) == DEVICE_NO_NETWORK);
+  // every verdict has words for /api/cast/debug
+  for (int v = DEVICE_OK; v <= DEVICE_PORT; v++) T(strcmp(deviceVerdictText((DeviceVerdict)v), "?") != 0);
+}
+
 // ---------------------------------------------------------------- the session
 
 // A Default Media Receiver in memory, close enough to the real one for the Session's rules:
@@ -642,6 +697,7 @@ int main(int argc, char **argv) {
   testMessages();
   testStatus();
   testSubtitles();
+  testDevices();
   testSession();
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
