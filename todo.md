@@ -100,9 +100,10 @@ pine tree on the case), and LICENSING.md doesn't license them to other projects.
 
 - [x] Every new card showed Jcorp's "JCORP MEDIA" poster (`placeholder.jpg` and five copies) and
       its tree (`Files/Logo.png`): replaced with Travel's (`brand/travel-poster.svg`) on 2026-11-27.
-- [ ] **`SD_Card_Template/Files/PlaceholderSong.mp3` is Rick Astley's "Never Gonna Give You Up"**
-      (its ID3 tags), a commercial recording on every new card and in the repository. Replace it
-      with something freely licensed, or delete it.
+- [x] **A commercial recording on every card:** Rick Astley's "Never Gonna Give You Up" (by its ID3
+      tags) was `Files/PlaceholderSong.mp3`, `Music/PlaceholderSong.mp3` and `Music/Demo Song.mp3`.
+      Removed on 2026-11-27. The other sample music is Musopen's public-domain Bach Aria. The files
+      are still in git history, which came from the original project's public repository.
 - [ ] Photograph a Travel unit, ideally in the hotel setup (router, Travel, Chromecast and TV),
       and take screenshots of the home screen, a section, Play on TV's remote and the admin
       panel. Add them to the README.
