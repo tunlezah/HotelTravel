@@ -21,4 +21,5 @@ node "$here/links_test.mjs"
 [ -e "$here/reader_csp_test.mjs" ] && node "$here/reader_csp_test.mjs"   # plan 6.3 steps 3-4; SKIP without Playwright
 [ -e "$here/ui_update_test.mjs" ] && node "$here/ui_update_test.mjs"   # plan 6.6 step 7; SKIP without Playwright
 [ -e "$here/cast_ui_test.mjs" ] && node "$here/cast_ui_test.mjs"   # Play on TV (docs/play-on-tv.md); SKIP without Playwright
+[ -e "$here/games_cores_test.mjs" ] && node "$here/games_cores_test.mjs"   # emulator cores only from the card; SKIP without Playwright
 exit 0

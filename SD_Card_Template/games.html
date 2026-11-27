@@ -3,6 +3,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <!-- The page's own policy: scripts only from Travel, and nothing fetched from anywhere else.
+       For a core that isn't on the card EmulatorJS falls back to cdn.emulatorjs.org/nightly,
+       a third party's code on Travel's origin; connect-src refuses it. The inline scripts go
+       by their hashes: after editing one, tools/pagetest/check_pages.py prints its new hash.
+       EmulatorJS needs the rest. It unpacks a core in a blob: worker and starts it from a
+       blob: script, and the core fetches its WebAssembly from a blob: URL, all made here from
+       the card's own files. Its 7z and zip unpackers, from an old Emscripten, build a call
+       wrapper with eval. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-nIw4HLYOZgElmoe/w9gI4ZP6ZuHYh9V9lLDii4UH8vg=' 'sha256-XXPa0Dpp9DSM6KTXbOw5BdiJ+YfRgCcLqmNWMK34E8s=' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; child-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <script>/* nomad-load-guard: reload, twice at most, when one of Nomad's own scripts or stylesheets fails to load */(function(){var k='nomadLoadGuard:'+location.pathname;window.addEventListener('error',function(e){var t=e.target;if(!t||!t.tagName)return;var s=t.tagName==='SCRIPT',c=t.tagName==='LINK'&&/stylesheet/i.test(t.rel||'');if(!s&&!c)return;var u=t.src||t.href||'';if(u.indexOf(location.origin+'/')!==0)return;var n=0;try{n=+sessionStorage.getItem(k)||0;}catch(x){return;}if(n>=2)return;try{sessionStorage.setItem(k,String(n+1));}catch(x){return;}setTimeout(function(){location.reload();},1500*(n+1));},true);window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(x){}},15000);});})();</script>
   <meta name="viewport" content="width=device-width,initial-scale=1.0">
   <meta name="description" content="Travel, your personal media library: Games">
@@ -205,6 +214,24 @@
                             genesis: 'Genesis', sms: 'Master System', psx: 'PlayStation', prboom: 'DOOM' };
     const BADGE = { gb: 'GB', gbc: 'GBC', psx: 'PS1' };
 
+    // deriveCore's UI values are not all valid EmulatorJS system keys. there is no 'gbc'
+    // (gambatte lives under 'gb') and Sega systems are 'segaMD'/'segaMS'. an unmapped
+    // value makes the loader fetch a nonexistent cores/<value>-wasm.data and die. Master
+    // System names its core: EmulatorJS's first choice for 'segaMS' is smsplus, which isn't
+    // on the card, and genesis_plus_gx is (it runs Master System games, and EmulatorJS still
+    // treats the game as segaMS, the first system that lists it)
+    const EJS_SYSTEM = { gbc: 'gb', genesis: 'segaMD', sms: 'genesis_plus_gx' };
+
+    /* N64 and PlayStation emulators aren't part of the card template. For a core that isn't on
+       the card EmulatorJS fetches one from cdn.emulatorjs.org/nightly: a third party's code,
+       unpinned, running on Travel's origin (the policy at the top of this page refuses it). So
+       those games show only once a core for them is on the card. The cores EmulatorJS can run
+       each on, in its order (getCores() in emulator.min.js puts parallel_n64 first on an iPhone
+       or iPad); the one found becomes EJS_core. */
+    const EXTRA_CORES = { n64: ['mupen64plus_next', 'parallel_n64'], psx: ['pcsx_rearmed', 'mednafen_psx_hw'] };
+    const coreFor = {};      // system -> the core found on the card
+    let   missing = [];      // systems with games on the card but no core for them
+
     function setViewSize(size) {
       if (!['small', 'medium', 'large'].includes(size)) size = 'medium';
       currentSize = size;
@@ -261,6 +288,31 @@
     }
 
     function noteHTML(text) { return `<p class="note">${text}</p>`; }
+
+    /* Is this file in EmulatorJS/data/cores on the card? A HEAD on /media answers from the
+       card's directory entry with headers only (a HEAD on the file's own URL may send it all). */
+    async function onCard(file) {
+      const url = '/media?file=' + encodeURIComponent('/EmulatorJS/data/cores/' + file);
+      for (let i = 0; ; i++) {
+        let res;
+        try { res = await fetch(url, { method: 'HEAD', cache: 'no-store' }); } catch (e) { return false; }
+        // 503 means the SD is busy for a moment, not that the file is missing
+        if (res.status !== 503 || i >= 2) return res.ok;
+        await new Promise(r => setTimeout(r, 800 * (i + 1)));
+      }
+    }
+    // A core counts when both builds EmulatorJS picks between are there: <core>-wasm.data with
+    // WebGL 2, <core>-legacy-wasm.data without. (Its -thread builds need SharedArrayBuffer,
+    // which Travel's pages never have.)
+    async function findCore(sys) {
+      const ua = navigator.userAgent, order = EXTRA_CORES[sys].slice();
+      if (sys === 'n64' && /^((?!chrome|android).)*safari/i.test(ua) && /iphone|ipod|ipad/i.test(ua)) order.reverse();
+      for (const core of order) {
+        const both = await Promise.all([onCard(core + '-wasm.data'), onCard(core + '-legacy-wasm.data')]);
+        if (both[0] && both[1]) return core;
+      }
+      return '';
+    }
 
     async function init(attempt = 0) {
       try {
@@ -339,6 +391,13 @@
               size:  f.sz || 0     // what the first start downloads (the gzipped size, if it is)
             };
           });
+
+        // a system whose core isn't on the card: its games, and its place in the filter, go
+        const extra = [...new Set(games.map(g => g.core))].filter(c => EXTRA_CORES[c]);
+        const found = await Promise.all(extra.map(findCore));
+        extra.forEach((sys, i) => { if (found[i]) coreFor[sys] = found[i]; });
+        missing = extra.filter(sys => !coreFor[sys]);
+        games = games.filter(g => !missing.includes(g.core));
 
         buildConsoleFilter();
         applyFilters();
@@ -436,8 +495,13 @@
       const shownBuiltins = consoleSelect.value ? [] :
         builtins.filter(b => b.name.toLowerCase().includes(txt));
 
+      // games left out for want of their emulator are mentioned, so they don't just vanish
+      const why = missing.length && !txt && !consoleSelect.value
+        ? noteHTML(escapeHtml(missing.map(c => CONSOLE_LABEL[c]).join(' and ')) +
+                   ' games need an emulator core that isn\'t on this card.')
+        : '';
       if (!shownBuiltins.length && !filtered.length) {
-        grid.innerHTML = noteHTML('No games found');
+        grid.innerHTML = noteHTML('No games found') + why;
         return;
       }
 
@@ -447,6 +511,7 @@
       filtered.forEach(game => {
         grid.appendChild(makeCard(game, badgeFor(game), () => startGame(game)));
       });
+      if (why) grid.insertAdjacentHTML('beforeend', why);
     }
 
     /* /games#play=<rom path>, from the menu's search: start that game as if its card was
@@ -500,14 +565,9 @@
       fitEmu();
       window.addEventListener('resize', fitEmu);
 
-      // deriveCore's UI values are not all valid EmulatorJS system keys. there is no 'gbc'
-      // (gambatte lives under 'gb') and Sega systems are 'segaMD'/'segaMS'. an unmapped
-      // value makes the loader fetch a nonexistent cores/<value>-wasm.data and die
-      const EJS_SYSTEM = { gbc: 'gb', genesis: 'segaMD', sms: 'segaMS' };
-
       window.EJS_player     = '#emu';
       window.EJS_gameUrl    = encodeURI(game.file);
-      window.EJS_core       = EJS_SYSTEM[game.core] || game.core;
+      window.EJS_core       = coreFor[game.core] || EJS_SYSTEM[game.core] || game.core;
       window.EJS_pathtodata = '/EmulatorJS/data/';
       window.EJS_gameName   = game.name;
       window.EJS_biosUrl    = '';
