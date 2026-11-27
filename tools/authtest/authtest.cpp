@@ -1,5 +1,6 @@
 // authtest: the admin session's pure rules (firmware/JcorpNomadProject/NomadAuthCore.h) on a
-// PC: the sign-in cookie parser and the kept sign-in lifetimes. Cases follow plan 6.3 §7.
+// PC: the sign-in cookie parser, the kept sign-in lifetimes and which check a sign-in gets.
+// Cases follow plan 6.3 §7.
 //
 //   tools/authtest/run.sh        (built with AddressSanitizer: a read past a NUL fails)
 
@@ -80,6 +81,14 @@ int main() {
   T(!authKeptExpired(now, now + D / 2, 0, MAX, IDLE));                      // a little ahead: clock wobble
   T(!authKeptExpired(now, now - 20 * D, 0, MAX, IDLE));                     // used 0: no idle rule
   T(authKeptExpired(now, now - 31 * D, 0, MAX, IDLE));                      // but the 30 days still
+
+  // --- which check a sign-in gets: a v2 record takes only a challenge proof, never a typed
+  //     password (PBKDF2 on the network task); a record kept the old way takes the password
+  //     (the upgrade to v2), and a proof means nothing to it
+  T(authLoginCheck(true, true) == AUTH_CHECK_PROOF);                        // today's page (and any since Mk4.8)
+  T(authLoginCheck(true, false) == AUTH_CHECK_REFUSE);                      // {"password"} or {"hash"}: refused
+  T(authLoginCheck(false, false) == AUTH_CHECK_PLAIN);                      // legacy record: the upgrade
+  T(authLoginCheck(false, true) == AUTH_CHECK_PLAIN);                       // legacy record: no key to prove with
 
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
