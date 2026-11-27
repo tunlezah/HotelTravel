@@ -179,7 +179,7 @@ static String castCut(const String &s, size_t max) {
 static const int CAST_DBG_ERRORS = 8, CAST_DBG_REQUESTS = 12;
 struct CastDbgError {
   uint32_t at;                                  // millis()
-  char text[176];
+  char text[224];                               // a TLS failure's line, mbedTLS's words included, fits
   char raw[nomadcast::Session::LAST_IN + 1];    // what the receiver last said, if anything
 };
 // A request the Chromecast made of Travel (castWatch): what a real receiver asked for, and what
