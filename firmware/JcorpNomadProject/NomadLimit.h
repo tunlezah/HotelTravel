@@ -19,7 +19,10 @@ public:
     const size_t len = r->contentLength();
     if (!len) return false;
     const String &u = r->url();
-    if (u == "/api/update/stage" || u == "/api/firmware/stage") return false;
+    // only as raw bytes, as admin.js sends them: as a form (or text/plain "a=...") the server
+    // would collect the whole body into one String before the handler sees any of it
+    if ((u == "/api/update/stage" || u == "/api/firmware/stage") &&
+        r->contentType().equalsIgnoreCase("application/octet-stream")) return false;
     // the server takes the type in any case (strncasecmp), so this does too
     if (u == "/upload" && !strncasecmp(r->contentType().c_str(), "multipart/", 10)) return false;
     if (u == "/api/update/manifest") return len > 384u * 1024u;   // NOMAD_UI_MANIFEST_MAX, in PSRAM

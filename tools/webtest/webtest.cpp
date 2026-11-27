@@ -297,6 +297,13 @@ int main() {
     T(r.status == 413);                                              // only /upload itself
     r = exchange(post("/api/update/stage?i=0&path=/a.js", bytes(100 * 1024), "application/octet-stream"));
     T(r.status == 200 && r.body == "102400");                        // the stages still stream
+    // ...but only raw bytes: as a form, the server parses the body into one growing String
+    r = exchange(post("/api/update/stage", "a=" + std::string(4 * 1024 * 1024, 'A'), "application/x-www-form-urlencoded"), 5744);
+    T(r.status == 413 && r.peak < BOUND);
+    r = exchange(post("/api/firmware/stage", "a=" + std::string(4 * 1024 * 1024, 'A'), "text/plain"), 5744);
+    T(r.status == 413 && r.peak < BOUND);
+    r = exchange(post("/api/update/stage", field("x", "y") + filePart("f", "a.js", bytes(20 * 1024)) + end()));
+    T(r.status == 413);
   }
 
   // --- a route whose body handler answers: a request it never got is answered 400, not left
