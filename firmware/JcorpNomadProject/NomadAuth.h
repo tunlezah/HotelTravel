@@ -12,6 +12,8 @@
 // so the password itself never leaves the phone and a proof can't be replayed (each nonce
 // is good once, for a minute). A password stored the old way (as typed, or the SHA-256 hex
 // an older page sent) is taken once as {"password"} and turned into a v2 record on the spot.
+// A typed password is never checked against a v2 record (PBKDF2 on the network task would
+// stall every film for each guess): /auth/login answers it 400 without looking.
 // Up to AUTH_SESSIONS devices stay signed in at once (plan 6.3 §4.5):
 //   - The token is an HttpOnly, SameSite=Strict cookie (nomad_admin) when the page asks for
 //     one ("cookie":true), so no script on Nomad can read it, and it only counts on a request
@@ -112,8 +114,8 @@ static void authSha(const uint8_t *in, size_t n, uint8_t out[32]) { mbedtls_sha2
 static void authRandom(uint8_t *out, size_t n) { esp_fill_random(out, n); }
 
 struct AuthRecord { uint32_t iter; uint8_t salt[16]; uint8_t key[32]; };
-// The most rounds a new password may be stored with (the page uses 10,000). A typed password
-// is checked on the network task at the stored count, and a big count stalls every phone.
+// The most rounds a new password may be stored with (the page uses 10,000): the phone runs
+// them at every sign-in, and a typed password is only ever derived at AUTH_ITER.
 static const uint32_t AUTH_MAX_NEW_ITER = 20000;
 static bool authParse(const String &stored, AuthRecord &r) {
   if (!stored.startsWith("v2$")) return false;
@@ -395,17 +397,12 @@ static const char *authPlainProblem(const String &pw) {
   return nullptr;
 }
 
-// the password as typed, against whatever the card holds (v2, or the two old forms)
+// the password as typed, against a record kept one of the two old ways (as typed, or its
+// SHA-256 hex): compares and one SHA-256. Never against a v2 record: that would be PBKDF2 on
+// the network task, so a v2 record signs in and confirms by challenge only (authLoginCheck).
 static bool authPlainMatches(const String &pw) {
   AuthRecord r;
-  if (authParse(settings.adminPassword, r)) {
-    // runs on the network task: a record with more rounds than the page sets signs in by
-    // challenge only
-    if (r.iter > AUTH_MAX_NEW_ITER) return false;
-    uint8_t k[32];
-    authDerive(pw, r.salt, r.iter, k);
-    return authSame(k, r.key, 32);
-  }
+  if (authParse(settings.adminPassword, r)) return false;
   uint8_t h[32];
   authSha((const uint8_t *)pw.c_str(), pw.length(), h);
   return nomadSecretEquals(pw, settings.adminPassword) || nomadSecretEquals(authHex(h, 32), settings.adminPassword);
@@ -610,13 +607,24 @@ void nomadAuthRegister(AsyncWebServer &server) {
     String plain;
     AuthRecord r;
     const bool v2 = authParse(settings.adminPassword, r);
-    if (d["proof"].is<const char *>() && d["nonce"].is<const char *>() && v2) {
-      ok = authProofOk(d, r);
-    } else {
-      // the password as typed: a card still holding the old form, or an older page ("hash")
-      plain = String((const char *)(d["password"] | (d["hash"] | "")));
-      ok = plain.length() && authPlainMatches(plain);
-      upgrade = ok && !v2;
+    switch (authLoginCheck(v2, d["proof"].is<const char *>() && d["nonce"].is<const char *>())) {
+      case AUTH_CHECK_PROOF:
+        ok = authProofOk(d, r);
+        break;
+      case AUTH_CHECK_REFUSE:
+        // a typed password against a v2 record (NomadAuthCore.h): nothing is checked, so it
+        // isn't counted as a guess either
+        // (today's page gets here only if the password was upgraded between its challenge and
+        // this request, and its retry asks for a new challenge)
+        authSend(request, 400, "{\"error\":\"Sign in with the challenge, not the password itself. If this keeps happening, "
+                               "the page is too old: copy the current interface to the card.\",\"challenge\":true}");
+        return;
+      case AUTH_CHECK_PLAIN:
+        // a card still holding the old form, from today's page ("password") or an older one ("hash")
+        plain = String((const char *)(d["password"] | (d["hash"] | "")));
+        ok = plain.length() && authPlainMatches(plain);
+        upgrade = ok;
+        break;
     }
     nomadLoginResult(whoKey, ok);
     if (!ok) { authSend(request, 401, "{\"error\":\"Invalid password\"}"); return; }

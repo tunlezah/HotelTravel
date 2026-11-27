@@ -19,7 +19,7 @@
 #include "../../firmware/JcorpNomadProject/NomadFwTrailer.h"
 
 static const char *const CODES[] = {"ok", "not_ours", "size", "image_sha", "meta_len",
-                                    "sig_len", "no_key", "bad_sig", "meta_json"};
+                                    "sig_len", "no_key", "bad_sig", "meta_json", "padding"};
 
 struct HostKey { const unsigned char *der; size_t len; };
 

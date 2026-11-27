@@ -49,6 +49,32 @@ enum {
 #ifndef NOMAD_WS_MAX_LINE
 #define NOMAD_WS_MAX_LINE 4096
 #endif
+// NOMAD PATCH: a multipart body's parts. Stock 3.12.1 grew a non-file part's value and each
+// part's header lines into Strings with no limit, so one POST could take all of Nomad's
+// internal memory. A non-file part's value may be at most NOMAD_WS_MAX_FIELD bytes and a part's
+// header line NOMAD_WS_MAX_LINE; everything one request's parts keep as parameters (names,
+// values, file names, counted as each is taken and never given back) at most NOMAD_WS_MAX_FORM
+// in all, as 48 parameters of a 4 KB name and a 2 KB value would still be about 290 KB. Past
+// any of them the rest of the body is read and dropped, and the request is answered 413
+// without reaching its handler.
+#ifndef NOMAD_WS_MAX_FIELD
+#define NOMAD_WS_MAX_FIELD 2048
+#endif
+#ifndef NOMAD_WS_MAX_FORM
+#define NOMAD_WS_MAX_FORM 8192
+#endif
+// _multiParseState once a limit is passed: no branch of _parseMultipartPostByte takes it, so
+// the rest of the body is read past, as after PARSE_ERROR (whose value it can't be)
+static constexpr uint8_t NOMAD_PARSE_TOO_LARGE = 0x80;
+// one more thing the multipart parser would keep: false (and the state set) past the budget
+static inline bool nomadFormKeep(size_t &kept, uint8_t &state, size_t n) {
+  if (n > NOMAD_WS_MAX_FORM - kept) {
+    state = NOMAD_PARSE_TOO_LARGE;
+    return false;
+  }
+  kept += n;
+  return true;
+}
 
 AsyncWebServerRequest::AsyncWebServerRequest(AsyncWebServer *s, AsyncClient *c)
   : _client(c), _server(s), _handler(NULL), _response(NULL), _onDisconnectfn(NULL), _temp(), _parseState(PARSE_REQ_START), _version(0),
@@ -253,7 +279,15 @@ void AsyncWebServerRequest::_onData(void *buf, size_t len) {
       }
       if (_parsedLength == _contentLength) {
         _parseState = PARSE_REQ_END;
-        _runMiddlewareChain();
+        if (_isMultipart && _multiParseState == NOMAD_PARSE_TOO_LARGE) {   // NOMAD PATCH: see NOMAD_WS_MAX_FORM
+          // what a handler already answered stands (an upload refused, or finished before
+          // the part that was too big); otherwise 413, and the handler never sees the request
+          if (!_response) {
+            send(413, T_application_json, "{\"error\":\"Too large\"}");
+          }
+        } else {
+          _runMiddlewareChain();
+        }
         _send();
       }
     }
@@ -803,14 +837,18 @@ enum {
 };
 
 void AsyncWebServerRequest::_parseMultipartPostByte(uint8_t data, bool last) {
-#define itemWriteByte(b)          \
-  do {                            \
-    _itemSize++;                  \
-    if (_itemIsFile)              \
-      _handleUploadByte(b, last); \
-    else                          \
-      _itemValue += (char)(b);    \
+#define itemWriteByte(b)                                 \
+  do {                                                   \
+    _itemSize++;                                         \
+    if (_itemIsFile)                                     \
+      _handleUploadByte(b, last);                        \
+    else if (_itemValue.length() < NOMAD_WS_MAX_FIELD)   \
+      _itemValue += (char)(b);                           \
+    else                                                 \
+      _multiParseState = NOMAD_PARSE_TOO_LARGE;          \
   } while (0)
+  // NOMAD PATCH: the NOMAD_WS_MAX_FIELD test above. Every caller sets the next state before
+  // writing and recurses after, so a value that goes over stops the parse there.
 
   if (!_parsedLength) {
     _multiParseState = EXPECT_BOUNDARY;
@@ -851,6 +889,10 @@ void AsyncWebServerRequest::_parseMultipartPostByte(uint8_t data, bool last) {
     }
   } else if (_multiParseState == PARSE_HEADERS) {
     if ((char)data != '\r' && (char)data != '\n') {
+      if (_temp.length() >= NOMAD_WS_MAX_LINE) {   // NOMAD PATCH: a part's header line
+        _multiParseState = NOMAD_PARSE_TOO_LARGE;
+        return;
+      }
       _temp += (char)data;
     }
     if ((char)data == '\n') {
@@ -885,6 +927,10 @@ void AsyncWebServerRequest::_parseMultipartPostByte(uint8_t data, bool last) {
           // Example: Content-Disposition: form-data; name="fw"; filename="firmware.bin"
           // See: https://github.com/ESP32Async/ESPAsyncWebServer/discussions/328
           if (_itemIsFile && _itemName.length() && _itemFilename.length() && _params.size() + 2 <= NOMAD_WS_MAX_PARAMS) {   // NOMAD PATCH
+            // NOMAD PATCH: counted too (a part may repeat this header line)
+            if (!nomadFormKeep(_nomadFormBytes, _multiParseState, _itemName.length() + _itemFilename.length())) {
+              return;
+            }
             // add new parameters for this content-disposition
             _params.emplace_back(T_name, _itemName, true, true);
             _params.emplace_back(T_filename, _itemFilename, true, true);
@@ -893,6 +939,11 @@ void AsyncWebServerRequest::_parseMultipartPostByte(uint8_t data, bool last) {
         _temp = asyncsrv::emptyString;
       } else {
         _multiParseState = WAIT_FOR_RETURN1;
+        // NOMAD PATCH: a file part keeps its name and file name as a parameter when it ends;
+        // counted now, before its first byte reaches the upload handler
+        if (_itemIsFile && !nomadFormKeep(_nomadFormBytes, _multiParseState, _itemName.length() + _itemFilename.length())) {
+          return;
+        }
         // value starts from here
         _itemSize = 0;
         _itemStartIndex = _parsedLength;
@@ -956,7 +1007,12 @@ void AsyncWebServerRequest::_parseMultipartPostByte(uint8_t data, bool last) {
     } else if (_boundaryPosition == _boundary.length() - 1) {
       _multiParseState = DASH3_OR_RETURN2;
       if (!_itemIsFile) {
-        if (_params.size() < NOMAD_WS_MAX_PARAMS) _params.emplace_back(_itemName, _itemValue, true);   // NOMAD PATCH: the limit
+        if (_params.size() < NOMAD_WS_MAX_PARAMS) {   // NOMAD PATCH: the limits
+          if (!nomadFormKeep(_nomadFormBytes, _multiParseState, _itemName.length() + _itemValue.length())) {
+            return;
+          }
+          _params.emplace_back(_itemName, _itemValue, true);
+        }
       } else {
         if (_handler) {
           _handler->handleUpload(this, _itemFilename, _itemSize - _itemBufferIndex, _itemBuffer, _itemBufferIndex, true);

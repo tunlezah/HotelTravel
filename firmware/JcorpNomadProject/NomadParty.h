@@ -491,7 +491,7 @@ static void nomadPartyRegister(AsyncWebServer &server) {
   g_party = (Party *)heap_caps_calloc(PARTY_MAX, sizeof(Party), MALLOC_CAP_SPIRAM);
   g_partyMx = xSemaphoreCreateMutex();
   auto post = [&](const char *url, PartyBodyFn fn) {
-    server.on(url, HTTP_POST, [](AsyncWebServerRequest *r) {}, nullptr,
+    server.on(url, HTTP_POST, [](AsyncWebServerRequest *r) { nomadAnswerUnanswered(r, "Missing JSON body"); }, nullptr,
       [fn](AsyncWebServerRequest *r, uint8_t *d, size_t l, size_t i, size_t t) { partyBody(r, d, l, i, t, fn); });
   };
   post("/api/party/create", partyCreate);

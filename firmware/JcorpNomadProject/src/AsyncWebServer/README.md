@@ -12,6 +12,15 @@ Modified for Nomad, November 2026. Every change is flagged `NOMAD PATCH` in the 
   (4096 bytes) ends the connection. The release has no limits, and a URL with 1,500
   parameters exhausts Nomad's internal memory before any handler can refuse it. Each limit
   can be set from the build with `-D`.
+- `WebRequest.cpp` / `ESPAsyncWebServer.h`: the multipart parser keeps a non-file part's value
+  to `NOMAD_WS_MAX_FIELD` (2048 bytes) and a part's header line to `NOMAD_WS_MAX_LINE`, and
+  everything one request's parts keep as parameters (names, values, file names, counted as
+  they are taken) to `NOMAD_WS_MAX_FORM` (8192 bytes, `_nomadFormBytes`). The release grows
+  both into Strings with no limit, and the sketch can't cap the body itself on `/upload`,
+  whose files are any size. Past a limit the parser stops (`NOMAD_PARSE_TOO_LARGE`), the rest
+  of the body is read and dropped, and the request is answered `413 {"error":"Too large"}`
+  without reaching middleware or its handler, unless a handler had already answered (an
+  upload refused or finished before the part that was too big). `-D` sets these too.
 - `WebResponses.cpp`: `AsyncAbstractResponse::_respond` clears the header list once it has
   been assembled into the outgoing text. A film reply lives for minutes, and its headers hold
   about 2 KB of internal RAM per viewer.
