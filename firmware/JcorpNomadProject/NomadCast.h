@@ -29,6 +29,7 @@
 #include <memory>
 #include <new>
 #include <deque>
+#include <stdarg.h>
 #include "NomadCastCore.h"
 
 
@@ -106,6 +107,9 @@ struct CastStatus {
   double volume = 1;
   bool volKnown = false, muted = false, hasSubs = false, subsOn = false;
   bool busy = false;      // a command is running
+  // the last error the TV sent for this film (nomadcast::TvError): its type, code and reason
+  String tvErrType, tvErrReason;
+  long tvErrCode = 0;
 };
 
 static SemaphoreHandle_t s_castLock = nullptr;
@@ -164,6 +168,93 @@ static String castCut(const String &s, size_t max) {
   size_t n = max;
   while (n > 0 && ((uint8_t)s[n] & 0xc0) == 0x80) n--;
   return s.substring(0, n);
+}
+
+// ---------------------------------------------------------------- what went wrong
+
+// The serial log says why each failure happened; the last few also stay for /api/cast/debug (the
+// admin's), with the start of the receiver's last message. Plain bytes in one PSRAM block, made
+// the first time it is needed and kept (a few KB); its own lock, so the network task never
+// waits on the cast task's for it.
+static const int CAST_DBG_ERRORS = 8;
+struct CastDbgError {
+  uint32_t at;                                  // millis()
+  char text[176];
+  char raw[nomadcast::Session::LAST_IN + 1];    // what the receiver last said, if anything
+};
+struct CastDebug {
+  CastDbgError err[CAST_DBG_ERRORS];
+  uint8_t errNext, errCount;
+  uint32_t errTotal;
+  // the last TLS connection: when, how long the handshake took, and how it ended
+  uint32_t tlsAt, tlsMs;
+  int32_t tlsErr;                               // NetworkClientSecure::lastError, 0 when it connected
+  char tlsText[80];
+  bool tlsTried;
+  // what the sessions refused, since boot (nomadcast::Session)
+  uint32_t jsonRefused, framesSkipped, lastSkipped;
+  uint8_t lastRefusal;                          // nomadcast::JsonRefusal
+};
+static CastDebug *s_castDbg = nullptr;
+static SemaphoreHandle_t s_castDbgLock = nullptr;
+
+// The store, made on first use; nullptr without PSRAM (the serial log still has everything).
+// Call with s_castDbgLock held.
+static CastDebug *castDbg() {
+  if (!s_castDbg) s_castDbg = static_cast<CastDebug *>(heap_caps_calloc(1, sizeof(CastDebug), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  return s_castDbg;
+}
+struct CastDbgLock {
+  bool held;
+  explicit CastDbgLock(uint32_t waitMs) : held(s_castDbgLock && xSemaphoreTake(s_castDbgLock, pdMS_TO_TICKS(waitMs)) == pdTRUE) {}
+  ~CastDbgLock() { if (held) xSemaphoreGive(s_castDbgLock); }
+  CastDbgLock(const CastDbgLock &) = delete;
+  CastDbgLock &operator=(const CastDbgLock &) = delete;
+};
+
+// A failure: to the serial log, and into the store. raw: the receiver's last message, or nullptr.
+static void castFail(const char *raw, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void castFail(const char *raw, const char *fmt, ...) {
+  char text[sizeof(CastDbgError::text)];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(text, sizeof(text), fmt, ap);
+  va_end(ap);
+  Serial.printf("[Cast] %s\n", text);
+  if (raw && *raw) Serial.printf("[Cast]   the TV last said: %s\n", raw);
+  CastDbgLock l(200);
+  CastDebug *d = l.held ? castDbg() : nullptr;
+  if (!d) return;
+  CastDbgError &e = d->err[d->errNext];
+  e.at = millis();
+  strlcpy(e.text, text, sizeof(e.text));
+  strlcpy(e.raw, raw ? raw : "", sizeof(e.raw));
+  d->errNext = (uint8_t)((d->errNext + 1) % CAST_DBG_ERRORS);
+  if (d->errCount < CAST_DBG_ERRORS) d->errCount++;
+  d->errTotal++;
+}
+
+static void castDbgTls(uint32_t ms, int32_t err, const char *text) {
+  CastDbgLock l(200);
+  CastDebug *d = l.held ? castDbg() : nullptr;
+  if (!d) return;
+  d->tlsTried = true;
+  d->tlsAt = millis();
+  d->tlsMs = ms;
+  d->tlsErr = err;
+  strlcpy(d->tlsText, text ? text : "", sizeof(d->tlsText));
+}
+
+// What a session refused (counted once, when it ends)
+static void castDbgSession(const nomadcast::Session &ses) {
+  if (!ses.refused() && !ses.skipped()) return;
+  CastDbgLock l(200);
+  CastDebug *d = l.held ? castDbg() : nullptr;
+  if (!d) return;
+  d->jsonRefused += ses.refused();
+  if (ses.refused()) d->lastRefusal = (uint8_t)ses.lastRefusal();
+  d->framesSkipped += ses.skipped();
+  if (ses.skipped()) d->lastSkipped = ses.lastSkipped();
 }
 
 // ---------------------------------------------------------------- TLS memory in PSRAM
@@ -244,7 +335,11 @@ static bool castStatusJson(String &o) {
   n.clear(); nomadcast::jsonNum(n, c.duration); o += ",\"duration\":"; o += n.c_str();
   n.clear(); nomadcast::jsonNum(n, c.volume); o += ",\"volume\":"; o += n.c_str();
   o += String(",\"volKnown\":") + (c.volKnown ? "true" : "false") + ",\"muted\":" + (c.muted ? "true" : "false");
-  o += String(",\"hasSubs\":") + (c.hasSubs ? "true" : "false") + ",\"subs\":" + (c.subsOn ? "true" : "false") + "}";
+  o += String(",\"hasSubs\":") + (c.hasSubs ? "true" : "false") + ",\"subs\":" + (c.subsOn ? "true" : "false");
+  // the TV's own error for this film, as it sent it (ERROR, LOAD_FAILED ...): what to look up
+  if (c.tvErrType.length())
+    o += ",\"tvError\":{\"type\":" + castJsonStr(c.tvErrType) + ",\"code\":" + String(c.tvErrCode) + ",\"reason\":" + castJsonStr(c.tvErrReason) + "}";
+  o += "}";
   return true;
 }
 
@@ -311,6 +406,42 @@ static String castFriendly(const std::string &e) {
   return s;
 }
 
+// Every failure before the device has said anything in Cast (no TLS, no answer, or an address
+// the device rule refused) reads the same to the pages: anything on the network can name a
+// "Chromecast", so the status mustn't tell it which addresses answer. The serial log and
+// /api/cast/debug have the reason.
+static String castReach(const String &name) {
+  return "Couldn't reach " + name + ". Is it on the same WiFi as " NOMAD_APP_NAME "?";
+}
+
+// A TV error in words, with its code (nomadcast::tvErrorText)
+static String castTvText(long code) {
+  return String(nomadcast::tvErrorText(code)) + " (TV error " + String(code) + ")";
+}
+
+// What the pages read when a command failed: "couldn't reach" until the device has spoken Cast;
+// then the TV's own error, if it sent one since `seen`; else the session's words.
+static String castFailText(const nomadcast::Session &ses, const String &name, uint32_t seen) {
+  if (!ses.heard()) return castReach(name);
+  if (ses.tvErr.count != seen && ses.tvErr.code) return castTvText(ses.tvErr.code);
+  return castFriendly(ses.error());
+}
+
+// The TV's errors since the last look: logged, and kept with the film for the status
+static uint32_t s_castTvSeen = 0;
+static void castNoteTv(const nomadcast::Session &ses) {
+  if (ses.tvErr.count == s_castTvSeen) return;
+  s_castTvSeen = ses.tvErr.count;
+  const nomadcast::TvError &e = ses.tvErr;
+  castFail(ses.lastIn().c_str(), "the TV sent %s (detailedErrorCode %ld%s%s)", e.type.c_str(), e.code, e.reason.length() ? ", " : "",
+           e.reason.c_str());
+  CastTaskLock l;
+  if (!l.held) return;
+  s_cast.tvErrType = e.type.c_str();
+  s_cast.tvErrCode = e.code;
+  s_cast.tvErrReason = e.reason.c_str();
+}
+
 // What the session heard, into what the pages read.
 static void castPublish(const nomadcast::Session &ses) {
   CastTaskLock l;
@@ -332,7 +463,10 @@ static void castPublish(const nomadcast::Session &ses) {
   else if (ps == "BUFFERING" || ps == "LOADING") c.state = "buffering";
   else if (ps == "IDLE") {
     if (ms.idleReason == "FINISHED") c.state = "ended";
-    else if (ms.idleReason == "ERROR") { c.state = "error"; c.error = "The TV couldn't play this film (is it H.264 or VP9 video?)"; }
+    else if (ms.idleReason == "ERROR") {
+      c.state = "error";
+      c.error = c.tvErrCode ? castTvText(c.tvErrCode) : String("The TV couldn't play this film (is it H.264 or VP9 video?)");
+    }
     else c.state = "idle";
   }
   c.time = ms.currentTime;
@@ -488,6 +622,7 @@ static void castWork() {
   uint32_t lastAsk = 0;
 
   auto drop = [&]() {   // hang up: no CLOSE, the film plays on
+    if (ses) castDbgSession(*ses);
     ses.reset();
     if (tls) tls->c.stop();
     tls.reset();
@@ -501,20 +636,39 @@ static void castWork() {
     // since the search, or since the film was cast and the remote came back)
     const nomadcast::DeviceVerdict v = castCheckDevice(ip, port);
     if (v != nomadcast::DEVICE_OK) {
-      Serial.printf("[Cast] not connecting to %s:%u: %s\n", ip.toString().c_str(), port, nomadcast::deviceVerdictText(v));
+      castFail(nullptr, "not connecting to %s:%u: %s", ip.toString().c_str(), port, nomadcast::deviceVerdictText(v));
       return false;
     }
     const uint32_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const uint32_t t0 = millis();
     tls.reset(new CastTls());
     if (!tls->open(ip, port)) {
+      // what to look at: the mbedTLS error (-1: the socket itself, refused or timed out, which
+      // the time tells apart: about 0 s refused, 5 s no answer, 10 s a handshake that stalled),
+      // and whether memory was short (the TLS buffers are PSRAM; the socket is internal)
+      const uint32_t ms = millis() - t0;
+      char e[80] = "";
+      const int err = tls->c.lastError(e, sizeof(e));
+      castDbgTls(ms, err, e);
+      castFail(nullptr, "TLS to %s:%u failed after %u ms: %d %s; errno %d; internal free %u (largest %u), PSRAM free %u (largest %u)",
+               ip.toString().c_str(), port, (unsigned)ms, err, e, errno, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
       drop();
       return false;
     }
-    Serial.printf("[Cast] connected to %s:%u, internal free %u (was %u), PSRAM free %u\n", ip.toString().c_str(), port,
-                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)before,
+    const uint32_t ms = millis() - t0;
+    castDbgTls(ms, 0, "connected");
+    Serial.printf("[Cast] connected to %s:%u in %u ms, internal free %u (was %u), PSRAM free %u\n", ip.toString().c_str(), port,
+                  (unsigned)ms, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)before,
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     ses.reset(new nomadcast::Session(*tls));
-    if (!ses->open()) { drop(); return false; }
+    s_castTvSeen = 0;   // a new session counts its TV errors from 0
+    if (!ses->open()) {
+      castFail(nullptr, "couldn't send to %s: %s", ip.toString().c_str(), ses->error().c_str());
+      drop();
+      return false;
+    }
     sesIp = ip;
     sesPort = port;
     lastAsk = millis();
@@ -559,11 +713,13 @@ static void castWork() {
         if (!started) {
           // the film couldn't be recorded as the one being cast: not played (the lock miss is logged)
         } else if (!castFileExists(c->file)) {
+          castFail(nullptr, "%s isn't on the card", c->file.c_str());
           castSetState("error", "That film isn't on the card any more");
         } else if (c->sub.length() && !castLoadSub(c->sub)) {
+          castFail(nullptr, "couldn't read %s (at most %u KB)", c->sub.c_str(), (unsigned)(CAST_SUB_MAX / 1024));
           castSetState("error", "Couldn't read the subtitles");
         } else if (!connect(c->ip, c->port)) {
-          castSetState("error", "Couldn't reach " + c->deviceName + ". Is it on the same WiFi as " NOMAD_APP_NAME "?");
+          castSetState("error", castReach(c->deviceName));
         } else {
           castSetState("loading");
           nomadcast::LoadRequest r;
@@ -580,11 +736,16 @@ static void castWork() {
           }
           r.subOn = c->subOn;
           r.start = c->start;
-          if (ses->load(r)) {
+          const uint32_t seen = ses->tvErr.count, t0 = millis();
+          const bool loaded = ses->load(r);
+          castNoteTv(*ses);
+          if (loaded) {
             castPublish(*ses);
             webLog("Playing on TV: " + c->title + " on " + c->deviceName, "media");
           } else {
-            castSetState("error", castFriendly(ses->error()));
+            castFail(ses->lastIn().c_str(), "playing %s on %s failed after %u ms: %s%s", c->file.c_str(), c->ip.toString().c_str(),
+                     (unsigned)(millis() - t0), ses->error().c_str(), ses->heard() ? "" : " (nothing heard from it)");
+            castSetState("error", castFailText(*ses, c->deviceName, seen));
             if (!ses->alive()) drop();
           }
         }
@@ -603,8 +764,9 @@ static void castWork() {
         if (ip == IPAddress()) {
           // nothing cast since Travel started: nothing to control or ask
         } else if (!connect(ip, port)) {
-          castSetState("error", "Couldn't reach " + name);
+          castSetState("error", castReach(name));
         } else {
+          const uint32_t seen = ses->tvErr.count;
           bool ok = true;
           if (c->kind == CAST_REFRESH) ok = ses->mediaStatus();
           else if (c->cmd == "play") ok = ses->command("PLAY");
@@ -623,12 +785,19 @@ static void castWork() {
               }
             }
           }
+          castNoteTv(*ses);
           if (ok) {
             if (c->cmd != "stop") castPublish(*ses);
           } else {
-            const String e = castFriendly(ses->error());
-            if (ses->error() == "nothing is playing on the TV") castSetState("idle");
-            else { CastTaskLock l; if (l.held) s_cast.error = e; }
+            const char *what = c->kind == CAST_REFRESH ? "the status" : c->cmd.c_str();
+            if (ses->error() == "nothing is playing on the TV") {
+              castSetState("idle");
+            } else {
+              castFail(ses->lastIn().c_str(), "%s on %s failed: %s", what, ip.toString().c_str(), ses->error().c_str());
+              const String e = castFailText(*ses, name, seen);
+              CastTaskLock l;
+              if (l.held) s_cast.error = e;
+            }
             if (!ses->alive()) drop();
           }
           lastAsk = millis();
@@ -641,14 +810,20 @@ static void castWork() {
     // no command: keep the connection while a remote is asking, otherwise hang up and end
     const bool remote = castOn() && millis() - s_castLastPoll < CAST_REMOTE_MS;
     if (ses && remote) {
-      if (!ses->pump(200)) {
+      bool up = ses->pump(200);
+      if (up && millis() - lastAsk > 5000) {
+        lastAsk = millis();
+        if (!ses->mediaStatus()) {
+          if (!ses->alive()) up = false;
+          else castFail(ses->lastIn().c_str(), "the status from %s: %s", sesIp.toString().c_str(), ses->error().c_str());
+        }
+      }
+      castNoteTv(*ses);
+      if (!up) {
+        castFail(ses->lastIn().c_str(), "the connection to %s ended: %s", sesIp.toString().c_str(), ses->error().c_str());
         drop();
       } else {
-        if (millis() - lastAsk > 5000) {
-          lastAsk = millis();
-          if (!ses->mediaStatus() && !ses->alive()) drop();
-        }
-        if (ses) castPublish(*ses);
+        castPublish(*ses);
       }
       continue;
     }
@@ -773,6 +948,7 @@ static const char *const kCastImages[] = {".jpg", ".jpeg", ".png", ".webp", null
 
 static void nomadCastRegister(AsyncWebServer &server) {
   if (!s_castLock) s_castLock = xSemaphoreCreateMutex();
+  if (!s_castDbgLock) s_castDbgLock = xSemaphoreCreateMutex();
   nomadcast::memAlloc = castPsramAlloc;   // before any Session: what it allocates, it frees through castFree
   nomadcast::memFree = castFree;
   g_nomadPreflightHook = castPreflight;

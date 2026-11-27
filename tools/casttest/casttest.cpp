@@ -492,6 +492,7 @@ struct FakeReceiver : public Transport {
   // how it behaves
   bool appRunning = false;
   bool launchFails = false, loadFails = false, silent = false, launchQuiet = false, dropAfterLoad = false;
+  int loadFailCode = 0;   // LOAD_FAILED's detailedErrorCode, as a real receiver sends it
   int oneByteReads = 0;
   bool garbageNext = false;
   // what it saw
@@ -595,7 +596,11 @@ struct FakeReceiver : public Transport {
       }
       if (type == "LOAD") {
         lastLoad = j;
-        if (loadFails) { sendTo(m.src, "web-7", NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + std::to_string(req) + "}"); return; }
+        if (loadFails) {
+          sendTo(m.src, "web-7", NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + std::to_string(req) +
+                                                (loadFailCode ? ",\"detailedErrorCode\":" + std::to_string(loadFailCode) : std::string()) + "}");
+          return;
+        }
         msid++;
         state = "PLAYING";
         t = j.num("currentTime");
@@ -710,7 +715,45 @@ static void testSession() {
     rx.loadFails = true;
     Session s(rx);
     T(s.open() && !s.load(film(false)) && s.error() == "the TV said LOAD_FAILED");
+    T(s.tvErr.type == "LOAD_FAILED" && s.tvErr.code == 0 && s.tvErr.count == 1 && s.heard());
+    // what the failure log shows: the reply itself, its namespace's last word first
+    T(std::string(s.lastIn().c_str()).rfind("media {\"type\":\"LOAD_FAILED\"", 0) == 0);
   }
+  {  // with Google's detailedErrorCode, as a real receiver sends it
+    FakeReceiver rx;
+    rx.loadFails = true;
+    rx.loadFailCode = 104;
+    Session s(rx);
+    T(s.open() && !s.load(film(false)) && s.error() == "the TV said LOAD_FAILED (error 104)");
+    T(s.tvErr.code == 104 && std::string(tvErrorText(s.tvErr.code)).find("H.264") != std::string::npos);
+  }
+  {  // the player's own ERROR, sent unasked while the film plays: kept, with its code and reason
+    FakeReceiver rx;
+    rx.appRunning = true;
+    Session s(rx);
+    T(s.open() && s.load(film(true)) && s.tvErr.count == 0);
+    rx.sendTo("*", "web-7", NS_MEDIA, "{\"type\":\"ERROR\",\"requestId\":0,\"detailedErrorCode\":301,\"reason\":\"MEDIA_ERROR\",\"itemId\":1}");
+    T(s.pump(10) && s.tvErr.count == 1 && s.tvErr.type == "ERROR" && s.tvErr.code == 301 && s.tvErr.reason == "MEDIA_ERROR");
+    T(std::string(tvErrorText(301)) == "The TV couldn't fetch the film");
+    // what a receiver puts in it is cut short and made plain: it ends up in the pages' text
+    rx.sendTo("*", "web-7", NS_MEDIA, "{\"type\":\"ERROR\",\"detailedErrorCode\":1e300,\"reason\":\"<img src=x onerror=alert(1)>" +
+                                         std::string(300, 'r') + "\"}");
+    T(s.pump(10) && s.tvErr.count == 2 && s.tvErr.code == 2147483647L && s.tvErr.reason.size() == 64);
+    T(s.tvErr.reason.find('<') == std::string::npos && s.tvErr.reason.find('=') == std::string::npos);
+    rx.sendTo("*", "web-7", NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"detailedErrorCode\":\"905\"}");   // a code that isn't a number
+    T(s.pump(10) && s.tvErr.count == 3 && s.tvErr.code == 0);
+    // a MEDIA_STATUS isn't an error, nor is an unknown type
+    rx.sendTo("*", "web-7", NS_MEDIA, "{\"type\":\"SOMETHING_NEW\"}");
+    T(s.pump(10) && s.tvErr.count == 3);
+    T(s.lastIn().size() <= Session::LAST_IN);
+  }
+  {  // nothing heard at all: what makes the status say "couldn't reach", whatever went wrong
+    struct Mute : FakeReceiver { bool write(const uint8_t *, size_t) override { return true; } } mute;
+    Session s(mute);
+    T(s.open() && !s.receiverStatus(1000) && !s.heard() && s.lastIn().empty());
+  }
+  for (long c : {0L, 100L, 104L, 199L, 200L, 300L, 321L, 400L, 499L, 600L, 905L, 999L, -1L})
+    T(tvErrorText(c) && *tvErrorText(c));
   {  // a receiver that says nothing: a timeout, quickly in virtual time
     FakeReceiver rx;
     rx.silent = true;

@@ -844,6 +844,26 @@ inline bool parseMediaStatus(const Json &msg, MediaStatus &ms) {
   return true;
 }
 
+// An error the receiver sent: unasked on the media channel (ERROR, as the player fails, with
+// Google's detailedErrorCode) or as the reply to a request (LOAD_FAILED, LAUNCH_ERROR,
+// INVALID_REQUEST ...). Kept until the next one; count says how many have come.
+struct TvError {
+  std::string type;     // ERROR, LOAD_FAILED, ... (letters, digits and _ only, at most 40)
+  long code = 0;        // detailedErrorCode, 0 if none
+  std::string reason;   // its reason, if any (at most 64)
+  uint32_t count = 0;
+};
+
+// Words for a detailedErrorCode, by its range in Google's DetailedErrorCode list (cast.framework
+// .events): 1xx the media element (decode, format), 3xx fetching the media, 4xx a manifest,
+// 6xx a text track, 9xx the app. What the pages show; the code goes with it.
+inline const char *tvErrorText(long code) {
+  if (code >= 100 && code < 200) return "The TV couldn't play this film (is it H.264 or VP9 video?)";
+  if (code >= 300 && code < 500) return "The TV couldn't fetch the film";
+  if (code >= 600 && code < 700) return "The TV couldn't read the subtitles";
+  return "The TV couldn't play this film";
+}
+
 // ---------------------------------------------------------------- subtitles
 
 inline bool validUtf8(const std::string &s) {
@@ -930,9 +950,17 @@ class Session {
 
   ReceiverStatus rs;
   MediaStatus ms;
+  TvError tvErr;   // the last error the receiver sent, asked or not
   const std::string &error() const { return err_; }
   bool alive() const { return alive_; }
   uint32_t lastHeard() const { return lastHeard_; }
+  // Anything at all came back on this connection (a PONG will do): a device that speaks Cast.
+  // Until then a failure is "couldn't reach", whatever the reason.
+  bool heard() const { return heard_; }
+  // The last message heard, other than the heartbeat, for the failure log: its namespace's
+  // last word and the start of its payload (at most LAST_IN bytes, in memAlloc's memory)
+  static const size_t LAST_IN = 240;
+  const Str &lastIn() const { return lastIn_; }
 
   // CONNECT to the receiver; nothing comes back for it
   bool open() {
@@ -1079,6 +1107,8 @@ class Session {
   Json reply_;
   uint32_t refused_ = 0;
   JsonRefusal lastRefusal_ = JSON_OK;
+  bool heard_ = false;
+  Str lastIn_;
 
   int nextReq() { if (++req_ > 1000000) req_ = 1; return req_; }
   bool fail(const std::string &e) { err_ = e; return false; }
@@ -1127,9 +1157,21 @@ class Session {
     reply = std::move(reply_);
     reply_ = Json();
     if (reply.strIs("type", want)) return true;
+    // the reply was an error (handle() kept it in tvErr): its type, its reason, its code
     const std::string type = word(reply.str("type", "", 40));
     std::string why = word(reply.str("reason", "", 64));
+    const Json *code = reply.get("detailedErrorCode");
+    if (code && code->t == Json::NUM) why += (why.empty() ? "error " : ", error ") + std::to_string(clampLong(code->n));
     return fail("the TV said " + type + (why.empty() ? "" : " (" + why + ")"));
+  }
+
+  // An error message from the receiver, asked for or not: kept in tvErr
+  void noteError(const Json &j) {
+    tvErr.type = word(j.str("type", "", 40));
+    tvErr.reason = word(j.str("reason", "", 64));
+    const Json *code = j.get("detailedErrorCode");
+    tvErr.code = code && code->t == Json::NUM ? clampLong(code->n) : 0;
+    tvErr.count++;
   }
 
   // A receiver's word, for text the pages show: letters, digits, _ - . and spaces; others as '?'
@@ -1144,7 +1186,20 @@ class Session {
   // One message, read in place in the Framer's buffer: nothing of it is copied but what is kept.
   void handle(const MessageView &m) {
     lastHeard_ = t_.millis();
+    heard_ = true;
     if (m.binary) return;
+    if (!m.ns.is(NS_HEARTBEAT)) {   // the last thing said, for the failure log
+      try {
+        const char *tail = m.ns.p + m.ns.n;
+        while (tail > m.ns.p && tail[-1] != '.') tail--;
+        lastIn_.assign(tail, (size_t)(m.ns.p + m.ns.n - tail));
+        lastIn_ += ' ';
+        const size_t room = LAST_IN > lastIn_.size() ? LAST_IN - lastIn_.size() : 0;
+        lastIn_.append(m.payload.p ? m.payload.p : "", m.payload.n < room ? m.payload.n : room);
+      } catch (const std::bad_alloc &) {
+        lastIn_.clear();
+      }
+    }
     Json j;
     JsonRefusal why = JSON_OK;
     if (!parseJson(m.payload.p, m.payload.n, j, &why) || j.t != Json::OBJ) {
@@ -1166,9 +1221,15 @@ class Session {
     }
     if (m.ns.is(NS_RECEIVER)) {
       if (j.strIs("type", "RECEIVER_STATUS")) parseReceiverStatus(j, DEFAULT_MEDIA_RECEIVER, rs);
-      else if (j.strIs("type", "LAUNCH_ERROR")) lastError_ = "the TV couldn't start the player (" + word(j.str("reason", "LAUNCH_ERROR", 64)) + ")";
+      else if (j.strIs("type", "LAUNCH_ERROR") || j.strIs("type", "INVALID_REQUEST")) noteError(j);
+      if (j.strIs("type", "LAUNCH_ERROR")) lastError_ = "the TV couldn't start the player (" + word(j.str("reason", "LAUNCH_ERROR", 64)) + ")";
     } else if (m.ns.is(NS_MEDIA)) {
       if (j.strIs("type", "MEDIA_STATUS")) parseMediaStatus(j, ms);
+      // the player's errors: ERROR comes unasked when the film fails (with detailedErrorCode),
+      // the others as replies
+      else if (j.strIs("type", "ERROR") || j.strIs("type", "LOAD_FAILED") || j.strIs("type", "LOAD_CANCELLED") ||
+               j.strIs("type", "INVALID_REQUEST") || j.strIs("type", "INVALID_PLAYER_STATE"))
+        noteError(j);
     }
     const Json *rid = j.get("requestId");
     if (waitReq_ > 0 && rid && rid->t == Json::NUM && clampLong(rid->n) == waitReq_) {
