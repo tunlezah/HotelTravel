@@ -11,13 +11,16 @@
 #include <stdint.h>
 #include <string.h>
 #include <strings.h>
+#include "NomadBrand.h"   // NOMAD_HOST_NAME
 
 // Names Nomad answers to besides its own address. None of them can be registered on the
-// internet ("local", "lan", "home", "home.arpa" (RFC 8375) and the bare "nomad" are not
-// delegated), so no web page anywhere can point one of them at Nomad and come back as us.
-// The captive DNS answers these too (NomadDNS.cpp), so DNS and HTTP agree.
+// internet ("local", "lan", "home", "home.arpa" (RFC 8375) and the bare NOMAD_HOST_NAME are
+// not delegated: NomadBrand.h says how the host name is chosen), so no web page anywhere can
+// point one of them at Nomad and come back as us. The captive DNS answers these too
+// (NomadDNS.cpp), so DNS and HTTP agree.
 static const char *const kNomadOwnNames[] = {
-  "nomad", "nomad.local", "nomad.lan", "nomad.home", "nomad.home.arpa", "www.nomad",
+  NOMAD_HOST_NAME, NOMAD_HOST_NAME ".local", NOMAD_HOST_NAME ".lan", NOMAD_HOST_NAME ".home",
+  NOMAD_HOST_NAME ".home.arpa", "www." NOMAD_HOST_NAME,
 };
 
 static inline bool nomadIsOwnName(const char *name, size_t n) {
@@ -61,7 +64,7 @@ static inline bool nomadHostIsOurs(const char *host, size_t n, const uint8_t sel
   bool badPort;
   n = nomadStripPort80(host, n, &badPort);
   if (badPort) return false;      // Nomad listens on 80 only (a router's port-forward is refused)
-  if (n && host[n - 1] == '.') n--;                         // "nomad.local." is the same name
+  if (n && host[n - 1] == '.') n--;                         // "traveller.local." is the same name
   if (n == 0) return false;
   uint8_t ip[4];
   if (nomadParseIPv4(host, n, ip)) return memcmp(ip, self, 4) == 0;

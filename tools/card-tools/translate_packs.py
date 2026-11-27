@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Add offline translation to a Nomad card.
+Add offline translation to a Travel card.
 
-Nomad's Translate page runs entirely in the browser of whoever connects to it,
+Travel's Translate page runs entirely in the browser of whoever connects to it,
 so nothing is installed on the device itself. This tool puts the right files in
 /Translate on the card: the small browser runtime (once) and one folder per
 language model.
@@ -21,8 +21,8 @@ further: one ~115 MB model covers all the Romance languages.
     ./translate_packs.py --remove spanish
 
 Everything it downloads is pinned (plan 6.4 §4.3.4). These files end up in /Translate, and
-the Translate page runs them as scripts in Nomad's own origin on every phone, so a changed
-file would be a changed Nomad. translate_pins.json, beside this file, lists the runtime's
+the Translate page runs them as scripts in Travel's own origin on every phone, so a changed
+file would be a changed Travel. translate_pins.json, beside this file, lists the runtime's
 exact URLs and each model's Hugging Face commit ("rev"), with the size and sha256 of every
 file. Downloads use resolve/<rev>/, never resolve/main/. A file is checked before it is put
 in place; on a mismatch its .part is deleted and that pack fails. A model with no pin is
@@ -504,7 +504,7 @@ def run(dest: str | None = None, add: list[str] | None = None,
     if not (Path(dest) / "translate.html").exists():
         print(nc.c("1;31", "\n  note: translate.html isn't on this card yet."))
         print(nc.c("1;31", "  The languages will still go on fine, but the Translate page"))
-        print(nc.c("1;31", "  won't show up until the card's Nomad files are updated."))
+        print(nc.c("1;31", "  won't show up until the card's Travel files are updated."))
 
     man = load_manifest(manifest_path)
     installed = {p["id"] for p in man["packs"]}
@@ -640,7 +640,7 @@ def run(dest: str | None = None, add: list[str] | None = None,
     log.done()
 
     summarize(man)
-    print(nc.c("2", "\nEject the card safely, then open Translate on Nomad."))
+    print(nc.c("2", "\nEject the card safely, then open Translate on Travel."))
     nc.hidden_page_note(dest, "translate", "Translate")
     return 1 if unpinned else 0
 
@@ -719,7 +719,7 @@ def rebuild(dest: str | None = None) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Add language packs for the Translate page to a Nomad card.")
+        description="Add language packs for the Translate page to a Travel card.")
     ap.add_argument("--list", action="store_true",
                     help="show the packs and their sizes without downloading anything")
     ap.add_argument("--add", nargs="+", metavar="PACK",

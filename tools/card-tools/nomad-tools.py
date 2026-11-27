@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-nomad-tools: one menu for every Nomad card tool.
+nomad-tools: one menu for every Travel card tool.
 
 Pick a card once, then do as many jobs as you like before quitting. The jobs
 are the MENU list below, and each tool can also be run on its own, see the
@@ -34,7 +34,7 @@ MENU = [
      "Copy films, shows, music, books, photos, games and more onto the card. It tells you first if anything won't show up.",
      add_media.run),
     ("Check the card",
-     "Goes through a card you filled yourself and lists anything Nomad won't show. Doesn't change anything.",
+     "Goes through a card you filled yourself and lists anything Travel won't show. Doesn't change anything.",
      add_media.run_check),
     ("Add ZIM archives",
      "Copy offline libraries like Wikipedia onto the card and build their search.",
@@ -46,16 +46,16 @@ MENU = [
      "Gallery previews, missing book covers, film stills and smaller covers. Asks before replacing anything.",
      pictures.run),
     ("Fix videos",
-     "Finds videos that won't play or are slow to start on Nomad, and fixes them. Asks first.",
+     "Finds videos that won't play or are slow to start on Travel, and fixes them. Asks first.",
      fix_videos.run),
     ("Subtitles",
-     "Pulls subtitles out of your videos so Nomad can show them. Can also make seek previews (the little pictures when you drag the bar).",
+     "Pulls subtitles out of your videos so Travel can show them. Can also make seek previews (the little pictures when you drag the bar).",
      subtitles.run),
     ("Speed up games",
-     "Compresses the games so they start about twice as fast. Saves are kept. Needs up to date Nomad firmware.",
+     "Compresses the games so they start about twice as fast. Saves are kept. Needs up to date firmware.",
      games_prepare.run),
     ("Rebuild the media index",
-     "Updates the list Nomad uses to show your stuff. Run it after adding or removing things, it's safe to run any time.",
+     "Updates the list Travel uses to show your stuff. Run it after adding or removing things, it's safe to run any time.",
      build_index.run),
     ("Download map packs",
      "Ready made maps by area, with directions and search. Add them or take them off.",
@@ -85,14 +85,14 @@ def _pick_card() -> str | None:
     """Choose one card up front; tools reuse it so you're not asked each time."""
     card = nc.choose_card(prompt="Which card are we working on?")
     if card:
-        tag = "  ★ looks like a Nomad card" if nc.looks_like_nomad(card) else ""
+        tag = "  ★ looks like a Travel card" if nc.looks_like_nomad(card) else ""
         print(nc.c("2", f"  using {card}{tag}"))
     return card
 
 
 def main() -> int:
     print(nc.c("1;36", "\n╔════════════════════════════════╗"))
-    print(nc.c("1;36",   "║        Nomad Card Tools        ║"))
+    print(nc.c("1;36",   "║       Travel Card Tools        ║"))
     print(nc.c("1;36",   "╚════════════════════════════════╝"))
 
     card = _pick_card()

@@ -17,8 +17,8 @@
   'use strict';
   if (window.NomadSettings) return;
   var T = window.NomadTheme;
-  var NAME = (window.NOMAD_BRAND && window.NOMAD_BRAND.name) || 'Nomad';
-  var TM_JS = '/theme-manager.js?v=7';
+  var NAME = (window.NOMAD_BRAND && window.NOMAD_BRAND.name) || 'Travel';
+  var TM_JS = '/theme-manager.js?v=8';
 
   var CSS = ''
     + '.nxs-back{position:fixed;inset:0;top:0;right:0;bottom:0;left:0;background:rgba(10,14,22,.45);z-index:7000;display:none}'

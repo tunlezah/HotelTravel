@@ -1,13 +1,13 @@
-# Nomad Card Tools
+# Travel Card Tools
 
-Simple tools to set up and fill a Nomad SD card from your computer. One menu copies your media
+Simple tools to set up and fill a Travel SD card from your computer. One menu copies your media
 on and checks what will show up, adds offline Wikipedia, fixes videos that won't play, and gets
 maps and translation packs onto the card.
 
 Works on **Windows** and **Linux**. macOS should work too, but it's **untested at the moment**,
 so treat it as experimental for now.
 
-![Nomad Card Tools menu](docs/screens/02-main-menu.png)
+![Travel Card Tools menu](docs/screens/02-main-menu.png)
 
 ---
 
@@ -17,7 +17,7 @@ so treat it as experimental for now.
 - **Linux:** open a terminal in this folder and run **`./start-linux.sh`**
 
 The first time, it sets up the libraries the tools need (this needs internet once). After that
-a menu opens. It finds your Nomad card, you pick it from the list, and then you choose what you
+a menu opens. It finds your Travel card, you pick it from the list, and then you choose what you
 want to do. You can do as many jobs as you want in a row, then pick **0** to quit.
 
 ![Picking the card](docs/screens/01-start-pick-card.png)
@@ -38,7 +38,7 @@ example `E:\` on Windows or `/media/you/NOMAD` on Linux.
 | **Translation** | [Translation languages](#15-translation-languages) |
 | **The card** | [Format a card](#16-format-a-card) |
 
-Map packs, Gallery previews and Speed up games need Nomad 4.8 (the experimental branch for
+Map packs, Gallery previews and Speed up games need firmware 4.8 or newer (the experimental branch for
 now), firmware and card files both.
 
 ---
@@ -61,7 +61,7 @@ folder whose page shows them.
 ![Add media: loose episodes go in a show folder](docs/screens/11-add-media-shows.png)
 
 ### 2. Check the card
-For a card you filled yourself. It goes through every folder and tells you what Nomad will
+For a card you filled yourself. It goes through every folder and tells you what Travel will
 show, what it'll skip and why, and if the index needs rebuilding. It checks **Maps** and
 **Archive** too. Nothing on the card gets changed.
 
@@ -69,7 +69,7 @@ show, what it'll skip and why, and if the index needs rebuilding. It checks **Ma
 
 ### 3. Add ZIM archives
 Copies offline libraries (Wikipedia, Gutenberg and so on) onto the card and builds the search
-so Nomad can find articles.
+so Travel can find articles.
 
 - Point it at a single `.zim` file or a whole folder of them.
 - New archives are **added to** what's already on the card, it doesn't erase your existing
@@ -88,10 +88,10 @@ so Nomad can find articles.
 Reworks archives already on the card so they load a lot faster, even with several phones on at
 once. Same pages, pictures and search, Kiwix still opens them.
 
-- Most archives grow a bit (0 to 5%). If one would grow more than 15% it's left alone, Nomad
+- Most archives grow a bit (0 to 5%). If one would grow more than 15% it's left alone, Travel
   still shows it fine.
 - It needs free space about the size of the biggest archive you pick.
-- Do this with the card in a card reader only, not over Nomad's USB mode. 
+- Do this with the card in a card reader only, not over Travel's USB mode. 
 - Big ones take a while: minutes for most, hours for all of Wikipedia. If it gets stopped
   part way, the next run finishes it first.
 
@@ -117,8 +117,8 @@ they ask you to type YES first.
 ![Pictures](docs/screens/40-pictures.png)
 
 ### 6. Fix videos
-Finds videos that won't play, play without sound, or take a long time to start on Nomad, and
-fixes them. It's the same check as **Check videos** in Nomad's admin panel, so those marks go
+Finds videos that won't play, play without sound, or take a long time to start on Travel, and
+fixes them. It's the same check as **Check videos** in Travel's admin panel, so those marks go
 away afterwards.
 
 - It shows you what it found and what it can fix, then asks before changing anything. Use
@@ -140,7 +140,7 @@ away afterwards.
 Two jobs for **Movies** and **Shows**. It tells you what each would do, and you pick.
 
 - **Subtitles:** text subtitles inside a video get saved next to it as `Name.srt` (or
-  `Name.eng.srt` and so on if the track says its language). Nomad's player shows them. Picture
+  `Name.eng.srt` and so on if the track says its language). Travel's player shows them. Picture
   subtitles (the kind on Blu-ray and DVD rips) can't be turned into text, so it just counts
   those.
 - **Seek previews** (off unless you pick it): a little picture shows where you'll land while
@@ -154,19 +154,19 @@ Two jobs for **Movies** and **Shows**. It tells you what each would do, and you 
 Compresses the games in **Games** so each one starts in about half the time. Covers and the
 saves on people's phones keep working like before.
 
-- Needs Nomad firmware 4.8 or newer. On an older Nomad the compressed games won't start,
+- Needs firmware 4.8 or newer. On an older Travel the compressed games won't start,
   `python3 games_prepare.py --undo` puts them back.
 
 ![Speed up games](docs/screens/60-speed-up-games.png)
 
 ### 9. Rebuild the media index
-Updates the list Nomad uses to show your stuff, after you've added or removed files. Nothing
+Updates the list Travel uses to show your stuff, after you've added or removed files. Nothing
 gets deleted, it's safe to run any time.
 
 ![Rebuilding the media index](docs/screens/61-rebuild-index.png)
 
 ### 10. Download map packs
-Ready made maps for Nomad's **Maps** page, by area (a US state, a Canadian province, a country
+Ready made maps for Travel's **Maps** page, by area (a US state, a Canadian province, a country
 or part of one), with a street map, **turn by turn directions** and **place search**.
 
 Prebuilt packs are the easy option, but building them yourself (see #12) is the better one.
@@ -229,7 +229,7 @@ Converts a map area's tiles to WebP, about 40% smaller. The original tiles get r
 
 ### 15. Translation languages
 Installs offline language packs so the **Translate** page works with no internet. Translating
-happens on the phone, so Nomad doesn't have to do any heavy lifting.
+happens on the phone, so Travel doesn't have to do any heavy lifting.
 
 - Each language works both ways, so English to Spanish and Spanish to English.
 - Comes in collections (`starter`, `asia`, `traveler`, `europe`, `world`) or single languages.
@@ -315,7 +315,7 @@ archives* for `.zim` files, and *Download map packs* or *Download map tiles* for
 
 ## When you're done
 
-**Eject the card safely** before you unplug it, then put it back in Nomad.
+**Eject the card safely** before you unplug it, then put it back in Travel.
 
 ---
 
@@ -372,12 +372,12 @@ you, but if you want to make one by hand:
 - `tilePath` is optional and defaults to `tiles/{z}/{x}/{y}.jpg`. Set it if your tiles are
   `.webp` or `.png`.
 - Tiles are normal XYZ map tiles, the same kind Leaflet and OpenStreetMap use.
-- Nomad lists up to 64 regions, and skips folders that start with `.`.
+- Travel lists up to 64 regions, and skips folders that start with `.`.
 
 ---
 
 ## License
 
-Same as Nomad itself: [GPL-3.0](LICENSE). Build it, change it, sell it, as long as you share the
-source with whoever gets it and give your version its own name. The Jcorp and Nomad names and
-logos aren't covered.
+Same as Travel itself: [GPL-3.0](LICENSE). Build it, change it, sell it, as long as you share the
+source with whoever gets it and give your version its own name. The Jcorp, Travel and Travel names
+and logos aren't covered. These tools come from the original author's Nomad Tools.

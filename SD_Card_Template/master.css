@@ -59,7 +59,7 @@
   --font-system: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 2px 8px rgba(16, 24, 40, 0.05);
   --focus-ring: 0 0 0 3px rgba(var(--color-primary-rgb), 0.35);
-  --app-name: "Nomad";                /* theme-boot.js sets it from NOMAD_BRAND */
+  --app-name: "Travel";                /* theme-boot.js sets it from NOMAD_BRAND */
 
   /* === BRAND COLORS (older names, now following the design system) === */
   --primary: var(--color-primary);

@@ -65,7 +65,7 @@ import nomadfw  # noqa: E402  (the key header reader and the .nomadfw trailer ru
 OWNER_REPO = "tunlezah/nomad"
 SITE_URL = "https://tunlezah.github.io/nomad/"
 REPO_URL = "https://github.com/" + OWNER_REPO
-SITE_NAME = "Nomad (tunlezah/nomad)"
+SITE_NAME = "Travel (tunlezah/nomad)"
 DEFAULT_TRUST = os.path.join(REPO, "firmware", "JcorpNomadProject", "NomadReleaseKeys.h")
 MAX_SITE_BYTES = 900 * 1000 * 1000             # Pages allows 1 GB; keep a margin
 MAX_FIRMWARE_JSON = 2048                        # the device parses it in a 4 KB document
@@ -561,7 +561,7 @@ def flash_html(chans, rels):
                              for _, fname, off, _ in FLASH_PARTS)
             cmds.append("<p>%s:</p><pre>esptool --chip esp32s3 --baud 921600 write-flash -z --flash-mode dio "
                         "--flash-freq 80m --flash-size 16MB %s</pre>" % (e(BOARD_LABEL[board]), files))
-        blocks.append("<section><h2>%s: Nomad %s</h2><p>%s</p><details><summary>Or with esptool</summary>%s</details>"
+        blocks.append("<section><h2>%s: Travel %s</h2><p>%s</p><details><summary>Or with esptool</summary>%s</details>"
                       "</section>" % (e(ch.capitalize()), e(rel["v"]), "\n".join(buttons), "\n".join(cmds)))
     return fill("flash.html", {
         "NAME": e(SITE_NAME), "REPO": e(REPO_URL),

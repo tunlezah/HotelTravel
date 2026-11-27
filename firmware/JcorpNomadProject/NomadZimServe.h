@@ -609,7 +609,7 @@ static bool lookUp(const JobP &j) {
   Arc *arc = getArc(j->idx, &bad);
   if (!arc) {
     s_missing++;
-    if (bad) j->note(404, "Not in this archive", "This archive's index on the card is damaged. Rebuild it with Nomad-Card-Tools.");
+    if (bad) j->note(404, "Not in this archive", "This archive's index on the card is damaged. Rebuild it with Travel-Card-Tools.");
     else j->note(404, "Not in this archive", "That archive isn't on this card.");
     return false;
   }

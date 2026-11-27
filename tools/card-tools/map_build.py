@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 map_build: build map packs yourself from the newest OpenStreetMap data, straight onto a
-Nomad card. You choose what each area gets and see what it costs the card before and
+Travel card. You choose what each area gets and see what it costs the card before and
 while it builds.
 
   1. the card: how full it is, and the maps already on it

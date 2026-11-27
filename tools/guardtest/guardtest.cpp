@@ -308,15 +308,22 @@ int main() {
   {
     const uint8_t ap[4] = {192, 168, 4, 1}, sta[4] = {192, 168, 1, 50};
     auto ours = [](const char *h, const uint8_t *self) { return nomadHostIsOurs(h, strlen(h), self); };
-    for (const char *h : { "192.168.4.1", "192.168.4.1:80", "nomad", "NOMAD.LOCAL.", "nomad.local:80", "nomad.home.arpa",
-                           "nomad.lan", "nomad.home", "www.nomad", "" })
+    for (const char *h : { "192.168.4.1", "192.168.4.1:80", "traveller", "TRAVELLER.LOCAL.", "traveller.local:80",
+                           "traveller.home.arpa", "traveller.lan", "traveller.home", "www.traveller", "" })
       check(ours(h, ap), h);
     T(ours("192.168.1.50", sta));
     T(!ours("192.168.4.1", sta));                          // the other mode's address
-    for (const char *h : { ":8080", "192.168.4.1:8080", "attacker.example", "nomad.attacker.example", "nomad.local.attacker.example",
+    // the names before the rename, and the product's own name: "travel" is an internet TLD, so
+    // www.travel and the like can belong to anyone (NomadBrand.h)
+    for (const char *h : { "nomad", "nomad.local", "nomad.lan", "www.nomad", "travel", "travel.local", "www.travel",
+                           "traveller.travel", "traveller.example" }) {
+      std::string what = std::string("refused: ") + h;
+      check(!ours(h, ap), what.c_str());
+    }
+    for (const char *h : { ":8080", "192.168.4.1:8080", "attacker.example", "traveller.attacker.example", "traveller.local.attacker.example",
                            "captive.apple.com", "connectivitycheck.gstatic.com", "[fe80::1]:80", "[fe80::1]", "0300.0250.4.1",
-                           "3232236545", "192.168.004.001", "256.1.1.1", "192.168.4", "192.168.4.1.", "nomad.local:", "nomad.local:80:80",
-                           "nomad..local", ".", ":80", "192.168.4.1:0080" }) {
+                           "3232236545", "192.168.004.001", "256.1.1.1", "192.168.4", "192.168.4.1.", "traveller.local:", "traveller.local:80:80",
+                           "traveller..local", ".", ":80", "192.168.4.1:0080" }) {
       std::string what = std::string("refused: ") + h;
       check(!ours(h, ap) || !strcmp(h, "192.168.4.1."), what.c_str());
     }
@@ -332,14 +339,14 @@ int main() {
     T(elsewhere("cross-site", nullptr, "192.168.4.1"));
     T(elsewhere("same-site", nullptr, "192.168.4.1"));
     T(elsewhere(nullptr, "null", "192.168.4.1"));          // a sandboxed frame or a file:// page
-    T(elsewhere(nullptr, "https://nomad.local", "nomad.local"));
+    T(elsewhere(nullptr, "https://traveller.local", "traveller.local"));
     T(elsewhere(nullptr, "http://attacker.example", "192.168.1.50"));
     T(elsewhere(nullptr, "http://192.168.4.1:8080", "192.168.4.1"));
     T(elsewhere(nullptr, "http://192.168.4.10", "192.168.4.1"));   // a prefix is not the same host
     T(!elsewhere(nullptr, nullptr, "192.168.4.1"));        // curl, TVs, old browsers
     T(!elsewhere("same-origin", "http://192.168.4.1", "192.168.4.1"));
-    T(!elsewhere(nullptr, "http://NOMAD.local", "nomad.local:80"));
-    T(!elsewhere("none", nullptr, "nomad.local"));         // a typed address
+    T(!elsewhere(nullptr, "http://TRAVELLER.local", "traveller.local:80"));
+    T(!elsewhere("none", nullptr, "traveller.local"));     // a typed address
     T(!elsewhere("Same-Origin", "http://192.168.4.1:80", "192.168.4.1"));
   }
   // --- SSDP: our network only, 12 at once, then 4 a second
@@ -366,9 +373,11 @@ int main() {
     T(!none.onOurNetwork(0x2004A8C0u));                    // no network yet: nothing answered
   }
   // --- DNS answers the same own names the Host check takes
-  T(nomadIsOwnName("nomad.home.arpa", 15));
-  T(nomadIsOwnName("Nomad.Local", 11));
-  T(!nomadIsOwnName("nomad.example", 13));
+  T(nomadIsOwnName("traveller.home.arpa", 19));
+  T(nomadIsOwnName("Traveller.Local", 15));
+  T(!nomadIsOwnName("traveller.example", 17));
+  T(!nomadIsOwnName("nomad.local", 11));                 // the old names are gone
+  T(!nomadIsOwnName("www.travel", 10));                  // a real internet name (.travel)
 
   // --- routes are matched the way the library matches them
   T(nomadRouteMatches("/delete", "/delete"));

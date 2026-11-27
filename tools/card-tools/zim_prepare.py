@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-zim_prepare: rewrite ZIM archives so Nomad serves them fast, to every phone at once.
+zim_prepare: rewrite ZIM archives so Travel serves them fast, to every phone at once.
 
 A ZIM keeps its text (pages, stylesheets, scripts) in compressed clusters of ~2 MB. To
-show one page Nomad has to unpack the cluster it sits in, as far as that page, and an
+show one page Travel has to unpack the cluster it sits in, as far as that page, and an
 S3 only has room for a couple of those at a time. This rewrites the archive with small
 clusters (128 KB), so a page costs a few dozen KB of unpacking and dozens of them fit in
 memory together. Phones that read archives themselves fetch less, too.
@@ -11,9 +11,9 @@ memory together. Phones that read archives themselves fetch less, too.
 Nothing else changes. Every entry keeps its address, title, type and bytes. Pictures,
 video and Kiwix's own title and full-text search entries are copied as they are, so the
 file is still a normal ZIM that Kiwix opens. Old archives (xz, the format before 2021)
-come out as zstd, which Nomad unpacks faster.
+come out as zstd, which Travel unpacks faster.
 
-Nomad's own search index points at clusters, so it is updated afterwards in place
+Travel's own search index points at clusters, so it is updated afterwards in place
 (update_index: only the moved numbers change, journaled so a stopped run is finished by
 the next one). A card without one gets the full build Add ZIM archives runs.
 
@@ -555,13 +555,13 @@ SKIP_STEP = 512          # zim_indexer.js's
 
 
 def update_index(card: Path, changed: dict | None = None, progress=print, words: bool = True) -> bool:
-    """Point Nomad's search index (Archive/.nomad-zim, built by zim_indexer.js) at the
+    """Point Travel's search index (Archive/.nomad-zim, built by zim_indexer.js) at the
     rewritten archives' new clusters, without rebuilding it: a full rebuild re-reads every
     archive on the card (hours on a big card), and only cluster and blob numbers moved.
 
     changed: {"/Archive/<old first part>": (mapping, [(new "/Archive/..." path, size), ...])}
     The work is journaled in remap-pending.json beside the index, step by step, so a run
-    that stops part way (or words=False: just what Nomad needs to open pages, the word
+    that stops part way (or words=False: just what Travel needs to open pages, the word
     shards left for later) is finished by the next one and nothing is moved twice.
     False when the index can't be updated this way (none yet, another format, an archive it
     doesn't list): build it from scratch then."""
@@ -758,7 +758,7 @@ def prepare_in_place(name: str, parts: list[Path], progress=print, level: int = 
     target, growth = choose_size(parts, level)
     if growth > SKIP and not force:
         raise Skipped("would grow about %+.0f%% (its pages repeat each other a lot, so it doesn't "
-                      "pack down well). Nomad still shows it, just slower when several phones "
+                      "pack down well). Travel still shows it, just slower when several phones "
                       "use it at once" % (100 * growth))
     progress("  should end up about %+.0f%% in size" % (100 * growth))
     res = rewrite(parts, tmp, split, progress, level, target)
@@ -783,10 +783,10 @@ def prepare_in_place(name: str, parts: list[Path], progress=print, level: int = 
 def run(dest: str | None = None, names: list[str] | None = None, everything: bool = False,
         assume_yes: bool = False, level: int = LEVEL, force: bool = False) -> int:
     nc.banner("Speed up archives")
-    print("Reworks archives so Nomad loads them faster for everyone at once. Pages, pictures")
+    print("Reworks archives so Travel loads them faster for everyone at once. Pages, pictures")
     print("and search stay exactly the same, they just take a little more space. Kiwix still")
     print("opens them. The search index gets updated at the end.")
-    print("Use a card reader for this. With Nomad plugged in as a USB drive it only goes about 1 MB/s.\n")
+    print("Use a card reader for this. With Travel plugged in as a USB drive it only goes about 1 MB/s.\n")
     card = nc.choose_card(dest, prompt="Which card?")
     if not card:
         print("Cancelled.")
@@ -881,12 +881,12 @@ def run(dest: str | None = None, names: list[str] | None = None, everything: boo
     print(nc.c("1", "\nDone: %d sped up%s%s." % (changed, ", %d left as they are" % skipped if skipped else "",
                                                 ", %d failed" % len(failures) if failures else "")))
     if changed:
-        print(nc.c("2", "  Eject the card safely, then put it back in Nomad."))
+        print(nc.c("2", "  Eject the card safely, then put it back in Travel."))
     return 1 if failures else 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Speed up ZIM archives so they load faster on Nomad. Same content, a little more space.")
+    ap = argparse.ArgumentParser(description="Speed up ZIM archives so they load faster on Travel. Same content, a little more space.")
     ap.add_argument("source", nargs="?", help="a .zim on your computer (use with -O). Leave it out to work on a card")
     ap.add_argument("-O", "--out-dir", help="where to put the sped up copy of `source`")
     ap.add_argument("-o", "--output", help="where the card is mounted (skips the card picker)")

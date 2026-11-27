@@ -1,11 +1,11 @@
 """
-Card discovery for Nomad Card Tools.
+Card discovery for Travel Card Tools.
 
-Finds plugged-in removable cards and flags which look like a Nomad card:
+Finds plugged-in removable cards and flags which look like a Travel card:
   Linux:   lsblk (removable/USB disks only, never the system disk), and
            udisksctl to mount a card that isn't mounted yet
   Windows: removable drive letters (plus any fixed drive that looks like a
-           Nomad card), already mounted by the OS
+           Travel card), already mounted by the OS
   macOS:   volumes under /Volumes
 
 list_cards() returns a list of dicts shaped for the picker:
@@ -51,6 +51,9 @@ def _free_size(mountpoint: Optional[str]):
 
 
 # Linux
+
+# Volume labels a card carries: format_card.py names cards "Travel"; older cards say "NOMAD".
+CARD_LABELS = ("TRAVEL", "NOMAD")
 
 _LSBLK_COLS = "NAME,PATH,SIZE,TYPE,MOUNTPOINT,LABEL,FSTYPE,RM,RO,MODEL,TRAN,UUID"
 
@@ -101,7 +104,7 @@ def _list_linux() -> List[dict]:
                 "model": model,
                 "mountpoint": mp,
                 "partition": child.get("path"),
-                "is_nomad": bool(mp and (child.get("label") == "NOMAD" or is_nomad_mount(mp))),
+                "is_nomad": bool(mp and ((child.get("label") or "").upper() in CARD_LABELS or is_nomad_mount(mp))),
                 "free": free,
                 "size": size if size is not None else int(child.get("size") or 0) or None,
             })
@@ -165,7 +168,7 @@ def _list_windows() -> List[dict]:
             cards.append({
                 "label": label, "model": "removable" if dtype == DRIVE_REMOVABLE else "drive",
                 "mountpoint": root, "partition": letter,
-                "is_nomad": bool(nomad or label.upper() == "NOMAD"),
+                "is_nomad": bool(nomad or label.upper() in CARD_LABELS),
                 "free": free, "size": size,
             })
     return cards
@@ -189,7 +192,7 @@ def _list_macos() -> List[dict]:
         cards.append({
             "label": entry.name, "model": "volume",
             "mountpoint": mp, "partition": None,
-            "is_nomad": bool(is_nomad_mount(mp) or entry.name.upper() == "NOMAD"),
+            "is_nomad": bool(is_nomad_mount(mp) or entry.name.upper() in CARD_LABELS),
             "free": free, "size": size,
         })
     return cards
@@ -198,7 +201,7 @@ def _list_macos() -> List[dict]:
 # public API
 
 def list_cards() -> List[dict]:
-    """Removable cards currently visible, likeliest Nomad card first."""
+    """Removable cards currently visible, likeliest Travel card first."""
     try:
         if sys.platform.startswith("linux"):
             cards = _list_linux()

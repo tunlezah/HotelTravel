@@ -30,7 +30,7 @@ extern lv_obj_t * ui____initial_actions0;
 // IMAGES AND IMAGE SETS
 LV_IMG_DECLARE(nomad_icon_card_35);    // nomad_status_icons.c (tools/screen/icongen.py)
 LV_IMG_DECLARE(nomad_icon_wifi_35);
-LV_IMG_DECLARE(ui_img_1859342711);    // assets/Logo (2).png
+LV_IMG_DECLARE(nomad_logo_main);    // the logo, brand/travel-mark-solid.svg (nomad_status_icons.c)
 
 // FONTS
 LV_FONT_DECLARE(ui_font_Font1);

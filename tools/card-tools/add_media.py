@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-add_media: copy any kind of media onto a Nomad card, and check what the device
+add_media: copy any kind of media onto a Travel card, and check what the device
 will show.
 
 Each page has a fixed list of extensions and a fixed depth it reads to.
@@ -118,7 +118,7 @@ def classify(bucket: mt.Bucket, name: str, depth: int) -> tuple[str, str]:
             return SHOWN, f"runs on the {core} core"
         if ext in mt.ROM_WRAPPERS:
             return SKIPPED, (f"a zip with no console in the name. Rename it to something "
-                             f"like {stem}.nes{ext} so Nomad knows what it's for")
+                             f"like {stem}.nes{ext} so Travel knows what it's for")
         return SKIPPED, "no emulator for this kind of file"
 
     if bucket.folder == "Cookbook" and ext in mt.RECIPE and not mt.is_recipe(stem):
@@ -249,7 +249,7 @@ def _check_maps(root: Path) -> list[tuple[str, str]]:
                     f"/Maps/{b}: a map area needs a manifest.json and its tiles or map files."))
     if regions > 64:
         out.append((nc.c("33", f"       {regions} map areas"),
-                    "Nomad only lists 64 map areas. The rest won't show."))
+                    "Travel only lists 64 map areas. The rest won't show."))
     return out
 
 
@@ -368,7 +368,7 @@ def run_check(dest: str | None = None) -> int:
     print()
     if stale:
         print(nc.c("1;33", f"  The media index is out of date, {why}."))
-        print(nc.c("2", "  Nothing new shows up on Nomad until it's rebuilt."))
+        print(nc.c("2", "  Nothing new shows up on Travel until it's rebuilt."))
         problems.append("Run 'Rebuild the media index' before you eject the card.")
     else:
         print(nc.c("32", "  The media index is up to date."))
@@ -378,7 +378,7 @@ def run_check(dest: str | None = None) -> int:
         for p in problems:
             print(f"  - {p}")
     else:
-        print(nc.c("32", "\nEverything looks good. Eject the card safely and put it back in Nomad."))
+        print(nc.c("32", "\nEverything looks good. Eject the card safely and put it back in Travel."))
     return 0
 
 
@@ -492,7 +492,7 @@ def run(dest: str | None = None, source: str | None = None,
         if len(skipped) > 6:
             print(nc.c("2", f"         ...and {len(skipped) - 6} more"))
     if not shown:
-        print(nc.c("1;31", "\n  None of this would show up on Nomad."))
+        print(nc.c("1;31", "\n  None of this would show up on Travel."))
         if not assume_yes and input("  Copy it anyway? [y/N] ").strip().lower() \
                 not in ("y", "yes"):
             print("Stopped, nothing was copied.")
@@ -579,7 +579,7 @@ def run(dest: str | None = None, source: str | None = None,
         pictures.make_gallery_previews(root)
 
     # 7. the index
-    print(nc.c("1;33", "\n  Nothing new shows up on Nomad until the media index "
+    print(nc.c("1;33", "\n  Nothing new shows up on Travel until the media index "
                        "is rebuilt."))
     if assume_yes or input("  Rebuild it now? [Y/n] ").strip().lower() in ("", "y", "yes"):
         build_index.run(dest=dest)
@@ -591,13 +591,13 @@ def run(dest: str | None = None, source: str | None = None,
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Copy media onto a Nomad card, in the folders Nomad expects.")
+        description="Copy media onto a Travel card, in the folders Travel expects.")
     ap.add_argument("source", nargs="?", help="a file, or a folder of files")
     ap.add_argument("--to", help="card folder to copy into, like Movies, Shows or Games")
     ap.add_argument("-o", "--output", help="where the card is mounted (skips the card picker)")
     ap.add_argument("-y", "--yes", action="store_true", help="don't ask before copying")
     ap.add_argument("--check", action="store_true",
-                    help="list what Nomad will show from the card, without changing anything")
+                    help="list what Travel will show from the card, without changing anything")
     ap.add_argument("--rules", action="store_true",
                     help="show every folder's file types and layout, then stop")
     args = ap.parse_args()

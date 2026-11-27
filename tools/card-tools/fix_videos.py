@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-fix_videos: find the videos that will play badly on Nomad and fix them.
+fix_videos: find the videos that will play badly on Travel and fix them.
 
-The same checks as Check videos in Nomad's admin panel, run on your computer, plus
+The same checks as Check videos in Travel's admin panel, run on your computer, plus
 the fixes. Cheapest first:
 
     Fast start     the film's index made smaller and put first, so it starts
                    sooner (a 92 min film: 10.4 s to 6.5 s). A copy: the picture
                    and sound are the same bytes, and it plays everywhere it did.
     To MP4         MKV or AVI whose video is already H.264, copied into an MP4.
-                   Text subtitles are saved beside it as .srt, which Nomad reads.
+                   Text subtitles are saved beside it as .srt, which Travel reads.
     Audio to AAC   Dolby, DTS and other sound browsers can't play. Video copied.
     Convert        video no browser plays (old DivX/Xvid, 10-bit, MPEG-2 ...),
-                   re-encoded with Nomad's 720p settings. Slow.
+                   re-encoded with Travel's 720p settings. Slow.
     Optional       HEVC, AV1, 4K and over 2.5 Mbps. They play on some devices,
                    so these are only converted if you ask.
 
@@ -547,12 +547,12 @@ def run(dest: str | None = None, check_only: bool = False, include_optional: boo
     print(nc.c("1", f"\nFixed {done}, skipped {failed}, in {took}."))
     if done and nc.looks_like_nomad(root):
         print("Sizes and names changed, so run 'Rebuild the media index' next.")
-        print("Then press Check videos in the admin panel on Nomad to clear the warnings.")
+        print("Then press Check videos in the admin panel on Travel to clear the warnings.")
     return 1 if failed else 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Find and fix videos that won't play or are slow to start on Nomad.")
+    ap = argparse.ArgumentParser(description="Find and fix videos that won't play or are slow to start on Travel.")
     ap.add_argument("card", nargs="?", help="where the card is mounted, or any folder (skips the card picker)")
     ap.add_argument("--check", action="store_true", help="just list what's wrong, don't change anything")
     ap.add_argument("--optional", action="store_true",

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 160" width="120" height="160">
+  <title>Travel</title>
+  <!-- The Travel mark: a carry-on with a play button. One colour (#0878f9, the interface's
+       default primary), 3:4 like the mark it replaces, so it drops into the same slots. -->
+  <g fill="#0878f9"><path fill-rule="evenodd" d="M44 6 h32 a8 8 0 0 1 8 8 v26 h-10 v-24 h-28 v24 h-10 v-26 a8 8 0 0 1 8 -8 z M30 40 h60 a18 18 0 0 1 18 18 v68 a18 18 0 0 1 -18 18 h-60 a18 18 0 0 1 -18 -18 v-68 a18 18 0 0 1 18 -18 z M50 71.5 c0 -4.8 5.2 -7.8 9.4 -5.4 l26.6 15.4 c4.2 2.4 4.2 8.4 0 10.8 l-26.6 15.4 c-4.2 2.4 -9.4 -0.6 -9.4 -5.4 z"/><circle cx="36" cy="150" r="7"/><circle cx="84" cy="150" r="7"/></g>
+</svg>

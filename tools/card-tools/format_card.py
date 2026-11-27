@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-format_card: erase a card and set it up as an exFAT Nomad card (Linux).
+format_card: erase a card and set it up as an exFAT Travel card (Linux).
 
 exFAT has no 4GB per-file limit and copes with the huge number of small
 files a map region holds. Clusters are 4KB so those little files don't
@@ -27,7 +27,7 @@ from pathlib import Path
 
 import nomad_common as nc
 
-LABEL = "NOMAD"
+LABEL = "Travel"        # the name Explorer and Finder show for the card (exFAT keeps the case)
 SIZE_CAP_GB = 2048      # refuse anything bigger, it isn't a card
 BIG_CARD_BYTES = 540_000_000_000   # above this, 8K clusters
 
@@ -243,7 +243,7 @@ def run(dest: str | None = None, device: str | None = None,
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Wipe a card and set it up as an exFAT Nomad card. Linux only, and it erases everything on the card!")
+    ap = argparse.ArgumentParser(description="Wipe a card and set it up as an exFAT Travel card. Linux only, and it erases everything on the card!")
     ap.add_argument("--device", help="the whole disk to format, like /dev/sdb (skips the picker)")
     ap.add_argument("-y", "--yes", action="store_true", help="skip typing the disk to confirm (be careful)")
     args = ap.parse_args()

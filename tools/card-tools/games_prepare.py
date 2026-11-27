@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-games_prepare: keep the games on a card gzipped, so they start sooner on Nomad.
+games_prepare: keep the games on a card gzipped, so they start sooner on Travel.
 
 A game's first start downloads the whole ROM to the phone (later starts use the copy
-the browser kept). Over Nomad's WiFi that is about 0.5 MB/s, so a 16 MB Game Boy
+the browser kept). Over Travel's WiFi that is about 0.5 MB/s, so a 16 MB Game Boy
 Advance game took 34 s before it ran. Gzipped it is 7 MB, about 14 s.
 
 Each ROM in /Games becomes Game.gba.gz and the original goes. The Games page still
-lists Game.gba and asks for it by that name. Nomad sends the gzipped copy and the
+lists Game.gba and asks for it by that name. Travel sends the gzipped copy and the
 browser unpacks it, so the game, its cover and the saves on people's phones are the
 same as before. A ROM that saves less than 10 % is left as it is (and remembered, so
 it isn't tried again).
 
-Needs Nomad firmware 4.8 or newer, which sends the gzipped copies. On an older
-Nomad these games won't start, and --undo puts every ROM back as it was.
+Needs firmware 4.8 or newer, which sends the gzipped copies. On an older
+Travel these games won't start, and --undo puts every ROM back as it was.
 
     ./games_prepare.py                          # pick a card, see the list, confirm
     ./games_prepare.py /media/me/NOMAD --check  # just the list
@@ -157,7 +157,7 @@ def run(dest: str | None = None, assume_yes: bool = False, check: bool = False, 
         if not todo:
             print("  Nothing to do.")
         return 0
-    print(nc.c("1;33", "\n  This needs Nomad firmware from 2026-10-28 or newer. On older firmware"))
+    print(nc.c("1;33", "\n  This needs firmware from 2026-10-28 or newer. On older firmware"))
     print(nc.c("1;33", "  the games won't start until you run this again with --undo."))
     if not assume_yes and input("  Go ahead? [Y/n] ").strip().lower() not in ("", "y", "yes"):
         print("Cancelled.")
@@ -200,12 +200,12 @@ def run(dest: str | None = None, assume_yes: bool = False, check: bool = False, 
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Compress the games on a Nomad card so they start about twice as fast. Saves are kept.")
+    ap = argparse.ArgumentParser(description="Compress the games on a Travel card so they start about twice as fast. Saves are kept.")
     ap.add_argument("card", nargs="?", help="where the card is mounted (skips the card picker)")
     ap.add_argument("-o", "--output", help="same as giving the card on its own")
     ap.add_argument("-y", "--yes", action="store_true", help="don't ask, just go")
     ap.add_argument("--check", action="store_true", help="show what it would do, don't change anything")
-    ap.add_argument("--undo", action="store_true", help="put every game back as it was (for older Nomad firmware)")
+    ap.add_argument("--undo", action="store_true", help="put every game back as it was (for older firmware)")
     args = ap.parse_args()
     return run(dest=args.card or args.output, assume_yes=args.yes, check=args.check, undo=args.undo)
 
