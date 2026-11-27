@@ -7096,7 +7096,7 @@ Serial.println("SD Card initialized successfully!");
     dlnaRegisterRoutes(server);
 
     // Set LED mode: solid (0), rainbow (1), etc.
-    server.on("/led/onoff", HTTP_POST, [](AsyncWebServerRequest *request){},
+    server.on("/led/onoff", HTTP_POST, [](AsyncWebServerRequest *request) { nomadAnswerUnanswered(request, "Missing JSON body"); },
       NULL,
       [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
         if (!checkAdminAuth(request)) { request->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
@@ -7120,7 +7120,7 @@ Serial.println("SD Card initialized successfully!");
     });
 
     // /led/color - Set solid color from JSON { color: "#rrggbb" }
-    server.on("/led/color", HTTP_POST, [](AsyncWebServerRequest *request){},
+    server.on("/led/color", HTTP_POST, [](AsyncWebServerRequest *request) { nomadAnswerUnanswered(request, "Missing JSON body"); },
       NULL,
       [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
         if (!checkAdminAuth(request)) { request->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
@@ -7267,9 +7267,11 @@ Serial.println("SD Card initialized successfully!");
     server.on("/api/maps-list", HTTP_GET, handleMapsList);
 
     // Multiplayer (HTTP polling, see the MpRoom store + handlers above for the design notes).
-    server.on("/api/mp/create", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, handleMpCreate);
-    server.on("/api/mp/join", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, handleMpJoin);
-    server.on("/api/mp/move", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, handleMpMove);
+    // each body handler answers; a POST without a JSON body is answered here (NomadGuardWeb.h)
+    auto mpNoBody = [](AsyncWebServerRequest *request) { nomadAnswerUnanswered(request, "Missing JSON body"); };
+    server.on("/api/mp/create", HTTP_POST, mpNoBody, NULL, handleMpCreate);
+    server.on("/api/mp/join", HTTP_POST, mpNoBody, NULL, handleMpJoin);
+    server.on("/api/mp/move", HTTP_POST, mpNoBody, NULL, handleMpMove);
     server.on("/api/mp/state", HTTP_GET, handleMpState);
    // Serve /assets/* with correct MIME types & headers
     server.on("/assets/*", HTTP_GET, [](AsyncWebServerRequest *request){
@@ -7495,8 +7497,9 @@ server.on("/upload-cancel", HTTP_POST, [](AsyncWebServerRequest *request) {
 
 server.on(
   "/upload", HTTP_POST,
-  // the answer is sent from the last chunk, or from whichever chunk refused the upload
-  [](AsyncWebServerRequest *request) {},
+  // the answer is sent from the last chunk, or from whichever chunk refused the upload; a body
+  // with no file part, or one that ends before its file does, is answered here
+  [](AsyncWebServerRequest *request) { nomadAnswerUnanswered(request, "Missing or incomplete file"); },
   [](AsyncWebServerRequest *request, const String &filename, size_t index,
      uint8_t *data, size_t len, bool final) {
     auto it = g_uploads.find(request);

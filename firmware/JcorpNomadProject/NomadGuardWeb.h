@@ -55,6 +55,15 @@ static inline void nomadGuardSend(AsyncWebServerRequest *r, int code, const char
   r->send(res);
 }
 
+// The request handler of a route whose body or upload handler sends the answer. It runs once
+// the whole body is in, so if nothing has answered by then (no body, a form where JSON was
+// expected, an upload with no file part or no end) it answers 400 here. Without it the carried
+// library falls back to "501 Handler did not handle the request" as plain text (and a library
+// without that fallback would never answer: the phone waits, holding a connection).
+static inline void nomadAnswerUnanswered(AsyncWebServerRequest *r, const char *msg) {
+  if (!r->getResponse()) nomadGuardSend(r, 400, msg);
+}
+
 // Every parameter name a handler in any firmware line opens a path from.
 static const char *const kNomadPathParams[] = {
   "path", "dir", "file", "filename", "oldname", "newname", "dirname",
