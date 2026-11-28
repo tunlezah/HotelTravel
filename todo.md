@@ -35,9 +35,11 @@ No `v*` tag or release exists yet. The full process is in
       could commit the channel. See [todo-plan.md](todo-plan.md).
 - [ ] **Make the repository public.** It's private on GitHub Free, where Pages, tag rulesets and
       environment branch rules aren't available: Settings → General → Danger zone → Change visibility.
-- [ ] Make the signing keys: a primary and an offline backup (`python3 -I tools/nomadfw.py keygen`),
+- [x] Make the signing keys: a primary and an offline backup (`python3 -I tools/nomadfw.py keygen`),
       then write `NomadReleaseKeys.h` with `nomadfw.py header --format fw-release` and commit it.
       Steps: [docs/building-and-verifying.md, "With your own signing key"](docs/building-and-verifying.md#with-your-own-signing-key).
+      Done on 2026-11-28: `tunlezah-2026a` (primary, id `48d81a27654d0d3d`) and `tunlezah-2026b`
+      (offline backup, id `1fdeadf36fe0dab5`). These ids go in the README at the release.
 - [ ] Repository settings: Actions enabled; Pages → Source: GitHub Actions, Enforce HTTPS;
       immutable releases; a ruleset protecting `v*` tags.
 - [ ] Tag `v5.0.1` (the version in `NomadUpdateConfig.h`). CI builds both boards, checks
