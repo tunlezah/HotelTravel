@@ -10,7 +10,7 @@ Pack it with your charger, and your own films, shows, music and books play on th
 <p align="center">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0" />
   <img src="https://img.shields.io/badge/platform-ESP32--S3-orange" alt="Platform: ESP32-S3" />
-  <img src="https://img.shields.io/badge/status-pre--release-yellow" alt="Status: pre-release" />
+  <a href="https://github.com/tunlezah/travel/releases/latest"><img src="https://img.shields.io/github/v/release/tunlezah/travel?label=release" alt="Latest release" /></a>
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@ Travel is an open-source offline media server the size of a USB stick. It runs e
 
 The firmware, the web interface and the card tools are all open source and in this repository, and the case can be 3D printed.
 
-**Status: pre-release.** Travel hasn't published a release yet, so for now you build the firmware yourself ([the guide](docs/INSTALL.md)), and updates go over USB. The first release brings a browser flasher and signed updates from the admin panel. Play on TV is built and tested on a PC but hasn't been tried on a real Chromecast yet. What's left is in [todo.md](todo.md).
+**Status:** Travel's first releases are out ([Releases](https://github.com/tunlezah/travel/releases)). Flash one from your browser on the [flash page](https://tunlezah.github.io/travel/flash/), or build it yourself ([the guide](docs/INSTALL.md)). After that, signed firmware and interface updates come from the admin panel. A release goes to the **experimental** update channel first, and to **stable**, the one new units follow, once it has been tried on real hardware. Play on TV is built and tested on a PC but hasn't been tried on a real Chromecast yet. What's left is in [todo.md](todo.md).
 
 ---
 
@@ -48,7 +48,7 @@ The firmware, the web interface and the card tools are all open source and in th
 - **Untrusted documents are kept in their place:** the PDF and e-book readers don't run a document's scripts, HTML and SVG files from the card's folders are sandboxed, and no page on Travel can read the admin's sign-in.
 - **ZIM archives are sandboxed and checked:** an archive's pages run in a sandbox where they can't reach Travel's admin, and a damaged or malicious archive shows a "could not be read" note instead of crashing Travel.
 - **Card tools you can trust:** the tools install only hash-pinned Python libraries and translation models, and a map pack list can only write map data into `/Maps`.
-- **Updates from this repository only:** firmware and interface updates are accepted only when signed with this fork's own keys, and the build is reproducible byte for byte ([building-and-verifying.md](docs/building-and-verifying.md)). This is ready in the code; it starts working with the first release ([todo.md](todo.md)).
+- **Updates from this repository only:** firmware and interface updates are accepted only when signed with this fork's own keys, and the build is reproducible byte for byte ([building-and-verifying.md](docs/building-and-verifying.md)).
 
 The reasoning, the threat each fix answers and its tests are in [docs/security-fixes](docs/security-fixes/README.md).
 
@@ -93,8 +93,8 @@ The reasoning, the threat each fix answers and its tests are in [docs/security-f
 - **Themes:** six palettes, 28 older themes, or your own colours, from the Appearance panel. The admin can save one look as everyone's default.
 - **File Browser:** upload, rename, delete, download, and inline file editing (easiest on a computer).
 - **USB mode:** shows the card to the computer Travel is plugged into, so you can copy files without taking the card out.
-- **Firmware updates:** from the admin panel with a signed build, no PC needed, rolling back on its own if the new one fails. Over USB until the first release ([todo.md](todo.md)).
-- **Interface updates:** admin panel, Overview, Interface update, Check for updates (in WiFi Mode). Travel installs only interface builds signed by this project's key, and takes each file only if it matches the signed list. Available from the first release ([todo.md](todo.md)).
+- **Firmware updates:** from the admin panel with a signed build, no PC needed, rolling back on its own if the new one fails. **Check for updates** downloads the latest on the unit's channel (in WiFi Mode, on a network with internet); **Upload a file** takes a `.nomadfw` from the [Releases](https://github.com/tunlezah/travel/releases) page, offline.
+- **Interface updates:** admin panel, Overview, Interface update, Check for updates (in WiFi Mode). Travel installs only interface builds signed by this project's key, and takes each file only if it matches the signed list.
 - **Mobile-friendly:** built for phones first, and works on older iPhones.
 
 **Reliability**
@@ -132,19 +132,24 @@ You also need:
 
 ## Getting the firmware
 
-**Build it yourself.** Until Travel's first release, this is the way. The [compiling and installing guide](docs/INSTALL.md) covers Linux, Windows (WSL2), macOS (Docker) and the Arduino IDE, then flashing, the card and the first start.
+**Build it yourself.** The [compiling and installing guide](docs/INSTALL.md) covers Linux, Windows (WSL2), macOS (Docker) and the Arduino IDE, then flashing, the card and the first start.
 
-**Flash it from your browser** (from the first release). Travel's flash page, **[tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/)**, goes live with the first release. It needs Chrome or Edge on a computer, or Chrome on Android, and writes Travel's firmware for either board in under a minute. It can't format a card (a web page has no access to drives), but you usually don't need to: exFAT, FAT32 and FAT16 cards all mount as they come.
+**Flash it from your browser.** Travel's flash page, **[tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/)**, offers the current release on each update channel. It needs Chrome or Edge on a computer, or Chrome on Android, and writes Travel's firmware for either board in under a minute. It can't format a card (a web page has no access to drives), but you usually don't need to: exFAT, FAT32 and FAT16 cards all mount as they come.
 
 ## Moving a unit to Travel's updates
 
 A unit running firmware from anywhere else only accepts updates signed by that firmware's keys, and nothing over the air can change that, so moving it to Travel's updates takes one flash over USB. After that, firmware and interface updates come from this repository in the admin panel.
 
-1. Flash Travel over USB, from the flash page (once it's live) or your own build ([guide, section 7](docs/INSTALL.md#7-flash-the-firmware-onto-the-board)). The admin panel's "Flash mode" button puts the board into download mode.
+1. Flash Travel over USB, from the flash page or your own build ([guide, section 7](docs/INSTALL.md#7-flash-the-firmware-onto-the-board)). The admin panel's "Flash mode" button puts the board into download mode.
 2. Keep the settings: on the flash page leave **"Erase device"** unticked; with your own build, use the normal (not the fresh-install) flash. That keeps the unit's own settings and the card as they are. A card still on an older default hotspot name becomes "Travel"; any other name is kept.
-3. Check: admin panel, Firmware says "Updates from tunlezah/travel on GitHub. Accepts firmware signed with ..." and a key id. Compare that id with the one on the flash page and in this repository's release notes.
+3. Check: admin panel, Firmware says "Updates from tunlezah/travel on GitHub. Accepts firmware signed with ..." and a key id. Compare the ids with these, which the [update site's front page](https://tunlezah.github.io/travel/) lists too:
 
-The key ids will be listed here once the keys are made ([todo.md](todo.md)).
+| Key | Id | SHA-256 of the public key |
+|---|---|---|
+| `tunlezah-2026a` (signs releases) | `48d81a27654d0d3d` | `48d81a27654d0d3d04e40153dace44f3a05ab48ad3ae83b847a09fcbca16dd0e` |
+| `tunlezah-2026b` (offline backup) | `1fdeadf36fe0dab5` | `1fdeadf36fe0dab518de2804f52f71b57a200b1912375d537a193eef55a22ceb` |
+
+Any other id means the firmware isn't this project's.
 
 ## Software Requirements
 
@@ -168,7 +173,7 @@ The Arduino IDE also works (esp32 board package 3.3.3 and the library versions a
 
 The short version. Every step is explained in detail, with troubleshooting, in the **[compiling and installing guide](docs/INSTALL.md)**.
 
-1. Build the firmware with `tools/build.sh` or the Arduino IDE and flash it over USB (see the [guide](docs/INSTALL.md)), or, from the first release, use the browser flasher.
+1. Flash a release from the [flash page](https://tunlezah.github.io/travel/flash/) (Chrome or Edge), or build the firmware with `tools/build.sh` or the Arduino IDE and flash it over USB (see the [guide](docs/INSTALL.md)).
 2. Copy everything inside `/SD_Card_Template/` to the root of the card. Any exFAT or FAT32 card works as-is; you only need to format if the card is brand new or broken.
 3. Place media in `/Movies`, `/Shows`, `/Books`, `/Music`, `/Gallery`, `/Files`, `/Games`, `/Cookbook`, `/Workshop`. (ZIMs, Maps and Translate packs get prepared with Travel Card Tools, see below.)
 4. Insert the SD card and plug Travel into a USB port.
@@ -305,7 +310,7 @@ A copy comes on every card as `Travel-Card-Tools.zip`, so you always have one wi
 
 ## Roadmap
 
-What Travel still needs, including everything above that's marked as coming with the first release, is in [todo.md](todo.md).
+What Travel still needs is in [todo.md](todo.md).
 
 ---
 

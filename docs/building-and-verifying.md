@@ -64,7 +64,7 @@ This build refuses every uploaded or downloaded firmware file at once, before wr
 
 ## With your own signing key
 
-A unit only takes over-the-air firmware signed by a key compiled into it (`NomadReleaseKeys.h`). Until the owner of this fork generates keys, that file is a placeholder with no keys, so every OTA file is refused and USB is the only way to update. To use your own key:
+A unit only takes over-the-air firmware signed by a key compiled into it (`NomadReleaseKeys.h`). This fork's releases are signed with `tunlezah-2026a` (its offline backup is `tunlezah-2026b`), so a build from this repository takes only this fork's updates. To sign updates for builds of your own, use your own key:
 
 ```bash
 pip install --require-hashes -r tools/requirements-release.txt

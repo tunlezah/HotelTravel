@@ -41,7 +41,7 @@ Travel and a microSD card with Travel's web interface on it.
 
 | You want to... | Use | Needs | Section |
 |---|---|---|---|
-| Get a working unit without compiling anything (from this fork's first release) | **Route A**: the browser flasher | Chrome or Edge on a computer, or Chrome on Android | [3](#3-route-a-flash-a-prebuilt-firmware-from-your-browser-no-compiling) |
+| Get a working unit without compiling anything | **Route A**: the browser flasher | Chrome or Edge on a computer, or Chrome on Android | [3](#3-route-a-flash-a-prebuilt-firmware-from-your-browser-no-compiling) |
 | Compile this fork's firmware yourself (recommended for building) | **Route B**: `tools/build.sh` | Linux x86-64, or Windows with WSL2, or macOS with Docker. About 7 GB of free disk space. | [5](#5-route-b-compile-with-toolsbuildsh-recommended) |
 | Compile in a graphical editor you already know | **Route C**: Arduino IDE 2 | Windows, macOS or Linux | [6](#6-route-c-compile-with-the-arduino-ide) |
 
@@ -49,12 +49,11 @@ Then, whatever the route: [flash it](#7-flash-the-firmware-onto-the-board) (Rout
 for you), [prepare the card](#8-prepare-the-microsd-card) and do the
 [first start](#9-first-start).
 
-> **Prebuilt firmware comes with the first release.** This fork's browser flasher,
-> [tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/), goes live with the
-> fork's first release ([Releases](https://github.com/tunlezah/travel/releases); what's left is in
-> [todo.md](../todo.md)). Until then, compiling (Route B or C) is the way to get this fork's
-> firmware. A unit running firmware from anywhere else moves to this fork's updates with one USB
-> flash ([README: Moving a unit to Travel's updates](../README.md#moving-a-unit-to-travels-updates)).
+> **Prebuilt firmware:** the browser flasher,
+> [tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/), offers the current
+> release on each update channel, and [Releases](https://github.com/tunlezah/travel/releases) has every release's files.
+> A unit running firmware from anywhere else moves to this fork's updates with one USB flash
+> ([README: Moving a unit to Travel's updates](../README.md#moving-a-unit-to-travels-updates)).
 
 **Route B or Route C?** Both compile the same source with the same versions. Route B downloads
 and checks the exact toolchain for you, builds both board variants, and produces every file you
@@ -93,8 +92,6 @@ build and it lights up. Travel's over-the-air updater refuses a file built for t
 ---
 
 ## 3. Route A: flash a prebuilt firmware from your browser (no compiling)
-
-This works from this fork's first release ([section 1](#1-pick-your-route)).
 
 1. Use **Chrome or Edge on a computer**, or **Chrome on Android**. Firefox and Safari can't do
    this, because they don't support Web Serial.
@@ -779,10 +776,13 @@ into download mode without unplugging.
 After updating to firmware with the new sign-in, sign in to the admin panel again.
 
 **Over the air (admin panel → Firmware).** Travel installs only firmware **signed** with a key
-compiled into it (`firmware/JcorpNomadProject/NomadReleaseKeys.h`). That file is a placeholder
-with no keys until this fork's owner makes them, so for now every over-the-air file is refused
-and USB is the way to update. If you want over-the-air updates for builds of your own, make
-your own keys:
+compiled into it (`firmware/JcorpNomadProject/NomadReleaseKeys.h`: this fork's `tunlezah-2026a`,
+and its offline backup `tunlezah-2026b`; the ids are in the
+[README](../README.md#moving-a-unit-to-travels-updates)). **Check for updates** downloads the
+latest release on the unit's channel (stable, or experimental for releases not yet tried on
+hardware); it needs WiFi Mode on a network with internet. **Upload a file** takes a `.nomadfw`
+from the [Releases](https://github.com/tunlezah/travel/releases) page, offline. If you want
+over-the-air updates for builds of your own, make your own keys:
 [building-and-verifying.md: With your own signing key](building-and-verifying.md#with-your-own-signing-key).
 
 ### 10.2 The web interface on the card
@@ -801,7 +801,7 @@ Leave out `.system-ui.json` (copying it resets the admin's page and upload choic
 folders (`Movies/`, `Shows/`, ...), so your own files and the placeholders you deleted stay as
 they are.
 
-**From the admin panel** (once this fork publishes signed interface releases): admin panel →
+**From the admin panel:** admin panel →
 **Overview** → **Interface update** → **Check for updates**, in WiFi Mode. Travel checks the
 signed list, then installs each file only if it matches.
 

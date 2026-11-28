@@ -11,16 +11,9 @@ Sections are in rough priority order. Each item names the files involved.
 
 ## 1. The first release
 
-**Why it matters:** until this is done, several things the README describes don't work:
-
-- over-the-air firmware updates are refused, because `firmware/JcorpNomadProject/NomadReleaseKeys.h`
-  is a placeholder with no keys (`NOMAD_FW_KEY_COUNT 0`)
-- interface updates from the admin panel have nothing to install
-- the browser flash page, [tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/), isn't live
-- the README's "Moving a unit to Travel's updates" has no key ids to compare against
-- the README's status badge says pre-release
-
-No `v*` tag or release exists yet. The full process is in
+**Status (2026-11-28):** Travel 1.0.0 and 1.0.1 are published, both on the **experimental**
+channel, and the update site and flash page are live. What's left is trying a release on real
+hardware and then pointing **stable**, the channel new units follow, at it. The full process is in
 [docs/security-fixes/U-update-hosting-on-your-repo.md](docs/security-fixes/U-update-hosting-on-your-repo.md)
 §4.9, and the owner steps in [docs/security-fixes/README.md](docs/security-fixes/README.md).
 
@@ -33,27 +26,35 @@ No `v*` tag or release exists yet. The full process is in
       placeholder-password check (the build stamp now says `appw=board`, and `--release` needs it);
       the draft release was titled "Nomad"; `publish.sh --channel` published before checking git
       could commit the channel. See [todo-plan.md](todo-plan.md).
-- [ ] **Make the repository public.** It's private on GitHub Free, where Pages, tag rulesets and
-      environment branch rules aren't available: Settings → General → Danger zone → Change visibility.
+- [x] **Make the repository public.** Done on 2026-11-28 (Pages, tag rulesets and environment
+      branch rules need it on GitHub Free).
 - [x] Make the signing keys: a primary and an offline backup (`python3 -I tools/nomadfw.py keygen`),
       then write `NomadReleaseKeys.h` with `nomadfw.py header --format fw-release` and commit it.
       Steps: [docs/building-and-verifying.md, "With your own signing key"](docs/building-and-verifying.md#with-your-own-signing-key).
       Done on 2026-11-28: `tunlezah-2026a` (primary, id `48d81a27654d0d3d`) and `tunlezah-2026b`
-      (offline backup, id `1fdeadf36fe0dab5`). These ids go in the README at the release.
-- [ ] Repository settings: Actions enabled; Pages → Source: GitHub Actions, Enforce HTTPS;
-      immutable releases; a ruleset protecting `v*` tags.
-- [ ] Tag `v1.0.0` (the version in `NomadUpdateConfig.h`: Travel's first release, renumbered from
-      5.0.1 on 2026-11-28). CI builds both boards, checks
-      reproducibility and makes a **draft** release.
-- [ ] Run `tools/release/publish.sh v1.0.0` on your own machine. It rebuilds, signs and publishes
-      the release. Then set the channel in `release/channels.json` so
-      `.github/workflows/publish-channels.yml` deploys the update site and flash page.
+      (offline backup, id `1fdeadf36fe0dab5`), listed in the README.
+- [x] Repository settings: Actions enabled; Pages → Source: GitHub Actions (HTTPS is automatic);
+      immutable releases.
+- [ ] Optional: a tag ruleset for `v*` (restrict creating, moving and deleting release tags to
+      the admin). Immutable releases already lock a published release's tag.
+- [x] Tag `v1.0.0` (Travel's first release, renumbered from 5.0.1 on 2026-11-28). CI builds both
+      boards, checks reproducibility and makes a **draft** release. Then `v1.0.1`, with the QR code
+      clear of the first-run strip (found on the first real unit).
+- [x] Run `tools/release/publish.sh <tag> --channel experimental` on your own machine: it signs and
+      publishes the release and moves the channel, and `.github/workflows/publish-channels.yml`
+      deploys the update site and flash page. Done for v1.0.0 and v1.0.1 (with `--rebuild none`:
+      CI's reproduce job rebuilt them identically).
+- [ ] Try v1.0.1 on a real unit (flash page, first run, admin panel's Firmware shows key id
+      `48d81a27654d0d3d`), then point **stable** at it:
+      `python3 -I tools/release/assemble_site.py set-channel release/channels.json stable v1.0.1`,
+      commit and push to main.
+- [ ] Add the key ids to the release pages' notes (the admin panel says to compare them with
+      the release page): `gh release edit <tag> --notes-file …`, and have CI's draft-release job
+      write them.
 - [ ] Test the flash page in a real browser with a real board (noted in docs/security-fixes/README.md
       under "Found while implementing phases 3–4").
-- [ ] Update the README: the key ids in "Moving a unit to Travel's updates", the status badge,
-      and the "from the first release" notes in the intro, "What this fork changes", Features,
-      "Getting the firmware" and Quick Start step 1. Update [docs/INSTALL.md](docs/INSTALL.md)
-      sections 1, 3 and 10.1 the same way.
+- [x] Update the README (key ids, status badge, the "from the first release" notes) and
+      [docs/INSTALL.md](docs/INSTALL.md) sections 1, 3, 10.1 and 10.2 for the release (2026-11-28).
 - [ ] USB-flash each existing unit once, so it takes Travel's signed updates.
 
 ## 2. Play on TV on real hardware
