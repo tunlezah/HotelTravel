@@ -31,39 +31,36 @@ and in full in
       placeholder-password check (the build stamp now says `appw=board`, and `--release` needs it);
       the draft release was titled "Nomad"; `publish.sh --channel` published before checking git
       could commit the channel. See [todo-plan.md](todo-plan.md).
-- [x] **Make the repository public.** Done by 2026-11-28 (Pages needs it on GitHub Free).
+- [x] **Make the repository public.** Done on 2026-11-28 (Pages, tag rulesets and environment
+      branch rules need it on GitHub Free).
 - [x] Make the signing keys: a primary and an offline backup (`python3 -I tools/nomadfw.py keygen`),
       then write `NomadReleaseKeys.h` with `nomadfw.py header --format fw-release` and commit it.
       Steps: [docs/building-and-verifying.md, "With your own signing key"](docs/building-and-verifying.md#with-your-own-signing-key).
       Done on 2026-11-28: `tunlezah-2026a` (primary, id `48d81a27654d0d3d`) and `tunlezah-2026b`
-      (offline backup, id `1fdeadf36fe0dab5`). The README lists them.
-- [ ] **Repository settings: turn on the tag ruleset.** Actions run, Pages deploys from Actions
-      (`publish-channels.yml`), and the releases are immutable. A `v*` tag ruleset exists, but on
-      2026-11-28 its enforcement was **disabled**, so it protects nothing: Settings → Rules →
-      Rulesets → `v*` → Enforcement status: Active (restrict creations, updates and deletions;
-      block force pushes; Repository admin may bypass). Also check Settings → Environments →
-      `github-pages` → Deployment branches: `main` only.
-- [x] Tag `v1.0.0` (Travel's first release, renumbered from 5.0.1). Done on 2026-11-28, once
-      `tools/build/test-plan.sh` passed on a tag build (dc8d985). The release tests then turned
-      main red, because they assumed nothing had been released; fixed in 9132f2f.
-- [x] Run `tools/release/publish.sh` and set the channel. Done on 2026-11-28: v1.0.0, then
-      **v1.0.1** (the first real unit's fix: the first-run join strip covered the QR code), both
-      on experimental. `publish-channels.yml` deployed the site and flash page.
-- [x] Update the README and docs/INSTALL.md for the release: the key ids, the badge, the browser
-      flasher, the Releases page, updating and the update channel (2026-11-28).
-- [ ] **Put a release on stable.** Once 1.0.1 (or a later one) has been tested on both boards:
+      (offline backup, id `1fdeadf36fe0dab5`), listed in the README.
+- [x] Repository settings: Actions enabled; Pages → Source: GitHub Actions (HTTPS is automatic);
+      immutable releases.
+- [ ] Optional: a tag ruleset for `v*` (restrict creating, moving and deleting release tags to
+      the admin). Immutable releases already lock a published release's tag.
+- [x] Tag `v1.0.0` (Travel's first release, renumbered from 5.0.1 on 2026-11-28). CI builds both
+      boards, checks reproducibility and makes a **draft** release. Then `v1.0.1`, with the QR code
+      clear of the first-run strip (found on the first real unit).
+- [x] Run `tools/release/publish.sh <tag> --channel experimental` on your own machine: it signs and
+      publishes the release and moves the channel, and `.github/workflows/publish-channels.yml`
+      deploys the update site and flash page. Done for v1.0.0 and v1.0.1 (with `--rebuild none`:
+      CI's reproduce job rebuilt them identically).
+- [ ] Try v1.0.1 on a real unit (flash page, first run, admin panel's Firmware shows key id
+      `48d81a27654d0d3d`), then point **stable** at it:
       `python3 -I tools/release/assemble_site.py set-channel release/channels.json stable v1.0.1`,
-      commit to main, and `publish-channels.yml` redeploys the site. Then update the README's
-      badge and its "Updating" section, and docs/INSTALL.md sections 1, 3, 10.1 and 10.2, which
-      tell people to switch their unit to experimental.
-- [ ] **Release notes.** CI creates releases with no notes, so 1.0.0 and 1.0.1 have none. Add what
-      changed and the key ids with `gh release edit v1.0.1 --notes-file …` (immutable releases still
-      allow editing notes), and consider having `publish.sh` write them.
-- [ ] Test the flash page in a real browser with a real board, both boards, "Erase device"
-      unticked, and check the settings survive (noted in docs/security-fixes/README.md under
-      "Found while implementing phases 3–4").
-- [ ] USB-flash each existing unit once, so it takes Travel's signed updates. Units on builds from
-      before 1.0.0 report 5.0.1 and have no keys, so they can't take 1.0.x over the air.
+      commit and push to main.
+- [ ] Add the key ids to the release pages' notes (the admin panel says to compare them with
+      the release page): `gh release edit <tag> --notes-file …`, and have CI's draft-release job
+      write them.
+- [ ] Test the flash page in a real browser with a real board (noted in docs/security-fixes/README.md
+      under "Found while implementing phases 3–4").
+- [x] Update the README (key ids, status badge, the "from the first release" notes) and
+      [docs/INSTALL.md](docs/INSTALL.md) sections 1, 3, 10.1 and 10.2 for the release (2026-11-28).
+- [ ] USB-flash each existing unit once, so it takes Travel's signed updates.
 
 ## 2. Play on TV on real hardware
 

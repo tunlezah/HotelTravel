@@ -64,7 +64,7 @@ This build refuses every uploaded or downloaded firmware file at once, before wr
 
 ## With your own signing key
 
-A unit only takes over-the-air firmware signed by a key compiled into it (`NomadReleaseKeys.h`). This repository's copy holds Travel's release keys, `tunlezah-2026a` and its offline backup `tunlezah-2026b` (their ids are in the [README](../README.md#moving-a-unit-to-travels-updates)), so a build from this source takes Travel's signed releases. To sign builds of your own instead, replace them with your own keys:
+A unit only takes over-the-air firmware signed by a key compiled into it (`NomadReleaseKeys.h`). This fork's releases are signed with `tunlezah-2026a` (its offline backup is `tunlezah-2026b`), so a build from this repository takes only this fork's updates. To sign updates for builds of your own, use your own key:
 
 ```bash
 pip install --require-hashes -r tools/requirements-release.txt

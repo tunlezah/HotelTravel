@@ -42,7 +42,7 @@ Travel and a microSD card with Travel's web interface on it.
 
 | You want to... | Use | Needs | Section |
 |---|---|---|---|
-| Get a working unit without compiling anything | **Route A**: the browser flasher (or a release's files with esptool) | Chrome or Edge on a computer, or Chrome on Android | [3](#3-route-a-flash-a-prebuilt-firmware-from-your-browser-no-compiling) |
+| Get a working unit without compiling anything | **Route A**: the browser flasher | Chrome or Edge on a computer, or Chrome on Android | [3](#3-route-a-flash-a-prebuilt-firmware-from-your-browser-no-compiling) |
 | Compile this fork's firmware yourself (recommended for building) | **Route B**: `tools/build.sh` | Linux x86-64, or Windows with WSL2, or macOS with Docker. About 7 GB of free disk space. | [5](#5-route-b-compile-with-toolsbuildsh-recommended) |
 | Compile in a graphical editor you already know | **Route C**: Arduino IDE 2 | Windows, macOS or Linux | [6](#6-route-c-compile-with-the-arduino-ide) |
 
@@ -50,12 +50,11 @@ Then, whatever the route: [flash it](#7-flash-the-firmware-onto-the-board) (Rout
 for you), [prepare the card](#8-prepare-the-microsd-card) and do the
 [first start](#9-first-start).
 
-> **Prebuilt, signed firmware is on the [Releases page](https://github.com/tunlezah/travel/releases)
-> and the browser flasher, [tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/).**
-> Travel's first releases (1.0.0 and 1.0.1) came out on 28 November 2026, on the **experimental**
-> update channel; nothing is on stable yet ([10.1](#101-firmware)). A unit running firmware from
-> anywhere else, or a Travel build from before 1.0.0, moves to this fork's updates with one USB
-> flash ([README: Moving a unit to Travel's updates](../README.md#moving-a-unit-to-travels-updates)).
+> **Prebuilt firmware:** the browser flasher,
+> [tunlezah.github.io/travel/flash](https://tunlezah.github.io/travel/flash/), offers the current
+> release on each update channel, and [Releases](https://github.com/tunlezah/travel/releases) has every release's files.
+> A unit running firmware from anywhere else moves to this fork's updates with one USB flash
+> ([README: Moving a unit to Travel's updates](../README.md#moving-a-unit-to-travels-updates)).
 
 **Route B or Route C?** Both compile the same source with the same versions. Route B downloads
 and checks the exact toolchain for you, builds both board variants, and produces every file you
@@ -95,8 +94,6 @@ build and it lights up. Travel's over-the-air updater refuses a file built for t
 ---
 
 ## 3. Route A: flash a prebuilt firmware from your browser (no compiling)
-
-The flash page writes the latest release on the experimental channel (the page names it).
 
 1. Use **Chrome or Edge on a computer**, or **Chrome on Android**. Firefox and Safari can't do
    this, because they don't support Web Serial.
@@ -790,28 +787,14 @@ into download mode without unplugging.
 
 After updating to firmware with the new sign-in, sign in to the admin panel again.
 
-**Over the air (admin panel → Device → Firmware).** Travel installs only firmware **signed** with a key
-compiled into it (`firmware/JcorpNomadProject/NomadReleaseKeys.h`): Travel's release keys,
-`tunlezah-2026a` and its offline backup `tunlezah-2026b`
-([README: the key ids](../README.md#moving-a-unit-to-travels-updates)).
-
-1. **Pick the channel.** A new unit follows **stable**, but so far every release is on
-   **experimental** and nothing is on stable. Set **Update channel** to **Experimental** on the
-   Firmware card. [The update site](https://tunlezah.github.io/travel/) shows what each channel
-   has.
-2. **Check for updates** needs WiFi Mode on a network with internet. On stable it answers that
-   the update site has no firmware for this board on the stable channel.
-3. Or **Upload a file**: your board's `nomad-<version>-<board>.nomadfw` from the
-   [Releases page](https://github.com/tunlezah/travel/releases). This works offline, on the
-   hotspot, whatever the channel.
-4. When it's written, **Restart into it**. If the new firmware fails its start-up check, Travel
-   goes back to the old one by itself and says why on the Firmware card.
-
-A Travel build from before 1.0.0 had no keys (and called itself 5.0.1, higher than 1.0.0), so it
-takes its first release over USB only. So does a build made with `--no-ota`. A build of your own
-from this source carries Travel's keys, so it takes Travel's signed releases over the air (only
-newer versions, unless you tick **Allow older versions**). To sign builds of your own instead,
-make your own keys:
+**Over the air (admin panel → Firmware).** Travel installs only firmware **signed** with a key
+compiled into it (`firmware/JcorpNomadProject/NomadReleaseKeys.h`: this fork's `tunlezah-2026a`,
+and its offline backup `tunlezah-2026b`; the ids are in the
+[README](../README.md#moving-a-unit-to-travels-updates)). **Check for updates** downloads the
+latest release on the unit's channel (stable, or experimental for releases not yet tried on
+hardware); it needs WiFi Mode on a network with internet. **Upload a file** takes a `.nomadfw`
+from the [Releases](https://github.com/tunlezah/travel/releases) page, offline. If you want
+over-the-air updates for builds of your own, make your own keys:
 [building-and-verifying.md: With your own signing key](building-and-verifying.md#with-your-own-signing-key).
 
 ### 10.2 The web interface on the card
@@ -830,15 +813,9 @@ Leave out `.system-ui.json` (copying it resets the admin's page and upload choic
 folders (`Movies/`, `Shows/`, ...), so your own files and the placeholders you deleted stay as
 they are.
 
-**From the admin panel:** admin panel → **Overview** → **Interface update** → **Check for
-updates**, in WiFi Mode. Travel checks the signed list, then installs each file only if it
-matches. The list comes from the unit's update channel, so set it to **Experimental** first
-([10.1](#101-firmware)). On stable there's no list yet, and the check says it couldn't reach the
-update site even when the phone is online.
-
-Each release also has the interface files as `nomad-ui-<version>.zip` on the
-[Releases page](https://github.com/tunlezah/travel/releases), laid out as on the card and
-without `.system-ui.json`: unzipping it onto the card's root is the same as copying them by hand.
+**From the admin panel:** admin panel →
+**Overview** → **Interface update** → **Check for updates**, in WiFi Mode. Travel checks the
+signed list, then installs each file only if it matches.
 
 ### 10.3 Reaching the card without taking it out
 
