@@ -22,10 +22,17 @@ static const int COUNT_Y = 28;
 // fills the gap from the network pill (bottom y 84) to the status icons (top y ~243), centred in it
 static const int QR_SIZE = 132;
 static const int QR_TILE_Y = 4;   // from the screen centre: the gap's middle
+static const int QR_PAD = 18;     // the tile's white border, both sides: with the code's own margin, its quiet zone
+// with the join strip up: the free space starts under the storage bar (y 8..28, ui_Screen1.c)
+static const int STRIP_FREE_TOP = 30;
+static const int STRIP_GAP = 6;   // between the tile and the strip
+static const int QR_MIN = 64;     // smaller than this a phone won't read it on this screen
 
 static lv_obj_t *s_qrTile, *s_qr, *s_people, *s_count, *s_fullLabel;
 static bool s_qrOn;
 static char s_qrText[160];
+static int s_qrSize = QR_SIZE;   // the code's side as drawn now
+static int s_stripTop;           // where the join strip starts, 0 when it isn't up
 static int s_n = -1;
 
 static void tint(lv_obj_t *img) {
@@ -59,7 +66,7 @@ extern "C" void mainInit(void) {
   lv_obj_clear_flag(s_qrTile, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
   // the white round the code is its quiet zone: scanners want 4 modules of it (the code draws at
   // whole pixels a module, 4 here, and centres itself in its square), so 9 px of tile plus its own
-  lv_obj_set_size(s_qrTile, QR_SIZE + 18, QR_SIZE + 18);
+  lv_obj_set_size(s_qrTile, QR_SIZE + QR_PAD, QR_SIZE + QR_PAD);
   lv_obj_set_style_bg_color(s_qrTile, lv_color_white(), 0);
   lv_obj_set_style_bg_opa(s_qrTile, LV_OPA_COVER, 0);
   lv_obj_set_style_radius(s_qrTile, 8, 0);
@@ -116,6 +123,42 @@ static void show(lv_obj_t *o, bool on) {
   else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 
+// Where the QR tile goes. Normally centred in the gap under the network pill. With the join strip
+// up (first run), the strip would cover the tile's bottom (it starts at y ~210, the tile ends at
+// 238): so "Connect to:" and the pill step aside, since the strip names the network, and the tile
+// is centred between the storage bar and the strip, at full size when there's room (there is
+// for the strip's usual two lines) and smaller when a long name or password makes it taller.
+static void placeQr(void) {
+  if (!s_qrTile) return;
+  const bool strip = s_qrOn && s_stripTop > 0;
+  show(ui_Label2, !strip);
+  show(ui_Panel1, !strip);
+  int size = QR_SIZE;
+  const int room = s_stripTop - STRIP_GAP - STRIP_FREE_TOP;
+  if (strip && room < QR_SIZE + QR_PAD) size = room - QR_PAD < QR_MIN ? QR_MIN : room - QR_PAD;
+  if (size != s_qrSize) {
+    // a QR code's canvas is made at its size: make it again, with the same text
+    lv_obj_del(s_qr);
+    s_qr = lv_qrcode_create(s_qrTile, size, lv_color_black(), lv_color_white());
+    lv_obj_center(s_qr);
+    if (s_qrText[0]) lv_qrcode_update(s_qr, s_qrText, strlen(s_qrText));
+    s_qrSize = size;
+  }
+  lv_obj_set_size(s_qrTile, size + QR_PAD, size + QR_PAD);
+  if (strip) {
+    const int top = STRIP_FREE_TOP + (room - (size + QR_PAD)) / 2;
+    lv_obj_align(s_qrTile, LV_ALIGN_TOP_MID, 0, top > STRIP_FREE_TOP ? top : STRIP_FREE_TOP);
+  } else {
+    lv_obj_align(s_qrTile, LV_ALIGN_CENTER, 0, QR_TILE_Y);
+  }
+}
+
+extern "C" void mainSetStrip(int top) {
+  if (top == s_stripTop) return;
+  s_stripTop = top;
+  placeQr();
+}
+
 extern "C" void mainSetQr(const char *payload) {
   if (!s_qrTile) return;
   const bool on = payload && payload[0];
@@ -131,6 +174,7 @@ extern "C" void mainSetQr(const char *payload) {
   show(ui_Image3, !on);       // the logo
   show(ui_userlabel, !on);    // the count on it
   show(ui_Label1, !on);       // "Connected Users:": the icon at the bottom says it
+  placeQr();                  // clear of the join strip, if it's up
 }
 
 extern "C" int mainWifiQr(char *out, unsigned outLen, const char *ssid, const char *password) {
