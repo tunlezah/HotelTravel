@@ -31,7 +31,7 @@ modified versions of the LGPL libraries. Espressif's WiFi and radio libraries co
 Arduino core as compiled binaries, under Espressif's own licence; LICENSING.md covers how they
 sit with Travel's GPL.
 
-## Web interface (`SD_Card_Template/assets/`)
+## Web interface (`SD_Card_Template/assets/`, unless the row says otherwise)
 
 | File | Project | Licence |
 |---|---|---|
@@ -39,7 +39,7 @@ sit with Travel's GPL.
 | `epub.min.js` | [epub.js](https://github.com/futurepress/epub.js) 0.3.x (pre-0.3.89); Travel's own `nomad-epub-guard.js` cleans each chapter it shows | BSD-2-Clause |
 | `jszip.min.js` | JSZip 3.10.1 | MIT (dual MIT / GPL-3.0; used under MIT) |
 | `pdf.min.js`, `pdf.worker.min.js` | [PDF.js](https://github.com/mozilla/pdf.js) 3.11.174 (build/, modern), Mozilla Foundation; run with `isEvalSupported: false` | Apache-2.0 |
-| `plyr.min.js`, `plyr.css`, `plyr.svg` | [Plyr](https://github.com/sampotts/plyr) | MIT |
+| `plyr.min.js`, `plyr.css`, `plyr.svg` | [Plyr](https://github.com/sampotts/plyr) 3.7.8 | MIT |
 | `leaflet/` | Leaflet 1.9.4 | BSD-2-Clause |
 | `leaflet/protomaps-leaflet.js` | [protomaps-leaflet](https://github.com/protomaps/protomaps-leaflet) 5.1.0 | BSD-3-Clause |
 | `maps/maplibre-gl*` | [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) 6.11.2 | BSD-3-Clause |
@@ -47,7 +47,7 @@ sit with Travel's GPL.
 | `maps/basemaps.js` | [@protomaps/basemaps](https://github.com/protomaps/basemaps) 5.7.2 | BSD-3-Clause; the style is CC0-1.0, the Mapzen/Tilezen parts MIT |
 | `maps/sprites/` | Protomaps basemaps assets, icons from Mapzen | MIT |
 | `maps/fonts/` | Noto Sans glyphs | OFL-1.1 |
-| `pako.min.js` | [pako](https://github.com/nodeca/pako) | MIT and Zlib |
+| `pako.min.js` | [pako](https://github.com/nodeca/pako) 2.1.0 | MIT and Zlib |
 | `fzstd.min.js` | [fzstd](https://github.com/101arrowz/fzstd) | MIT |
 | `xzwasm.min.js` | [xzwasm](https://github.com/SteveSanderson/xzwasm), with xz-embedded (public domain) | MIT |
 | `unzipit.min.js` | unzipit 1.4.3 | MIT |
@@ -56,10 +56,31 @@ sit with Travel's GPL.
 | `chess.min.js` | chess.js 0.12.1, Jeff Hlywa | BSD-2-Clause |
 | `tenuki.min.js` | tenuki 0.3.1, Adam Prescott | MIT |
 | `nomad-qr.js` | Jcorp Nomad's own, following [Project Nayuki's QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) | MIT |
-| `nomad-icons.js` | Jcorp Nomad's own line icons; some follow [Feather](https://feathericons.com) | MIT |
+| `nomad-icons.js` (in the card's root) | Jcorp Nomad's own line icons; some follow [Feather](https://feathericons.com) | MIT |
 
 Bundled inside the files above, under their own licences: core-js (MIT) and localForage
 (Apache-2.0) in `epub.min.js`, rangetouch and loadjs (MIT) in `plyr.min.js`.
+
+## Emulators (`SD_Card_Template/EmulatorJS/`)
+
+[EmulatorJS](https://github.com/EmulatorJS/EmulatorJS) 4.2.3 (`data/version.json`) runs ROMs in
+the browser, under GPL-3.0 (its `LICENSE` is beside it). The emulator cores on the card are each
+under their own licence, whose text is beside them in `data/cores/LICENSE-<core>`:
+
+| Core (`data/cores/`) | Systems | Licence |
+|---|---|---|
+| fceumm | NES | GPL-2.0 |
+| snes9x | SNES | **Snes9x licence: non-commercial use only** |
+| gambatte | Game Boy, Game Boy Color | GPL-2.0 |
+| mgba | Game Boy Advance | MPL-2.0 |
+| genesis_plus_gx | Genesis (Mega Drive), Master System | **Genesis Plus GX licence: may not be sold or used commercially** |
+| prboom | DOOM | GPL-2.0 |
+
+Two of them, snes9x and genesis_plus_gx, forbid commercial use. Leave their files
+(`snes9x-*`, `genesis_plus_gx-*`) off any card you sell or ship with a product you sell; SNES,
+Genesis and Master System games then won't start. [LICENSING.md](LICENSING.md) says the same.
+
+EmulatorJS's archive readers in `data/compression/` include libunrar (the UnRAR licence above).
 
 ## Sample content included in the card template
 
@@ -70,5 +91,27 @@ Bundled inside the files above, under their own licences: core-js (MIT) and loca
 | `Books/MobyDick.epub` | Herman Melville, [Project Gutenberg](https://www.gutenberg.org/ebooks/2701) #2701 | Public domain text; Project Gutenberg's licence for its name |
 | `Books/TheIliad.pdf` | Homer, Simcox translation (1865), [Internet Archive](https://archive.org/details/homersiliad00home) | Public domain |
 | The Bach Aria recordings in `Music/` | [Musopen](https://musopen.org) | Public domain |
+| `Games/Freedoom.wad` | [Freedoom](https://freedoom.github.io), © 2001–2024 contributors to the Freedoom project; licence text beside it in `Games/Freedoom-COPYING.txt` | BSD-3-Clause |
 | `Games/Toolkit.png` photo | Jonas Bergsten, [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Swiss_army_knife_open_20050612_(cropped).jpg) | Public domain |
 | `Games/Watch Together.png` photo | Sven Scheuermeier ([Unsplash](https://unsplash.com/@sveninho)), [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Vintage_television_(Unsplash).jpg) | CC0 |
+
+The rest of the sample content came over from Jcorp Nomad's card template, which didn't record
+where it came from: `Movies/The Phantom of The Opera.mp4` and its poster, the placeholder clips
+in `Movies/`, `Shows/` and `Files/`, `Books/All Top Comics 6.cbz` and its cover,
+`Books/PlaceholderEbook.pdf` (and its copy in `Files/`) and the cat photos in `Gallery/`.
+Confirming their sources, or replacing them, is on [todo.md](todo.md). Travel's own posters
+(`placeholder.jpg` and its copies) are made from `brand/`.
+
+## Map packs you build
+
+Travel Card Tools builds map packs from [OpenStreetMap](https://www.openstreetmap.org/copyright)
+data (© OpenStreetMap contributors, under the Open Database License 1.0), fetched when you run
+them; none is in this repository. A card you share with such a pack on it carries that data, and
+the ODbL's attribution and share-alike terms come with it.
+
+## Release site
+
+The flash page at <https://tunlezah.github.io/travel/flash/> uses
+[esp-web-tools](https://github.com/esphome/esp-web-tools) 10.4.0 (Apache-2.0), downloaded from
+npm and checked against its published SHA-512 when the site is built
+(`tools/release/assemble_site.py`). It isn't in this repository.

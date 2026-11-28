@@ -6,6 +6,14 @@
 > `tools/updatecfg/check.sh`. **2026-11-28:** Travel's first release is numbered 1.0.0, not
 > 5.0.1; read the tag `v5.0.1` here as `v1.0.0`.
 
+> **Status, 2026-11-28: implemented and in use.** Steps 1–11 are done, and most of step 12: the
+> keys are made and committed, the repository is public, Pages deploys from Actions and releases
+> are immutable. A `v*` tag ruleset exists but its enforcement is set to disabled. Travel 1.0.0
+> and 1.0.1 were tagged, signed with `publish.sh` and put on the **experimental** channel; the
+> site (`update/v1/…` and `flash/`) is live at <https://tunlezah.github.io/travel/>. Stable still
+> points at nothing (`release/channels.json`), so a new unit, which follows stable, finds no
+> update until its admin switches it to experimental.
+
 > **Read [README.md](README.md) first.** Its global power rules apply here, and its cross-workstream decisions override this doc where they differ: **D1** (one key set, as recommended here), **D2** (signed interface manifests carry a `channels` list; `publish.sh` signs ordinary releases `channels experimental stable`), **D3** (`ui-manifest.txt` / `ui-manifest-<version>.txt` replace `manifest.json` / `ui-manifest-<v>.json`) and **D9** (the map-pack confinement in §4.6 is implemented inside 6.4's card-tools change).
 
 > Every update path in this fork still leads to the upstream author's server, nomadflash.jcorptech.net. That covers the firmware pull, the interface manifest the phone fetches, the "Flash it" links and the card tools' map packs. Devices also trust only the upstream author's signing key, which the owner does not hold, and the stable build follows the "experimental" channel. The fix moves the owner's update channels to one GitHub Pages site built from the owner's GitHub Releases: `https://tunlezah.github.io/nomad/update/v1/<channel>/…`. It puts every fork-specific value in one new header, `NomadUpdateConfig.h`, and compiles in the owner's own P-256 keys (a primary plus an offline backup). Channels become an admin setting (stable by default), so one binary serves both. Each device shows which key it trusts. The owner signs releases on their own machine, never in CI. What users see: the admin panel says "Updates from tunlezah/nomad", shows the key fingerprint and offers a Stable/Experimental choice. Each existing device needs one USB reflash, through a browser flash page on the same site, to move from the upstream key to the owner's. The device still goes online only when an admin presses a button in WiFi Mode.

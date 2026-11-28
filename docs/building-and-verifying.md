@@ -20,8 +20,8 @@ The first run downloads arduino-cli, the esp32 core and the libraries (about 1.5
 |---|---|
 | (default) | Builds your working tree, incrementally. It includes your git-ignored `NomadLocal.h` (your own hotspot password), so **never publish one of these**. |
 | `--reproducible` | Builds the committed source (`git archive HEAD`) from scratch. It refuses uncommitted changes and fails unless the output is free of build-machine paths, carries the commit's date, and has a correct build stamp. CI runs this on every push. |
-| `--release` | `--reproducible`, plus: no `--define` or `--no-ota`, a numeric version that matches the `v*` tag, and an image that makes each board's own hotspot password (`appw=board` in its build stamp), never one with a password compiled in. |
-| `--docker` | The same, inside `tools/build/Dockerfile` (Debian, pinned by digest). Use it on macOS or Windows, or as a second, independent build. |
+| `--release` | `--reproducible`, plus: no `--define`, `--no-ota` or `--no-profile`, a numeric version that matches the `v*` tag, and an image that makes each board's own hotspot password (`appw=board` in its build stamp), never one with a password compiled in. |
+| `--docker` | The same, inside `tools/build/Dockerfile` (Debian, pinned by digest). Use it on macOS, or as a second, independent build. It needs `--reproducible` or `--release`. (On Windows, `tools/build.sh` runs in WSL2 without Docker.) |
 
 The outputs, named `nomad-<version>-<board>…`:
 
@@ -40,18 +40,18 @@ The outputs, named `nomad-<version>-<board>…`:
 
 ## Checking a published build against this source
 
-1. `git checkout v1.0.0`
+1. `git checkout v1.0.1` (or the release you're checking)
 2. `tools/build.sh --release --docker --out /tmp/rebuild`
 3. In `/tmp/rebuild`, run `sha256sum -c <the release's SHA256SUMS> --ignore-missing`. Every file it names must match. The signed `.nomadfw` files aren't build outputs, so they aren't in your build's sums.
-4. `python3 -I tools/nomadfw.py verify nomad-1.0.0-s3-usba.nomadfw --image /tmp/rebuild/nomad-1.0.0-s3-usba.bin --trust firmware/JcorpNomadProject/NomadReleaseKeys.h` checks that the signed file wraps exactly your build, and that one of the keys in the header signed it.
+4. `python3 -I tools/nomadfw.py verify nomad-1.0.1-s3-usba.nomadfw --image /tmp/rebuild/nomad-1.0.1-s3-usba.bin --trust firmware/JcorpNomadProject/NomadReleaseKeys.h` checks that the signed file wraps exactly your build, and that one of the keys in the header signed it.
 5. On the device, the admin page's support file (`/api/support`) shows:
-   - `elf`, which must equal `sha256sum nomad-1.0.0-s3-usba.elf`
+   - `elf`, which must equal `sha256sum nomad-1.0.1-s3-usba.elf`
    - `build`, which names the commit
 
 `tools/build/compare-dists.sh A B` compares two output folders. When they differ, it shows where (`cmp -l`) and what `esptool image-info` says about each `.bin`.
 
 **Known differences:**
-- A native macOS or Windows build differs (the host OS string and the toolchain binaries), so use `--docker` there.
+- The pinned toolchain is for x86-64 Linux, so on a Mac use `--docker`. An Arduino IDE build differs (other toolchain binaries and paths), so it can't be compared.
 - A different `SOURCE_DATE_EPOCH` changes the date strings.
 
 ## Without over-the-air updates
@@ -64,7 +64,7 @@ This build refuses every uploaded or downloaded firmware file at once, before wr
 
 ## With your own signing key
 
-A unit only takes over-the-air firmware signed by a key compiled into it (`NomadReleaseKeys.h`). Until the owner of this fork generates keys, that file is a placeholder with no keys, so every OTA file is refused and USB is the only way to update. To use your own key:
+A unit only takes over-the-air firmware signed by a key compiled into it (`NomadReleaseKeys.h`). This repository's copy holds Travel's release keys, `tunlezah-2026a` and its offline backup `tunlezah-2026b` (their ids are in the [README](../README.md#moving-a-unit-to-travels-updates)), so a build from this source takes Travel's signed releases. To sign builds of your own instead, replace them with your own keys:
 
 ```bash
 pip install --require-hashes -r tools/requirements-release.txt
@@ -120,13 +120,34 @@ python3 -I tools/ui-manifest.py build --template SD_Card_Template --channels "ex
 The release scripts (U) put the signed list at `update/v1/<channel>/ui-manifest.txt` on the
 project's Pages site, with the files under `update/v1/ui/<version>/`.
 
+## How a release is made
+
+1. Bump `NOMAD_FW_VERSION` in `firmware/JcorpNomadProject/NomadUpdateConfig.h` (numbers only),
+   merge it to main, then push an annotated tag `v<that version>`.
+2. CI (`.github/workflows/firmware.yml`) runs the host tests, makes `--release` builds of both
+   boards, rebuilds them in Docker to check they match byte for byte, makes the interface zip
+   and its unsigned list (`tools/release/ui-assets.sh`), and puts it all in a **draft** release.
+   CI holds no keys.
+3. The owner runs `tools/release/publish.sh v<version> --channel experimental` on their own
+   machine. It downloads the draft, rebuilds it in Docker and compares, signs both `.nomadfw`
+   files and the interface list offline, verifies everything, publishes the release and points
+   the channel at it in `release/channels.json`.
+4. That commit to main runs `.github/workflows/publish-channels.yml`, which rebuilds the Pages
+   site (`https://tunlezah.github.io/travel/`: the update channels and the flash page) from the
+   published releases, checking every signature against `NomadReleaseKeys.h`.
+
+To move a channel by hand (promoting a tested release to stable, or rolling one back), use
+`python3 -I tools/release/assemble_site.py set-channel release/channels.json stable v<version>`
+and commit the change to main. The full design is in
+[security-fixes/U-update-hosting-on-your-repo.md](security-fixes/U-update-hosting-on-your-repo.md).
+
 ## Decoding a crash
 
 ```bash
 python3 -I tools/build/decode-crash.py support.json --elf-dir dist/
 ```
 
-The support file holds the crashing build's ELF hash, the program counter and the backtrace. This picks the matching `.elf` (every release publishes its own) and prints function names and lines. Paths print as `/nomad/…`. In gdb, `set substitute-path /nomad <your checkout>` maps them back.
+The support file holds the crashing build's ELF hash, the program counter and the backtrace. This picks the matching `.elf` (every release publishes its own) and prints function names and lines. It needs the toolchain's `addr2line`: run `tools/build.sh` once (it finds it from there), or pass `--addr2line PATH` or set `ADDR2LINE`. Paths print as `/nomad/…`. In gdb, `set substitute-path /nomad <your checkout>` maps them back.
 
 ## Changing the toolchain
 
@@ -134,4 +155,4 @@ The support file holds the crashing build's ELF hash, the program counter and th
 2. Run `python3 -I tools/build/lock.py`.
 3. Review the lock's diff and commit it with the change. Expect every byte of the output to change.
 
-`lock.py` also pins the five tools arduino-cli installs by itself, per arduino-cli version. Add the new version's list to `BUILTIN_TOOLS` when you move arduino-cli.
+`lock.py` also pins the five tools arduino-cli installs by itself, per arduino-cli version. To move arduino-cli, change `CLI_VERSION` in `tools/build.sh`, add the new version's list to `BUILTIN_TOOLS` in `lock.py`, and run it with `--cli-version <new version>` (its default is 1.5.1).

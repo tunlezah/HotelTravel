@@ -17,7 +17,9 @@ Travel is a fork of Jcorp Nomad under its own name. Jcorp Nomad, and so Travel, 
 
 - Use Travel for anything, at home, in a classroom, at work.
 - Build your own, change it, and share your changes.
-- Sell Travel units you built, with or without changes.
+- Sell Travel units you built, with or without changes. Take two emulator cores off the cards you
+  sell first: Genesis Plus GX and Snes9x forbid commercial use (see
+  [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md#emulators-sd_card_templateemulatorjs)).
 
 ## What you have to do
 
@@ -64,8 +66,11 @@ files. In this fork that is the name in `firmware/JcorpNomadProject/NomadBrand.h
 them, `SD_Card_Template/Logo.png`, `SD_Card_Template/favicon.ico`, the placeholder poster
 (`SD_Card_Template/placeholder.jpg` and its copies, listed in `brand/README.md`) and the
 screen's images in `firmware/JcorpNomadProject/nomad_status_icons.c` (`tools/screen/icongen.py`
-makes those). The product photos in this repo (`NomadCoverMK4v2.png`, `NomadMk4Explode.png`,
-`NomadNewScreen.png`) are for this README only.
+makes those). The product photos and renders in the repository's root (`NomadCoverMK4v2.png`,
+`NomadCoverMk5.jpg`, `NomadMk4Explode.png`, `NomadMk5Explode.jpg`, `NomadMk5Printed.jpg`,
+`NomadMk5Scan.gif`, `NomadMk5Spin.gif`, `NomadMk5Update.gif`, `NomadNewScreen.png`) and
+`docs/Nomad Technical Diagram.png` are Jcorp Nomad's and show its name and logo. They aren't
+licensed for other uses, and Travel's README doesn't use them.
 
 ## Travel's name and logo
 

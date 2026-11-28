@@ -12,8 +12,7 @@ browser unpacks it, so the game, its cover and the saves on people's phones are 
 same as before. A ROM that saves less than 10 % is left as it is (and remembered, so
 it isn't tried again).
 
-Needs firmware 4.8 or newer, which sends the gzipped copies. On an older
-Travel these games won't start, and --undo puts every ROM back as it was.
+--undo puts every ROM back as it was.
 
     ./games_prepare.py                          # pick a card, see the list, confirm
     ./games_prepare.py /media/me/NOMAD --check  # just the list

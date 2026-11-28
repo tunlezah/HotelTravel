@@ -18,6 +18,14 @@ who can do it, and in what order.
 > Still yours: B2 (make the repository public), the keys and settings, and everything that needs
 > hardware. todo.md is up to date.
 
+> **Status, 2026-11-28:** steps 3 and 4 of the recommended order are done. The repository is
+> public (B2), the keys are in `NomadReleaseKeys.h`, and Travel **1.0.0 and 1.0.1** are published
+> on the experimental channel, with the update site and flash page live. 1.0.1 fixes what the
+> first real unit showed: the first-run join strip covered the QR code. §1 step 9 (the docs) is
+> done too. Still open in §1: the tag ruleset exists but isn't enforced (step 3), the stable
+> channel (step 6), the flash page on hardware (step 8), release notes (step 9; both releases have
+> none) and USB-flashing the remaining units (step 10). todo.md has the current list.
+
 ---
 
 ## The rename: is everything still good?
@@ -110,6 +118,9 @@ The guard works: pushing a tag before real keys exist fails host-tests ("a relea
 **Step 0. Prerequisites.**
 - Land the rename ([The rename](#the-rename-is-everything-still-good)) and fix B1, B8 and B10 (Agent).
 - Make the repository public (B2, Owner).
+
+> **2026-11-28:** steps 0–5 and 9 are done (v1.0.0 and v1.0.1 on experimental). Steps 6, 8 and
+> 10 are still to do, and so is the tag ruleset's enforcement in step 3.
 
 **Step 1. Keys** (Owner).
 ```bash
@@ -628,7 +639,12 @@ Each comes with a recommendation.
 
 ## Files the agents left
 
-These are in the session's scratch folder, which isn't durable. Commit them or copy them out if you want to keep them.
+> **2026-11-28: these files are gone.** They were left in a cloud session's scratch folder, which
+> didn't outlive the session, and none of them was committed. The rename patch and the §3 items
+> 1–4 patch were applied (see the status at the top); the map-packs patch wasn't, and the
+> scripts and screenshots would have to be made again.
+
+These were in the session's scratch folder, which isn't durable:
 `/tmp/claude-0/-home-user-travel/ab58f99d-d762-5ae9-b6dc-1a572b18b7a2/scratchpad/handoff/`
 
 | File | What it is |
