@@ -42,9 +42,10 @@ No `v*` tag or release exists yet. The full process is in
       (offline backup, id `1fdeadf36fe0dab5`). These ids go in the README at the release.
 - [ ] Repository settings: Actions enabled; Pages → Source: GitHub Actions, Enforce HTTPS;
       immutable releases; a ruleset protecting `v*` tags.
-- [ ] Tag `v5.0.1` (the version in `NomadUpdateConfig.h`). CI builds both boards, checks
+- [ ] Tag `v1.0.0` (the version in `NomadUpdateConfig.h`: Travel's first release, renumbered from
+      5.0.1 on 2026-11-28). CI builds both boards, checks
       reproducibility and makes a **draft** release.
-- [ ] Run `tools/release/publish.sh v5.0.1` on your own machine. It rebuilds, signs and publishes
+- [ ] Run `tools/release/publish.sh v1.0.0` on your own machine. It rebuilds, signs and publishes
       the release. Then set the channel in `release/channels.json` so
       `.github/workflows/publish-channels.yml` deploys the update site and flash page.
 - [ ] Test the flash page in a real browser with a real board (noted in docs/security-fixes/README.md

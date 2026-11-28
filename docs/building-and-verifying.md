@@ -40,12 +40,12 @@ The outputs, named `nomad-<version>-<board>…`:
 
 ## Checking a published build against this source
 
-1. `git checkout v5.0.1`
+1. `git checkout v1.0.0`
 2. `tools/build.sh --release --docker --out /tmp/rebuild`
 3. In `/tmp/rebuild`, run `sha256sum -c <the release's SHA256SUMS> --ignore-missing`. Every file it names must match. The signed `.nomadfw` files aren't build outputs, so they aren't in your build's sums.
-4. `python3 -I tools/nomadfw.py verify nomad-5.0.1-s3-usba.nomadfw --image /tmp/rebuild/nomad-5.0.1-s3-usba.bin --trust firmware/JcorpNomadProject/NomadReleaseKeys.h` checks that the signed file wraps exactly your build, and that one of the keys in the header signed it.
+4. `python3 -I tools/nomadfw.py verify nomad-1.0.0-s3-usba.nomadfw --image /tmp/rebuild/nomad-1.0.0-s3-usba.bin --trust firmware/JcorpNomadProject/NomadReleaseKeys.h` checks that the signed file wraps exactly your build, and that one of the keys in the header signed it.
 5. On the device, the admin page's support file (`/api/support`) shows:
-   - `elf`, which must equal `sha256sum nomad-5.0.1-s3-usba.elf`
+   - `elf`, which must equal `sha256sum nomad-1.0.0-s3-usba.elf`
    - `build`, which names the commit
 
 `tools/build/compare-dists.sh A B` compares two output folders. When they differ, it shows where (`cmp -l`) and what `esptool image-info` says about each `.bin`.
@@ -100,7 +100,7 @@ updates), then takes each file only if its bytes hash to what the list says.
 
 ```bash
 python3 -I tools/ui-manifest.py build --template SD_Card_Template --channels "experimental stable" \
-    --build 2026120101 --version 5.0.2 --min-firmware 5.0.1 --previous old/ui-manifest.txt \
+    --build 2026120101 --version 1.0.1 --min-firmware 1.0.0 --previous old/ui-manifest.txt \
     --removed tools/ui-removed.txt --unsigned --copy-files --out dist/ui
 ```
 
