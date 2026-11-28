@@ -73,7 +73,7 @@ MENU = [
      "Converts a map area's tiles to WebP, about 40% smaller. Replaces the originals.",
      optimize_tiles.run),
     ("Translation languages",
-     "Language packs for the Translate page. Each language works both ways.",
+     "Language packs for the Translate page. Most work both ways.",
      translate_packs.run),
     ("Format a card",
      "Wipes a card and sets it up as exFAT. Linux only, and it erases everything on the card!",

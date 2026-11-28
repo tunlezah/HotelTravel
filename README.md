@@ -45,9 +45,9 @@ The firmware, the web interface and the card tools are all open source and in th
 - **Play on TV:** Movies and Shows get a TV button: Travel plays the film on a Chromecast on the same network, and the phone becomes the remote (pause, seek, volume, subtitles, next episode). Travel does the casting itself, so it works from any phone browser with no app. WiFi Mode only (the Chromecast needs the internet), and off until the admin turns it on (Admin, Pages). See [docs/play-on-tv.md](docs/play-on-tv.md).
 - **Secure first run:** Travel makes its own WiFi password and shows it on the screen. The admin page stays locked until you set an admin password with a code from the screen. A forgotten admin password is reset with the BOOT button, no PC needed.
 - **A new look:** a home screen with a search, cards for the sections the admin has switched on and a More card for the rest, one header on every section, and an Appearance panel (the gear) open to everyone: light, dark or match the device, six palettes plus 28 older themes, and your own colours, kept in your browser. The admin can still save one look as everyone's default.
-- **WiFi Mode, hardened:** WiFi Mode needs an admin password. Travel answers only to its own address and its own names (`traveller.local`, `traveller`, `traveller.lan`, `traveller.home`, `traveller.home.arpa`; not "travel", because `.travel` is a real internet domain that others control). Any other name is sent to its address, so a web page elsewhere can't take it over by pointing a name at it. Other sites can't read Travel's files (no CORS) or send it changes. The network's name and password, and the admin password, are kept in Travel itself, not on the card. TVs on the network find Travel over DLNA only if you tick "Let TVs on this network find Travel".
+- **WiFi Mode, hardened:** WiFi Mode needs an admin password. Travel answers only to its own address and its own names (`traveller.local`, `traveller`, `traveller.lan`, `traveller.home`, `traveller.home.arpa`, `www.traveller`; not "travel", because `.travel` is a real internet domain that others control). Any other name is sent to its address, so a web page elsewhere can't take it over by pointing a name at it. Other sites can't read Travel's files (no CORS) or send it changes. The network's name and password, and the admin password, are kept in Travel itself, not on the card. TVs on the network find Travel over DLNA only if you tick "Let TVs on this network find Travel".
 - **Admin sign-in:** the sign-in is a cookie no page or document on Travel can read, and "Keep me signed in" lasts 30 days (14 if unused). Travel asks for the admin password again before big changes: updates, the admin or WiFi password, WiFi Mode, and changing the pages themselves. Sign in again after updating from older firmware.
-- **Visitor uploads are off until you turn them on:** admin panel, Pages. With them on, visitors can add photos to Gallery and files to Files and write recipes in Cookbook, and that's all: films, archives, maps and everything else can only be changed by the signed-in admin. A card that had uploads on from older firmware starts with them off, and the admin page says so once.
+- **Visitor uploads are off until you turn them on:** admin panel, Pages. With them on, visitors can add photos to Gallery and files to Files and write recipes in Cookbook, and that's all (plus the shared Whiteboard on the Games page, while Games is shown): films, archives, maps and everything else can only be changed by the signed-in admin. A card that had uploads on from older firmware starts with them off, and the admin page says so once.
 - **Untrusted documents are kept in their place:** the PDF and e-book readers don't run a document's scripts, HTML and SVG files from the card's folders are sandboxed, and no page on Travel can read the admin's sign-in.
 - **ZIM archives are sandboxed and checked:** an archive's pages run in a sandbox where they can't reach Travel's admin, and a damaged or malicious archive shows a "could not be read" note instead of crashing Travel.
 - **Card tools you can trust:** the tools install only hash-pinned Python libraries and translation models, and a map pack list can only write map data into `/Maps`.
@@ -81,7 +81,7 @@ The reasoning, the threat each fix answers and its tests are in [docs/security-f
 **Together**
 
 - **Watch Together:** pick something as a group and everyone watches it at the same moment.
-- **Games:** ROMs play in the browser through EmulatorJS (the cores ship on the card), plus built-in games (Chess, Go, 2048, Minesweeper, Snake and more) and DOOM with the free Freedoom data.
+- **Games:** ROMs play in the browser through EmulatorJS, with the emulators for NES, SNES, Game Boy, Game Boy Color, GBA, Genesis and Master System on the card (nothing loads from the internet), plus built-in games (Chess, Go, 2048, Minesweeper, Snake and more) and DOOM with the free Freedoom data.
 - **Local Multiplayer:** two-player game rooms over Travel's own WiFi.
 - **Chat:** a simple local chat room for everyone connected.
 
@@ -104,7 +104,7 @@ The reasoning, the threat each fix answers and its tests are in [docs/security-f
 
 - **Power cuts are safe:** settings are swapped in safely, and put back on the next start if a save got cut off. Restart, shutdown and USB mode finish saving before they run.
 - **Card problems:** if the card is pulled or stops answering, the screen says so and Travel restarts on its own once the card is back. A card it can't read gets a reason, not just "No SD card". Card reads get a second try.
-- **Card full:** the storage bar turns red and says Card full, and uploads stop a little before the card fills, so settings can still save. Free space on FAT32 is counted by Travel, not estimated.
+- **Card full:** the storage bar turns red and says Card full, and uploads stop a little before the card fills, so settings can still save. On FAT32, Travel counts the free space itself at each scan rather than taking the card's own figure on trust.
 - **Indexes can't come out half built:** a card hiccup during a scan keeps the old index and tries again, and a reindex from the admin panel always rebuilds.
 - **Players recover on their own:** if Travel is busy or restarts mid-film, Movies and Shows pick up where you were. Closing a player frees its slot right away for someone else.
 - **Big deletes run in the background,** so deleting a season doesn't stall everyone else.
@@ -128,7 +128,7 @@ You also need:
 - **a microSD card**: 16 to 128 GB recommended, up to 2 TB works
 - **a computer with a USB port**, to flash the board and set up the card (and a data USB cable for the USB-C board)
 - optional: a **microSD extender**, which makes the card easier to reach in a case
-- optional: a **3D-printed case**: `case/` has a bottom and a top for each board (USB-A and USB-C)
+- optional: a **3D-printed case**: `case/` has one bottom for both boards and a top for each (USB-A and USB-C)
 - optional, for Play on TV: a **travel router** with a USB port (the setup in [docs/play-on-tv.md](docs/play-on-tv.md) uses a GL.iNet) and a **Chromecast**
 
 ---
@@ -177,7 +177,7 @@ The firmware builds with one script, from a pinned toolchain:
 tools/build.sh                     # both boards, into dist/
 ```
 
-`tools/build.sh` downloads arduino-cli 1.5.1, the **esp32 board package 3.3.3** and the exact libraries (`ArduinoJson` 7.3.0, `Async TCP` 3.6.0 by ESP32Async, `LVGL` 8.3.10, `SdFat` 2.3.0), checks every archive against the SHA-256 in `tools/build/toolchain.lock`, and builds both boards (`--board s3-usba` or `--board s3-usbc` for one). It needs Linux (Windows through WSL2, or macOS with `--docker`), bash, python3 and curl, and keeps its toolchain in `~/.cache/nomad-toolchain` (about 1.5 GB to download, about 7 GB once unpacked). `tools/flash-nomad.sh` builds with it and flashes a board over USB. ESP Async WebServer 3.12.1 is carried in the firmware (`firmware/JcorpNomadProject/src/AsyncWebServer`), with a limit on how much one request can ask for.
+`tools/build.sh` downloads arduino-cli 1.5.1, the **esp32 board package 3.3.3** and the exact libraries (`ArduinoJson` 7.3.0, `Async TCP` 3.6.0 by ESP32Async, `LVGL` 8.3.10, `SdFat` 2.3.0), checks every archive against the SHA-256 in `tools/build/toolchain.lock`, and builds both boards (`--board s3-usba` or `--board s3-usbc` for one). It needs x86-64 Linux (Windows through WSL2, or macOS with `--reproducible --docker`), bash, git (it builds from a git checkout), python3 and curl, and keeps its toolchain in `~/.cache/nomad-toolchain` (about 1.5 GB to download, about 7 GB once unpacked). `tools/flash-nomad.sh` builds with it and flashes a board over USB. ESP Async WebServer 3.12.1 is carried in the firmware (`firmware/JcorpNomadProject/src/AsyncWebServer`), with a limit on how much one request can ask for.
 
 `tools/build.sh --reproducible` builds the committed source in a way anyone can repeat byte for byte; `--docker` does it in a pinned container. [docs/building-and-verifying.md](docs/building-and-verifying.md) explains how to check that a published build matches this source, how to build without over-the-air updates or with your own signing key, and how to decode a crash.
 
@@ -195,7 +195,7 @@ The short version. Every step is explained in detail, with troubleshooting, in t
 4. Insert the SD card and plug Travel into a USB port.
 5. Look at Travel's screen: it shows its WiFi name (`Travel`) and password, and a QR code. Scan the code with your phone's camera, or join the WiFi and type the password. A build from this repository's source makes its own password the first time it starts (12 letters in three groups, like `kmpx-rtqe-wnab`, typed with the dashes) and keeps it. To compile in a password of your own instead, put `#define NOMAD_DEFAULT_AP_PASSWORD "your-password"` (8 to 63 characters) in `firmware/JcorpNomadProject/NomadLocal.h`, which git ignores.
 6. Open the browser interface (most phones open it by themselves; otherwise go to `http://traveller.lan/`).
-7. Open the admin panel (gear icon). The first time, it asks you to set an admin password: tap **Show the code on Travel's screen**, type the 8-digit code that appears on Travel's screen, and choose a password of 10 or more characters (a few words in a row works well). Until then nobody, including you, can change Travel's settings. Then go to **Library index** → **Start scan**.
+7. Open the admin panel: the gear icon, then **Admin page**. The first time, it asks you to set an admin password: tap **Show the code on Travel's screen**, type the 8-digit code that appears on Travel's screen, and choose a password of 10 or more characters (a few words in a row works well). Until then nobody, including you, can change Travel's settings. Then go to **Library index** → **Start scan**.
 8. The first scan may take a few minutes on a big card.
 9. Turn on the pages you want under **Pages** (Games, Maps, Archive, Translate, Cookbook, Workshop and Chat start hidden, and so does Play on TV), go back to the home screen and enjoy your media.
 10. Optional: to join a network (a travel router, for Play on TV and TVs) instead of running a hotspot, open the admin panel → **WiFi Mode** and join it from there. It needs an admin password. What it still can't do, because Travel speaks plain HTTP:
@@ -304,11 +304,11 @@ The short version. Every step is explained in detail, with troubleshooting, in t
 
 - **Video:** `.mp4, .webm, .m4v` play everywhere. `.mkv, .avi, .mov` are listed too, but whether they play is down to your browser (Safari is usually fine with `.mov`, Chrome usually is not with `.mkv`). Remux to `.mp4`, or run **Fix videos** in Travel Card Tools.
 - **Audio:** `.mp3, .flac, .wav, .ogg, .aac, .m4a`, plus `.opus` with the same browser caveat as above.
-- **Subtitles:** `.srt, .vtt, .ass, .ssa, .sub` - drop them next to the video with the same name. `Movie.srt` or `Movie.en.srt` both attach, language suffixes become selectable tracks, and `.srt` is converted to WebVTT on the fly because browsers render nothing for raw SRT.
+- **Subtitles:** `.srt` and `.vtt` - drop them next to the video with the same name. `Movie.srt` or `Movie.en.srt` both attach, language suffixes become selectable tracks, and `.srt` is converted to WebVTT on the fly because browsers render nothing for raw SRT. `.ass`, `.ssa` and `.sub` files are recognised but not shown yet: convert them to `.srt` (ffmpeg can). Travel Card Tools' **Subtitles** job saves the text tracks inside an MKV or MP4 as `.srt` files.
 - **Books:** `.pdf, .epub, .cbz, .cbr`
-- **Images:** `.jpg, .jpeg, .png, .webp, .gif, .bmp, .avif`
+- **Images:** `.jpg, .jpeg, .png, .webp, .gif, .avif` in Gallery (`.bmp` opens in Files, not Gallery)
 - **Archives:** `.zim` (offline Wikipedia and other ZIM-format wikis). These need preparing: you can't just drop a `.zim` in. Add them with **Add ZIM archives** in [Travel Card Tools](#travel-card-tools).
-- **Games:** ROMs for the systems EmulatorJS supports (GB, GBC, GBA, NES, SNES, Genesis, and others), `.wad` files for DOOM, plus `.html` files for built-in games
+- **Games:** ROMs for NES, SNES, Game Boy, Game Boy Color, GBA, Genesis and Master System (their emulators are on the card), `.wad` files for DOOM, plus `.html` files for built-in games. N64 and PlayStation games show only once you add an emulator core for them to `/EmulatorJS/data/cores`: Travel never fetches one from the internet.
 - **Maps:** map packs built with Travel Card Tools, in `/Maps`
 - **Recipes:** `.md`, `.cook`, or `.json` files in `/Cookbook`
 - **3D Models:** `.stl`, `.3mf`, `.obj` in `/Workshop`
@@ -332,6 +332,6 @@ What Travel still needs (a stable release, Play on TV on a real Chromecast, phot
 
 ## License
 
-GPL-3.0-or-later ([LICENSE](LICENSE)); the case models are CC BY-SA 4.0. Build it, change it, sell it, as long as you share the source with whoever gets it and give your version its own name and logo. [LICENSING.md](LICENSING.md) explains what's covered, and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists the other projects that ship with it.
+GPL-3.0-or-later ([LICENSE](LICENSE)); the case models are CC BY-SA 4.0. Build it, change it, sell it, as long as you share the source with whoever gets it and give your version its own name and logo. If you sell units, take the SNES and Genesis emulator cores off their cards: their licences forbid commercial use. [LICENSING.md](LICENSING.md) explains what's covered, and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists the other projects that ship with it.
 
 Contributions via pull requests are welcome.

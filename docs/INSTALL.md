@@ -5,7 +5,8 @@ This guide takes you from nothing to a working Travel unit: what to buy, how to 
 the first time it starts. It also covers updating later and fixing the usual problems.
 
 It is written for this fork, [tunlezah/travel](https://github.com/tunlezah/travel), and was last
-checked against its source on 2026-11-27 (firmware 5.0.1, renumbered 1.0.0 for the first release). Both the pinned build
+checked against its source on 2026-11-28 (firmware 1.0.1; before 1.0.0 this fork's builds called themselves 5.0.1). In
+the build check on 2026-11-27, both the pinned build
 (`tools/build.sh`) and an Arduino-IDE-style build (plain `arduino-cli` with the same core and
 library versions) compiled cleanly in that check. The flashing steps follow the repository's own
 scripts and esptool's documentation but were not run against a board in that check.
@@ -77,7 +78,7 @@ most failed builds come from. Builds from Route C work but are not byte-identica
 | **A computer** | To compile and flash. See the routes above for what each needs. |
 | **A USB cable that carries data** (USB-C board) | Many cheap cables are power-only and the computer will never see the board. The USB-A board plugs straight into a USB-A port; a short USB-A extension cable makes it easier to reach. |
 | **SD card reader** | To set up the card from your computer. (Travel's own USB mode can do this later, see [10.3](#103-reaching-the-card-without-taking-it-out).) |
-| Optional: microSD extender, 3D-printed case | A microSD extender makes the card easier to reach inside a case. The `case/` folder has a bottom and a top for each board. |
+| Optional: microSD extender, 3D-printed case | A microSD extender makes the card easier to reach inside a case. The `case/` folder has one bottom for both boards and a top for each. |
 
 Drawings and a 3D model of both boards are on [Waveshare's wiki](https://www.waveshare.com/wiki/ESP32-S3-LCD-1.47).
 
@@ -103,8 +104,9 @@ The flash page writes the latest release on the experimental channel (the page n
 3. Put the board in download mode (see [7.1](#71-put-the-board-in-download-mode)) and plug it in.
 4. Pick **USB-A** or **USB-C** to match your board, choose **Install**, and pick the serial port
    the browser offers.
-5. On a board that already runs Travel, leave **Erase device unticked**. That keeps its
-   settings (admin password, hotspot, WiFi). On a brand-new board it doesn't matter.
+5. On a board that already runs Travel, leave **Erase device unticked**. That keeps the settings
+   stored on the board (admin password, WiFi Mode network). The hotspot's name and password are
+   on the card, so they stay either way. On a brand-new board it doesn't matter.
 6. Wait for it to finish (under a minute). If you put the board in download mode with the BOOT
    button, unplug it and plug it back in to start Travel. Then go on to
    [8. Prepare the microSD card](#8-prepare-the-microsd-card).
@@ -213,13 +215,11 @@ On a slow connection the downloads dominate. Later builds only recompile what ch
 The files land in `dist/`. Section [5.6](#56-what-the-build-produces) explains them; for
 flashing you only need the four listed in [7.4](#74-option-2-esptool-by-hand-any-os).
 
-Compiler warnings are hidden by default. If you turn them on, two are expected and harmless:
+`tools/build.sh` always hides compiler warnings. With warnings on (in the Arduino IDE, say), one
+is expected and harmless:
 
 - `Hotspot password is still the CHANGEBEFORECOMPILE placeholder`: the board will make its own
   random hotspot password on first start (see [5.5](#55-optional-your-own-hotspot-password-and-name)).
-- `NomadReleaseKeys.h is the placeholder: this build refuses over-the-air updates`: until this
-  fork's owner publishes signing keys, firmware updates go over USB only. See
-  [10.1](#101-firmware).
 
 **Next:** [7. Flash the firmware](#7-flash-the-firmware-onto-the-board). On Linux,
 `tools/flash-nomad.sh` builds and flashes in one step ([7.3](#73-option-1-toolsflash-nomadsh-linux-builds-and-flashes)).
@@ -313,7 +313,9 @@ compiler flags).
 | `--docker` | Builds inside the pinned container. Needs `--reproducible` or `--release`. |
 | `--no-ota` | Firmware that refuses all over-the-air updates; USB only. |
 | `--define NAME[=NUMBER]` | Adds a `-D` compiler define. Not allowed with `--release`. |
-| `--no-profile` | Uses your own arduino-cli, core and libraries instead of the pinned ones. Unpinned. |
+| `--no-profile` | Uses your own arduino-cli, core and libraries instead of the pinned ones. Unpinned; dev builds only. |
+| `--sketch DIR` | Builds another copy of the sketch. Dev builds only. |
+| `--expect-channel NAME` | Fails unless `NomadUpdateConfig.h`'s default update channel is `NAME` (CI uses it). |
 | `--print-plan` | Shows what it would do, without building. |
 | `NOMAD_TOOLCHAIN=DIR` (environment) | Where the toolchain is kept. Default `~/.cache/nomad-toolchain`. |
 
@@ -347,7 +349,7 @@ accident):
 
 ### 5.6 What the build produces
 
-All in `dist/` (or `--out`), named `nomad-<version>-<board>…`, for example `nomad-1.0.0-s3-usba.bin`:
+All in `dist/` (or `--out`), named `nomad-<version>-<board>…`, for example `nomad-1.0.1-s3-usba.bin`:
 
 | File | Use it for |
 |---|---|
@@ -522,7 +524,8 @@ tools/flash-nomad.sh firmware/JcorpNomadProject "" /dev/ttyACM1   # name the por
   `firmware/JcorpNomadProject/build/dist/`.
 - It uses the pinned toolchain's esptool and resets with `--after watchdog-reset`, so the board
   restarts into Travel without a replug.
-- It finds the port with `udevadm`. At the end it waits up to 100 seconds for the hotspot to
+- It finds the port with `udevadm` before it builds, and stops with "no Espressif device found"
+  if no board is plugged in. At the end it waits up to 100 seconds for the hotspot to
   come back, using NetworkManager (`nmcli`). It looks for the build's default hotspot name:
   `NOMAD_DEFAULT_AP_SSID` from your `NomadLocal.h` if it sets one, otherwise `Travel` (from
   `NomadBrand.h`). If your card gives the hotspot its own name, run it with
@@ -558,10 +561,10 @@ cd dist
 esptool --chip esp32s3 --port /dev/ttyACM0 --baud 921600 \
   --before default-reset --after watchdog-reset \
   write-flash -z --flash-mode dio --flash-freq 80m --flash-size 16MB \
-  0x0     nomad-1.0.0-s3-usba-bootloader.bin \
-  0x8000  nomad-1.0.0-s3-usba-partitions.bin \
+  0x0     nomad-1.0.1-s3-usba-bootloader.bin \
+  0x8000  nomad-1.0.1-s3-usba-partitions.bin \
   0xe000  boot_app0.bin \
-  0x10000 nomad-1.0.0-s3-usba.bin
+  0x10000 nomad-1.0.1-s3-usba.bin
 ```
 
 On Windows PowerShell put it on one line (or end lines with a backtick `` ` `` instead of `\`),
@@ -569,10 +572,10 @@ and use your `COM` port. The short form does the same from the `.flash_args` fil
 
 ```bash
 esptool --chip esp32s3 --port /dev/ttyACM0 --before default-reset --after watchdog-reset \
-  write-flash @nomad-1.0.0-s3-usba.flash_args
+  write-flash @nomad-1.0.1-s3-usba.flash_args
 ```
 
-Replace `1.0.0` and `s3-usba` with the version and board in your file names.
+Replace `1.0.1` and `s3-usba` with the version and board in your file names.
 
 `--after watchdog-reset` matters: the ESP32-S3's built-in USB has no real reset line, so with
 esptool's default (`hard-reset`) the board can stay in the boot loader, printing
@@ -580,14 +583,15 @@ esptool's default (`hard-reset`) the board can stay in the boot loader, printing
 
 ### 7.5 Option 3: fresh install (wipes the settings)
 
-For a board that's new, or one you want to start over. This erases the admin password,
-hotspot settings and WiFi Mode network stored on the board. The microSD card isn't touched.
+For a board that's new, or one you want to start over. This erases what's stored on the board:
+the admin password, the WiFi Mode network and the board's own generated hotspot password. The
+microSD card isn't touched, so the hotspot name and password in use, which are on the card, stay.
 
 ```bash
 cd dist
 esptool --chip esp32s3 --port /dev/ttyACM0 erase-flash          # optional: wipes all 16 MB
 esptool --chip esp32s3 --port /dev/ttyACM0 --baud 921600 --after watchdog-reset \
-  write-flash 0x0 nomad-1.0.0-s3-usba-merged.bin
+  write-flash 0x0 nomad-1.0.1-s3-usba-merged.bin
 ```
 
 `-merged.bin` must go at `0x0`. It's the four files in one, with the gaps filled, which is what
@@ -634,7 +638,7 @@ What Travel needs:
   filesystem on a GPT card.
 
 **Windows:** in Explorer, right-click the card → **Format…** → File system **exFAT**,
-Allocation unit size **4096 bytes** (8192 on cards over 512 GB), Volume label `Travel`,
+Allocation unit size **4096 bytes** (8192 on cards over about 540 GB), Volume label `Travel`,
 **Start**. (Windows uses MBR on SD cards.)
 
 **macOS:** **Disk Utility** → **View → Show All Devices** → select the card itself (the top
@@ -697,7 +701,7 @@ Notes:
   show: a placeholder show, a small offline Wikipedia sample in `Archive/`, a map of Washington,
   DC in `Maps/dc/`, and built-in games. Keep it to try things out, or delete it.
 - `Travel-Card-Tools.zip` is the card tools, carried on the card so you always have them.
-- The copy is about 170 MB.
+- The copy is about 160 MB.
 
 ### 8.3 Add your media
 
@@ -760,8 +764,9 @@ in the board.
 **Optional: WiFi Mode and Play on TV.** To join a network (in a hotel, your travel router)
 instead of running a hotspot: admin panel → **Network** → **WiFi Mode**. It needs the admin
 password. Tick **Reconnect on every boot** if Travel should stay on that network: without it,
-unplugging brings the hotspot back. Just plugged in, it waits up to 90 seconds for the network,
-for a router switched on at the same time. Read the limits in the
+unplugging brings the hotspot back. With it ticked, a Travel that has just been plugged in waits
+up to 90 seconds for the network, for a router switched on at the same time (20 seconds if the
+network refuses the password). Read the limits in the
 [README's Quick Start](../README.md#quick-start), step 10, first. To cast films to a Chromecast on that network, turn on **Play on TV (Chromecast)** under
 **Pages**; [play-on-tv.md](play-on-tv.md) describes the travel-router setup it's made for.
 
@@ -785,7 +790,7 @@ into download mode without unplugging.
 
 After updating to firmware with the new sign-in, sign in to the admin panel again.
 
-**Over the air (admin panel → Firmware).** Travel installs only firmware **signed** with a key
+**Over the air (admin panel → Device → Firmware).** Travel installs only firmware **signed** with a key
 compiled into it (`firmware/JcorpNomadProject/NomadReleaseKeys.h`): Travel's release keys,
 `tunlezah-2026a` and its offline backup `tunlezah-2026b`
 ([README: the key ids](../README.md#moving-a-unit-to-travels-updates)).
@@ -899,8 +904,9 @@ starts. Don't run Card Tools' **Speed up archives** over USB mode; use a card re
 | New files don't show up | Rebuild the index: admin panel → **Library** → **Library index** → **Start scan**, or Card Tools menu item 9 (**Rebuild the media index**). Check the folder rules ([8.3](#83-add-your-media)). |
 | A video won't play, or plays without sound | Browser codec support. Run Card Tools' **Fix videos**. |
 | Phone doesn't open Travel by itself | Go to `http://traveller.lan/` or `http://192.168.4.1/`. Turn off the phone's mobile data if it keeps leaving the hotspot for lacking internet. |
-| Admin panel says over-the-air firmware isn't signed or is refused | Expected until this fork publishes signing keys. Update over USB ([10.1](#101-firmware)). |
-| Travel crashed or restarted on its own | Admin panel → **Device** → **Support file** → **Save support file**, then decode it with the `.elf` from the same build: `python3 -I tools/build/decode-crash.py support.json --elf-dir dist/` ([building-and-verifying.md](building-and-verifying.md#decoding-a-crash)). |
+| Admin panel says over-the-air firmware isn't signed or is refused | The unit runs firmware from before 1.0.0, from another project, or built with `--no-ota`, or the file isn't a signed release for this board. Flash a release over USB once ([10.1](#101-firmware)). |
+| Check for updates says the update site has no firmware for this board on the stable channel | Nothing is on stable yet. Set **Update channel** to **Experimental** ([10.1](#101-firmware)). |
+| Travel crashed or restarted on its own | Admin panel → **Device** → **Support file** → **Save support file**, then decode it with the `.elf` from the same build (each release has its own): `python3 -I tools/build/decode-crash.py support.json --elf-dir dist/`. It needs `addr2line`, from one `tools/build.sh` run or `--addr2line PATH` ([building-and-verifying.md](building-and-verifying.md#decoding-a-crash)). |
 
 ---
 
@@ -926,6 +932,8 @@ bash tools/uitest/run.sh             # signed interface manifest parsing
 bash tools/setuptest/run.sh          # first-run and recovery rules (node)
 bash tools/updatecfg/check.sh        # update source points at this fork
 bash tools/card-tools/run.sh         # card tools (node)
+bash tools/casttest/run.sh           # Play on TV's Cast protocol, and a fake Chromecast over TLS
+bash tools/webtest/run.sh            # the carried web server's request parsing and limits
 ```
 
 On Debian or Ubuntu, `sudo apt install build-essential libssl-dev openssl nodejs shellcheck`
@@ -946,7 +954,7 @@ plus `-DBOARD_USB_C=1` for the 1.47B.
 |---|---|
 | `0x0` | Bootloader |
 | `0x8000` | Partition table |
-| `0x9000`–`0xDFFF` | NVS: the board's settings (admin password, hotspot password, WiFi Mode). A normal flash leaves it alone; `-merged.bin` and `erase-flash` wipe it. |
+| `0x9000`–`0xDFFF` | NVS: what's stored on the board (admin password, WiFi Mode network, the board's own generated hotspot password; the hotspot settings in use are on the card). A normal flash leaves it alone; `-merged.bin` and `erase-flash` wipe it. |
 | `0xe000` | `boot_app0` (which app slot to boot) |
 | `0x10000` | App (3 MB slot), plus a second slot for over-the-air updates |
 

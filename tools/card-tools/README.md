@@ -14,7 +14,7 @@ so treat it as experimental for now.
 ## Start here
 
 - **Windows:** double-click **`START-Windows.bat`**
-- **Linux:** open a terminal in this folder and run **`./start-linux.sh`**
+- **Linux** (and macOS, untested): open a terminal in this folder and run **`./start-linux.sh`**
 
 The first time, it sets up the libraries the tools need (this needs internet once). After that
 a menu opens. It finds your Travel card, you pick it from the list, and then you choose what you
@@ -23,7 +23,7 @@ want to do. You can do as many jobs as you want in a row, then pick **0** to qui
 ![Picking the card](docs/screens/01-start-pick-card.png)
 
 If your card doesn't show up, pick **"Type where the card is"** and enter where it is, for
-example `E:\` on Windows or `/media/you/NOMAD` on Linux.
+example `E:\` on Windows or `/media/you/Travel` on Linux.
 
 ---
 
@@ -37,9 +37,6 @@ example `E:\` on Windows or `/media/you/NOMAD` on Linux.
 | **Maps** | [Download map packs](#10-download-map-packs), [Download map tiles](#11-download-map-tiles), [Build map packs yourself](#12-build-map-packs-yourself), [Map areas and sizes](#13-map-areas-and-sizes), [Shrink map tiles](#14-shrink-map-tiles) |
 | **Translation** | [Translation languages](#15-translation-languages) |
 | **The card** | [Format a card](#16-format-a-card) |
-
-Map packs, Gallery previews and Speed up games need firmware 4.8 or newer (the experimental branch for
-now), firmware and card files both.
 
 ---
 
@@ -154,8 +151,7 @@ Two jobs for **Movies** and **Shows**. It tells you what each would do, and you 
 Compresses the games in **Games** so each one starts in about half the time. Covers and the
 saves on people's phones keep working like before.
 
-- Needs firmware 4.8 or newer. On an older Travel the compressed games won't start,
-  `python3 games_prepare.py --undo` puts them back.
+- `python3 games_prepare.py --undo` puts every game back as it was.
 
 ![Speed up games](docs/screens/60-speed-up-games.png)
 
@@ -231,7 +227,8 @@ Converts a map area's tiles to WebP, about 40% smaller. The original tiles get r
 Installs offline language packs so the **Translate** page works with no internet. Translating
 happens on the phone, so Travel doesn't have to do any heavy lifting.
 
-- Each language works both ways, so English to Spanish and Spanish to English.
+- Each language works both ways, so English to Spanish and Spanish to English, except Korean,
+  Polish and Turkish, which translate into English only.
 - Comes in collections (`starter`, `asia`, `traveler`, `europe`, `world`) or single languages.
   `world` is everything, about 3.8 GB.
 - It checks the card has room first and skips packs already on it, so you can run it again to
@@ -244,7 +241,7 @@ happens on the phone, so Travel doesn't have to do any heavy lifting.
 ![Installing a language](docs/screens/86-translation-download.png)
 
 ### 16. Format a card
-Erases a card and sets it up as exFAT, named `NOMAD`. **Linux only.** It needs `exfatprogs`
+Erases a card and sets it up as exFAT, named `Travel`. **Linux only.** It needs `exfatprogs`
 and asks for your password.
 
 - This **deletes everything on the card!** It only lists memory cards and other removable
@@ -258,7 +255,7 @@ and asks for your password.
 then rebuild the index last so it has everything. Maps and languages can go on any time.
 
 **Some pages are off on a new card:** Games, Maps, Archive, Chat, Translate, Cookbook and
-Workshop. Turn them on in the admin panel under **Pages** (**Menu Pages** before 4.8). The tools let you know if the page you just
+Workshop. Turn them on in the admin panel under **Pages**. The tools let you know if the page you just
 added to is off.
 
 ---
@@ -329,19 +326,20 @@ python3 add_media.py --check                 # what will this card actually show
 python3 add_media.py --rules                 # every folder's formats and layout
 python3 add_media.py ~/rips --to Shows       # copy, checking formats first
 python3 import_zim.py ~/Downloads            # add every .zim in a folder
-python3 zim_prepare.py -o /media/you/NOMAD --all --yes   # speed up every archive on a card
-python3 fix_videos.py /media/you/NOMAD --check   # just list what's wrong
-python3 pictures.py /media/you/NOMAD --check # what the Pictures jobs would do
-python3 subtitles.py /media/you/NOMAD        # subtitles out of every video
-python3 build_index.py /media/you/NOMAD      # rebuild the index
+python3 zim_prepare.py -o /media/you/Travel --all --yes   # speed up every archive on a card
+python3 fix_videos.py /media/you/Travel --check   # just list what's wrong
+python3 pictures.py /media/you/Travel --check # what the Pictures jobs would do
+python3 subtitles.py /media/you/Travel        # subtitles out of every video
+python3 build_index.py /media/you/Travel      # rebuild the index
 python3 translate_packs.py --list            # language packs and sizes
-python3 translate_packs.py --add world       # every language, both ways
+python3 translate_packs.py --add world       # every language
 python3 map_buckets.py --list states         # sizes for every state
 python3 map_tiles.py --name "Pennsylvania" --bbox -80.52,39.72,-74.69,42.27 --zooms 6-12
 ```
 
-Add `-o E:\` (Windows) or `-o /media/you/NOMAD` (Linux) to skip the card picker. Every tool
-has `--help` with the rest of its options.
+To skip the card picker, give the card's path (`E:\` on Windows, `/media/you/Travel` on Linux):
+on its own, as in the examples above, or after `-o`, whichever the tool's `--help` shows. Every
+tool has `--help` with the rest of its options.
 
 ### Map region format
 
@@ -372,12 +370,12 @@ you, but if you want to make one by hand:
 - `tilePath` is optional and defaults to `tiles/{z}/{x}/{y}.jpg`. Set it if your tiles are
   `.webp` or `.png`.
 - Tiles are normal XYZ map tiles, the same kind Leaflet and OpenStreetMap use.
-- Travel lists up to 64 regions, and skips folders that start with `.`.
+- Travel lists up to 160 regions, and skips folders that start with `.`.
 
 ---
 
 ## License
 
-Same as Travel itself: [GPL-3.0](LICENSE). Build it, change it, sell it, as long as you share the
+Same as Travel itself: [GPL-3.0-or-later](LICENSE). Build it, change it, sell it, as long as you share the
 source with whoever gets it and give your version its own name. The Jcorp, Nomad and Travel names
 and logos aren't covered. These tools come from the original author's Nomad Tools.
