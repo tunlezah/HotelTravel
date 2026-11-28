@@ -31,6 +31,7 @@ typedef struct {
 void setupScreenShow(const SetupScreenMsg *m);
 void setupScreenHide(void);
 int setupScreenShown(void);   // 0 none, 1 strip, 2 code page
+int setupScreenStripTop(void);   // the strip's top y, or 0 when the strip isn't showing (NomadMain.h, mainSetStrip)
 
 #ifdef __cplusplus
 }

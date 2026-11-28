@@ -229,11 +229,12 @@ class Site(Fixture):
         self.assertTrue(os.path.exists(os.path.join(out, "update", "v1", "experimental", "ui-manifest.txt")))
 
     def test_nothing_released_with_placeholder_keys(self):
-        # today's state: channels.json points at nothing and the keys are the placeholder
+        # a repository before its first release: no channel names a release, and the keys are
+        # the placeholder (its own channels file: the committed one moves with every release)
         placeholder = os.path.join(self.d, "placeholder.h")
         with open(placeholder, "w") as f:
             f.write(nomadfw.render_fw_release([], placeholder=True))
-        rc, out, msg = self.build(os.path.join(REPO, "release", "channels.json"), trust=placeholder)
+        rc, out, msg = self.build(self.channels(), trust=placeholder)
         self.assertEqual(rc, 0, msg)
         for ch in A.REQUIRED_CHANNELS:
             self.assertEqual(json.loads(nomadfw.slurp(os.path.join(out, "update", "v1", ch, "firmware.json")))["boards"], {})
@@ -388,9 +389,15 @@ class Refusals(Fixture):
 
 class Channels(Fixture):
     def test_committed_file(self):
+        # what the channels name changes with every release (publish.sh --channel, set-channel);
+        # what must hold is the shape: the required channels, each empty or a release tag, laid
+        # out the way set-channel writes it
         path = os.path.join(REPO, "release", "channels.json")
         chans = A.parse_channels(nomadfw.slurp(path, text=True))
-        self.assertEqual({c: v["tag"] for c, v in chans.items()}, {"stable": None, "experimental": None})
+        for ch in A.REQUIRED_CHANNELS:
+            self.assertIn(ch, chans)
+        for ch, v in chans.items():
+            self.assertTrue(v["tag"] is None or A.TAG_RE.match(v["tag"]), "%s: %r" % (ch, v["tag"]))
         self.assertEqual(nomadfw.slurp(path, text=True), A.render_channels(chans), "keep set-channel's layout")
 
     def test_shapes_refused(self):
@@ -409,8 +416,7 @@ class Channels(Fixture):
                 A.parse_channels(text)
 
     def test_set_channel(self):
-        path = os.path.join(self.d, "channels.json")
-        shutil.copy(os.path.join(REPO, "release", "channels.json"), path)
+        path = self.channels()   # nothing released: not the committed file, which moves with releases
         self.assertEqual(self.run_main("set-channel", path, "experimental", "v5.0.2")[0], 0)
         self.assertEqual(self.run_main("set-channel", path, "bench-test", "v5.0.2")[0], 0)
         chans = A.parse_channels(nomadfw.slurp(path, text=True))

@@ -19,6 +19,11 @@ void mainSetCount(int n);
 void mainSetCardFull(int full);
 // The QR code's text (a WIFI: join string, or Nomad's address in WiFi Mode), or NULL for the tree.
 void mainSetQr(const char *payload);
+// The first-run join strip (NomadSetupScreen.h) covers the bottom of the screen from y = top
+// down, or 0 when it isn't showing. While it shows, the QR code moves up into the space of
+// "Connect to:" and the network pill (the strip names the network too), so nothing covers it;
+// if even that isn't room enough, the code is drawn smaller rather than covered.
+void mainSetStrip(int top);
 
 // "WIFI:T:WPA;S:<name>;P:<password>;;" with the characters the format reserves escaped;
 // an empty password gives an open network. Returns false if it doesn't fit.

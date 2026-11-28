@@ -2968,6 +2968,7 @@ static void nomadApplySetupScreen() {
   } else if (setupScreenShown()) {
     setupScreenHide();
   }
+  mainSetStrip(setupScreenStripTop());   // the QR code moves clear of the strip
   screenBacklight(nomadScreenBrightness());
 }
 

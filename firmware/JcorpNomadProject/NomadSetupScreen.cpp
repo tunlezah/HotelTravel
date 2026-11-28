@@ -51,6 +51,14 @@ void setupScreenHide(void) {
 
 int setupScreenShown(void) { return s_shown; }
 
+int setupScreenStripTop(void) {
+  if (s_shown != 1 || !s_root) return 0;
+  lv_obj_update_layout(s_root);   // its height comes from its text: lay it out first
+  lv_area_t a;
+  lv_obj_get_coords(s_root, &a);
+  return a.y1 > 0 ? a.y1 : 1;
+}
+
 void setupScreenShow(const SetupScreenMsg *m) {
   setupScreenHide();
   s_root = lv_obj_create(lv_layer_top());
