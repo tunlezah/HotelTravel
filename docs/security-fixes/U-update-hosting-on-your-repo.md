@@ -3,7 +3,8 @@
 > **2026-11-27:** the repository was renamed to `tunlezah/travel` before any release. Read
 > `tunlezah/nomad` here as `tunlezah/travel`, and `https://tunlezah.github.io/nomad/` as
 > `https://tunlezah.github.io/travel/`. The live values are in `NomadUpdateConfig.h` and
-> `tools/updatecfg/check.sh`.
+> `tools/updatecfg/check.sh`. **2026-11-28:** Travel's first release is numbered 1.0.0, not
+> 5.0.1; read the tag `v5.0.1` here as `v1.0.0`.
 
 > **Read [README.md](README.md) first.** Its global power rules apply here, and its cross-workstream decisions override this doc where they differ: **D1** (one key set, as recommended here), **D2** (signed interface manifests carry a `channels` list; `publish.sh` signs ordinary releases `channels experimental stable`), **D3** (`ui-manifest.txt` / `ui-manifest-<version>.txt` replace `manifest.json` / `ui-manifest-<v>.json`) and **D9** (the map-pack confinement in §4.6 is implemented inside 6.4's card-tools change).
 

@@ -16,10 +16,13 @@
 #include "NomadBrand.h"   // NOMAD_APP_NAME, the product's name: this fork's too
 
 // The firmware version, the only place it is written. Releases are tagged v<this>, and
-// tools/build.sh --release checks the tag against it. Numbers only (5.0.1, 5.0.2, ...):
-// fwCompare reads up to four numbers, so "5.1.0-rc1" would count as 5.1.0.
+// tools/build.sh --release checks the tag against it. Numbers only (1.0.0, 1.0.1, ...):
+// fwCompare reads up to four numbers, so "1.1.0-rc1" would count as 1.1.0.
+// Travel numbers its own releases from 1.0.0 (2026-11-28). Before that this fork's builds
+// said 5.0.1, after upstream's 5.0; a unit still on one of those takes 1.0.0 over USB only
+// (over the air it takes only a newer version, and those builds had no keys anyway).
 #ifndef NOMAD_FW_VERSION
-#define NOMAD_FW_VERSION "5.0.1"
+#define NOMAD_FW_VERSION "1.0.0"
 #endif
 
 // named in messages and the admin panel

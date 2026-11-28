@@ -5,7 +5,7 @@ This guide takes you from nothing to a working Travel unit: what to buy, how to 
 the first time it starts. It also covers updating later and fixing the usual problems.
 
 It is written for this fork, [tunlezah/travel](https://github.com/tunlezah/travel), and was last
-checked against its source on 2026-11-27 (firmware 5.0.1). Both the pinned build
+checked against its source on 2026-11-27 (firmware 5.0.1, renumbered 1.0.0 for the first release). Both the pinned build
 (`tools/build.sh`) and an Arduino-IDE-style build (plain `arduino-cli` with the same core and
 library versions) compiled cleanly in that check. The flashing steps follow the repository's own
 scripts and esptool's documentation but were not run against a board in that check.
@@ -340,7 +340,7 @@ accident):
 
 ### 5.6 What the build produces
 
-All in `dist/` (or `--out`), named `nomad-<version>-<board>…`, for example `nomad-5.0.1-s3-usba.bin`:
+All in `dist/` (or `--out`), named `nomad-<version>-<board>…`, for example `nomad-1.0.0-s3-usba.bin`:
 
 | File | Use it for |
 |---|---|
@@ -551,10 +551,10 @@ cd dist
 esptool --chip esp32s3 --port /dev/ttyACM0 --baud 921600 \
   --before default-reset --after watchdog-reset \
   write-flash -z --flash-mode dio --flash-freq 80m --flash-size 16MB \
-  0x0     nomad-5.0.1-s3-usba-bootloader.bin \
-  0x8000  nomad-5.0.1-s3-usba-partitions.bin \
+  0x0     nomad-1.0.0-s3-usba-bootloader.bin \
+  0x8000  nomad-1.0.0-s3-usba-partitions.bin \
   0xe000  boot_app0.bin \
-  0x10000 nomad-5.0.1-s3-usba.bin
+  0x10000 nomad-1.0.0-s3-usba.bin
 ```
 
 On Windows PowerShell put it on one line (or end lines with a backtick `` ` `` instead of `\`),
@@ -562,10 +562,10 @@ and use your `COM` port. The short form does the same from the `.flash_args` fil
 
 ```bash
 esptool --chip esp32s3 --port /dev/ttyACM0 --before default-reset --after watchdog-reset \
-  write-flash @nomad-5.0.1-s3-usba.flash_args
+  write-flash @nomad-1.0.0-s3-usba.flash_args
 ```
 
-Replace `5.0.1` and `s3-usba` with the version and board in your file names.
+Replace `1.0.0` and `s3-usba` with the version and board in your file names.
 
 `--after watchdog-reset` matters: the ESP32-S3's built-in USB has no real reset line, so with
 esptool's default (`hard-reset`) the board can stay in the boot loader, printing
@@ -580,7 +580,7 @@ hotspot settings and WiFi Mode network stored on the board. The microSD card isn
 cd dist
 esptool --chip esp32s3 --port /dev/ttyACM0 erase-flash          # optional: wipes all 16 MB
 esptool --chip esp32s3 --port /dev/ttyACM0 --baud 921600 --after watchdog-reset \
-  write-flash 0x0 nomad-5.0.1-s3-usba-merged.bin
+  write-flash 0x0 nomad-1.0.0-s3-usba-merged.bin
 ```
 
 `-merged.bin` must go at `0x0`. It's the four files in one, with the gaps filled, which is what

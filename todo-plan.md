@@ -50,7 +50,7 @@ What still says `nomad`:
 |---|---|
 | Who | Agent |
 | Effort | S |
-| Order | **Must be in the commit you tag v5.0.1.** Renaming after a release needs a bridging release (U §4.9). |
+| Order | **Must be in the commit you tag v1.0.0.** Renaming after a release needs a bridging release (U §4.9). |
 
 **Gap:** CI only checks that `NomadUpdateConfig.h` and `admin.js` agree. A partial rename of the release tools or the docs would still pass. You could make `check.sh` fail on the old name anywhere outside `docs/security-fixes/`.
 
@@ -63,7 +63,7 @@ What still says `nomad`:
 
 These were each checked against the code.
 
-| # | Issue | Where | Fix | Who | Effort | Before v5.0.1? |
+| # | Issue | Where | Fix | Who | Effort | Before v1.0.0? |
 |---|---|---|---|---|---|---|
 | B1 | **Every `--release` build fails.** `build.sh` refuses any image containing `CHANGEBEFORECOMPILE`, but that string is always in the image as the constant the firmware compares against. A `v*` tag would never get a draft release. | `tools/build.sh:399-401`, `JcorpNomadProject.ino:898,929` | Replace it with a positive check, for example a `pwgen=1` field in the build stamp showing that the per-board password code is in. Add a case to `tools/build/test-plan.sh`. | Agent | S | **Yes, a blocker** |
 | B2 | **The repository is private on GitHub Free.** Pages, tag rulesets and environment branch rules all need it public (or Pro). A history scan found no committed private keys or `NomadLocal.h`. | GitHub settings | Settings → General → Danger zone → Change visibility → Public. | Owner | S | **Yes, a blocker** |
@@ -90,7 +90,7 @@ These were each checked against the code.
    - fixing the wrong statements in `docs/play-on-tv.md` (§2)
 2. **Your decisions** ([Decisions for you](#decisions-for-you)). Most have a clear recommendation.
 3. **Your GitHub and keys steps:** make the repository public (B2), generate the keys, change the settings. Then the agent commits `NomadReleaseKeys.h`.
-4. **Tag v5.0.1 → `publish.sh` → the experimental channel.** Test on hardware: flashing (§8), Play on TV (§2), the flash page (§1).
+4. **Tag v1.0.0 → `publish.sh` → the experimental channel.** Test on hardware: flashing (§8), Play on TV (§2), the flash page (§1).
 5. **Set the stable channel**, then update the README and INSTALL for the release (§1, step 9).
 6. **After the release:** the hotel guide (§10), screenshots and photos (§4), the case (§5), streaming numbers and macOS (§8), and the rest of the security backlog.
 
@@ -149,15 +149,15 @@ Commit it to main. All host suites still pass with real keys.
 
 **Step 4. Tag.**
 ```bash
-git tag -a v5.0.1 -m "Travel 5.0.1" && git push origin v5.0.1
+git tag -a v1.0.0 -m "Travel 1.0.0" && git push origin v1.0.0
 ```
 CI then runs, in order: host-tests (including the real-keys check), a `--release` build of both boards, the interface zip (`--no-previous`), a Docker rebuild that must match byte for byte, and a **draft** release.
 
-v5.0.1 is still the right version: CI requires the tag to match `NomadUpdateConfig.h`. If a tag build fails, delete the tag and re-tag after the fix; don't bump the version.
+The version is 1.0.0, Travel's first (renumbered from 5.0.1 on 2026-11-28): CI requires the tag to match `NomadUpdateConfig.h`. If a tag build fails, delete the tag and re-tag after the fix; don't bump the version.
 
 **Step 5. Publish** (Owner: it needs your key, `gh auth login` and Docker).
 ```bash
-tools/release/publish.sh v5.0.1 --channel experimental
+tools/release/publish.sh v1.0.0 --channel experimental
 ```
 It:
 1. checks the draft's hashes and commit
@@ -170,7 +170,7 @@ Set a git identity first (B10).
 
 **Step 6. Stable channel.** New units follow **stable** (`NomadUpdateConfig.h:54`), so until it's set they get a 404 for the interface list. After testing on experimental:
 ```bash
-python3 -I tools/release/assemble_site.py set-channel release/channels.json stable v5.0.1
+python3 -I tools/release/assemble_site.py set-channel release/channels.json stable v1.0.0
 ```
 Commit and push to main. `publish-channels.yml` then deploys the site and smoke-tests it.
 
@@ -189,12 +189,12 @@ bash tools/release/check-site.sh --site https://tunlezah.github.io/travel/
   - badge (:13), status (:36)
   - :51, :96, :97
   - :135, :137, :143
-  - :145: also add the key ids to the release notes with `gh release edit v5.0.1 --notes-file`; CI writes none
+  - :145: also add the key ids to the release notes with `gh release edit v1.0.0 --notes-file`; CI writes none
   - :147 (key ids), :171 (Quick Start 1)
 - **docs/INSTALL.md:** :44, :52-57, :97, :101, §10.1 (:778-783), and §10.2 (:801), which todo.md doesn't list.
 - **docs/building-and-verifying.md:67**, also not listed in todo.md.
 
-**Step 10. USB-flash each existing unit once** (Owner). Dev units already report 5.0.1, so a USB flash is the only way they move to the signed release.
+**Step 10. USB-flash each existing unit once** (Owner). Dev units report 5.0.1, higher than 1.0.0, and have no keys, so a USB flash is the only way they move to the signed release.
 
 ---
 
@@ -288,7 +288,7 @@ Page titles, firmware HTTP replies and the device screen already use `NOMAD_APP_
   - the `.nomadfw` extension: `admin.js:2582` refuses other extensions
   - the `nomad-*.js` names on cards
   - the `X-Nomad-Admin` header, the `nomad_admin` cookie and the storage keys: renaming them breaks sign-in when card and firmware versions differ, and loses guests' progress
-- **Optional, free now and costly later:** before the v5.0.1 tag, rename the release files from `nomad-<v>-<board>` and `nomad-ui-<v>.zip` to `travel-…`, and `~/.nomad-keys` to `~/.travel-keys`. People see the release file names on the Releases page. After the first tag, the site would have to support both names.
+- **Optional, free now and costly later:** before the v1.0.0 tag, rename the release files from `nomad-<v>-<board>` and `nomad-ui-<v>.zip` to `travel-…`, and `~/.nomad-keys` to `~/.travel-keys`. People see the release file names on the Releases page. After the first tag, the site would have to support both names.
 - Record a "never rename" list in `NomadBrand.h`.
 - If you drop upstream completely, rename in this order: the folder, `.ino` and flash script in one commit with CI; then the Nomad* files and `NOMAD_*` macros. Never the contract list above.
 

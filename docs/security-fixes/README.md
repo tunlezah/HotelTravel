@@ -3,7 +3,8 @@
 > **2026-11-27:** the repository was renamed to `tunlezah/travel` before any release. Read
 > `tunlezah/nomad` here as `tunlezah/travel`, and `https://tunlezah.github.io/nomad/` as
 > `https://tunlezah.github.io/travel/`. The live values are in `NomadUpdateConfig.h` and
-> `tools/updatecfg/check.sh`.
+> `tools/updatecfg/check.sh`. **2026-11-28:** Travel's first release is numbered 1.0.0, not
+> 5.0.1; read the tag `v5.0.1` here as `v1.0.0`.
 
 This pack turns the security and reliability review of Jcorp Nomad (this fork, `tunlezah/nomad`, reviewed 2026-11-25) into work a coding agent can implement. It covers the seven "Before you use it" steps from section 6 of that review, plus moving all updates to this repo and the owner's UI redesign spec (R). Each step becomes a code fix, so the device is safe without the owner having to remember the advice. Everything else the review found is listed under [Future fixes](#future-fixes).
 
