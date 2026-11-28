@@ -64,7 +64,7 @@ This build refuses every uploaded or downloaded firmware file at once, before wr
 
 ## With your own signing key
 
-A unit only takes over-the-air firmware signed by a key compiled into it (`NomadReleaseKeys.h`). Until the owner of this fork generates keys, that file is a placeholder with no keys, so every OTA file is refused and USB is the only way to update. To use your own key:
+A unit only takes over-the-air firmware signed by a key compiled into it (`NomadReleaseKeys.h`). This repository's copy holds Travel's release keys, `tunlezah-2026a` and its offline backup `tunlezah-2026b` (their ids are in the [README](../README.md#moving-a-unit-to-travels-updates)), so a build from this source takes Travel's signed releases. To sign builds of your own instead, replace them with your own keys:
 
 ```bash
 pip install --require-hashes -r tools/requirements-release.txt
@@ -119,6 +119,27 @@ python3 -I tools/ui-manifest.py build --template SD_Card_Template --channels "ex
 
 The release scripts (U) put the signed list at `update/v1/<channel>/ui-manifest.txt` on the
 project's Pages site, with the files under `update/v1/ui/<version>/`.
+
+## How a release is made
+
+1. Bump `NOMAD_FW_VERSION` in `firmware/JcorpNomadProject/NomadUpdateConfig.h` (numbers only),
+   merge it to main, then push an annotated tag `v<that version>`.
+2. CI (`.github/workflows/firmware.yml`) runs the host tests, makes `--release` builds of both
+   boards, rebuilds them in Docker to check they match byte for byte, makes the interface zip
+   and its unsigned list (`tools/release/ui-assets.sh`), and puts it all in a **draft** release.
+   CI holds no keys.
+3. The owner runs `tools/release/publish.sh v<version> --channel experimental` on their own
+   machine. It downloads the draft, rebuilds it in Docker and compares, signs both `.nomadfw`
+   files and the interface list offline, verifies everything, publishes the release and points
+   the channel at it in `release/channels.json`.
+4. That commit to main runs `.github/workflows/publish-channels.yml`, which rebuilds the Pages
+   site (`https://tunlezah.github.io/travel/`: the update channels and the flash page) from the
+   published releases, checking every signature against `NomadReleaseKeys.h`.
+
+To move a channel by hand (promoting a tested release to stable, or rolling one back), use
+`python3 -I tools/release/assemble_site.py set-channel release/channels.json stable v<version>`
+and commit the change to main. The full design is in
+[security-fixes/U-update-hosting-on-your-repo.md](security-fixes/U-update-hosting-on-your-repo.md).
 
 ## Decoding a crash
 

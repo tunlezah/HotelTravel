@@ -159,15 +159,16 @@ Whatever answers on port 8009 is read as hostile:
   of the TV's requests never waits.
 - Always there (measured: globals +2.1 KB): about 0.4 KB is Play on TV's own (the status, the
   queue, the locks and counters); about 1.7 KB is mbedTLS's cipher list and lwIP's DNS table,
-  which come with any TLS client and so with the firmware pull too once there are release keys
-  (see Flash). The device list (up to 8, and what the search left out) goes to PSRAM the first
+  which come with any TLS client and so with the firmware pull too, now that builds carry the
+  release keys (see Flash). The device list (up to 8, and what the search left out) goes to PSRAM the first
   time Travel searches; the TVs' names in it are small Strings, in internal RAM.
 - What the Chromecast streams is an ordinary `/media` reply: one viewer.
 - Flash: about 173 KB ("Sketch uses" 2,142,151 -> 2,315,539), most of it mbedTLS's TLS client;
   the device rule, the bounded reader, the failure log and `/api/cast/debug` are about 23 KB of
-  it (2,292,567 before them). Today's builds leave the firmware pull's TLS out (no release keys
-  yet, so it is dead code); once there are keys, the pull links the same client and Play on TV's
-  own share is about 63 KB.
+  it (2,292,567 before them). Those figures were measured before the release keys were added
+  (2026-11-28), when builds left the firmware pull's TLS out as dead code. Builds with the keys,
+  every release among them, link the same client for the pull, so Play on TV's own share is
+  about 63 KB.
 
 ## Tests
 

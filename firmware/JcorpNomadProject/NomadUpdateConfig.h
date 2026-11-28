@@ -63,9 +63,9 @@
 // (a 91-byte P-256 SubjectPublicKeyInfo)
 struct NomadPubKey { const char *name; const unsigned char *der; size_t len; };
 
-// The keys this build trusts, for firmware now and the interface manifest once 6.6 lands (one
-// key set for both, decision D1). Written by tools/nomadfw.py header --format fw-release; until
-// the owner makes keys it is a placeholder with NOMAD_FW_KEY_COUNT 0, and every over-the-air
+// The keys this build trusts, for firmware and the interface manifest (one key set for both,
+// decision D1). Written by tools/nomadfw.py header --format fw-release: Travel's release keys
+// since 2026-11-28. With NOMAD_FW_KEY_COUNT 0 (the placeholder before then) every over-the-air
 // file is refused before a byte is written. USB flashing always works.
 // Bench builds (tools/build.sh --define NOMAD_FW_DEVKEY) trust a throwaway key instead, made by
 // tools/nomadfw.py keygen --dev fw and never committed. Upstream's NomadFirmwareKey.h is not
