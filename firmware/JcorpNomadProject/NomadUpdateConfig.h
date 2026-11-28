@@ -22,7 +22,7 @@
 // said 5.0.1, after upstream's 5.0; a unit still on one of those takes 1.0.0 over USB only
 // (over the air it takes only a newer version, and those builds had no keys anyway).
 #ifndef NOMAD_FW_VERSION
-#define NOMAD_FW_VERSION "1.0.0"
+#define NOMAD_FW_VERSION "1.0.1"
 #endif
 
 // named in messages and the admin panel
