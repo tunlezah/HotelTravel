@@ -11,6 +11,11 @@ bad() { fail=$((fail + 1)); echo "FAIL  $*"; }
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export NOMAD_TOOLCHAIN="$tmp/tc"
+# build.sh takes the release tag from GITHUB_REF_NAME when it's set, and CI sets it on every
+# run: to the real tag (v1.0.0) when a tag is pushed. These cases build fake trees with their
+# own versions and tags, so a tag from outside must not leak in; the one case that wants a
+# CI-style tag sets it itself.
+unset GITHUB_REF_NAME GITHUB_REF GITHUB_REF_TYPE
 
 # expect NAME CODE PATTERN -- ARGS: run build.sh, check its exit code and that the output has PATTERN
 expect() {
