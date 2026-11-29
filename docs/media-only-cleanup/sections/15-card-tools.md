@@ -1228,30 +1228,45 @@ if __name__ == "__main__":
 
 ```
 $ python3 -I trial_edits.py tools/card-tools        -> main edits applied / follow-ups applied
-$ bash tools/card-tools/build-zip.sh                -> wrote SD_Card_Template/Travel-Card-Tools.zip (284167 bytes, 26 entries)
-$ bash tools/card-tools/run.sh (tail)
-  only in the committed zip: Travel-Card-Tools/nomad_route.py
-  Travel-Card-Tools/optimize_images.py differs (size, crc, sha256)
-  only in the committed zip: Travel-Card-Tools/optimize_tiles.py
-  only in the committed zip: Travel-Card-Tools/osm_extras.py
-  only in the committed zip: Travel-Card-Tools/osm_graph.py
-  only in the committed zip: Travel-Card-Tools/osm_pbf.py
-  Travel-Card-Tools/pictures.py differs (size, crc, sha256)
-  only in the committed zip: Travel-Card-Tools/pmtiles_extract.py
-  Travel-Card-Tools/requirements.lock differs (size, crc, sha256)
-  Travel-Card-Tools/requirements.txt differs (size, crc, sha256)
-  only in the committed zip: Travel-Card-Tools/route_pack.py
-  only in the committed zip: Travel-Card-Tools/route_tiles.py
-  only in the committed zip: Travel-Card-Tools/translate_packs.py
-  only in the committed zip: Travel-Card-Tools/translate_pins.json
-  only in the committed zip: Travel-Card-Tools/zim/
-  only in the committed zip: Travel-Card-Tools/zim/fzstd.min.js
-  only in the committed zip: Travel-Card-Tools/zim/nomad-zim.js
-  only in the committed zip: Travel-Card-Tools/zim/pins.json
-  only in the committed zip: Travel-Card-Tools/zim/zim_indexer.js
-  only in the committed zip: Travel-Card-Tools/zim_engine.py
-  only in the committed zip: Travel-Card-Tools/zim_prepare.py
-Run tools/card-tools/build-zip.sh and commit the zip with the change.
+$ bash tools/card-tools/build-zip.sh                -> wrote SD_Card_Template/Travel-Card-Tools.zip (284148 bytes, 26 entries; README not yet rewritten)
+$ bash tools/card-tools/run.sh   (full output; the one failure is the firmware-parity check, expected until .ino:5851 changes)
+== the committed Travel-Card-Tools.zip matches tools/card-tools/
+cardzip: OK, SD_Card_Template/Travel-Card-Tools.zip is byte-identical to a rebuild (26 entries)
+== the Python tools' unit tests
+..F....
+======================================================================
+FAIL: test_index_buckets_match_the_firmware (test_media_sections.SectionsTest.test_index_buckets_match_the_firmware)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/claude-0/-home-user-travel/0e8f1b1d-e67c-5d5a-a860-4bf3e8a5e6de/scratchpad/agents/15/trial/tools/card-tools/tests/test_media_sections.py", line 48, in test_index_buckets_match_the_firmware
+    self.assertEqual(build_index.BUCKETS, fw)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['/Sh[24 chars]', '/Gallery', '/'] != ['/Sh[24 chars]', '/Books', '/Gallery', '/Files', '/Games', '[24 chars] '/']
+
+First differing element 3:
+'/Gallery'
+'/Books'
+
+Second list contains 5 additional elements.
+First extra element 5:
+'/Files'
+
+- ['/Shows', '/Music', '/Movies', '/Gallery', '/']
++ ['/Shows',
++  '/Music',
++  '/Movies',
++  '/Books',
++  '/Gallery',
++  '/Files',
++  '/Games',
++  '/Cookbook',
++  '/Workshop',
++  '/']
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.029s
+
+FAILED (failures=1)
 
 $ uvx pyflakes *.py dev/*.py tests/*.py   (all four are older than this change)
 cards.py:142:5: 'ctypes.wintypes' imported but unused

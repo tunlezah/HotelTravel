@@ -376,10 +376,10 @@ static bool shouldSkipIndexingPath(const String &path) {
   return false;
 }
 ```
-Effect: `/api/index?path=/Books` answers as a path that will never be built (`:8325-8326`
-`willBuildThisFile` false), `enqueueIndexUpdateForPath` refuses it (`:6116-6120`), the boot scan logs it as
-skipped (`:6187-6191`), and the root index still lists the `/Books` folder name (entries are listed before
-the skip test, `:1690-1695`). Do **not** add `Books` to `build_index.py`'s `SKIP_FOLDERS` (that would drop the
+Effect: `/api/index?path=/Books` answers as a path that will never be built (`:8323-8324`
+`willBuildThisFile` false), `enqueueIndexUpdateForPath` refuses it (`:6108-6111`), the boot scan logs it as
+skipped (`:6188-6191`), and the root index still lists the `/Books` folder name (entries are counted and
+written before the recursion's skip test, `:1693-1698`). Do **not** add `Books` to `build_index.py`'s `SKIP_FOLDERS` (that would drop the
 entry from the PC-built root index and its signature would no longer match the device's).
 
 **f. Bucket lists.**
@@ -759,9 +759,9 @@ Modules: **A** (required) the removal itself; **B** (recommended) skip a leftove
 | `/Books/.nomad-no-cover.json` (card tools) | Unread | Leave |
 | `/.system-ui.json` with `books` in `hiddenPages`/`dlOff` | Ignored (6.2) | Nothing |
 | `/config/usage.json` v1 | Page counts misattributed | 6.4 |
-| Bookmarks to `/books`, `/epub?path=`, `/pdf?path=`, `/comics?path=` | No route; extensionless URLs fall to `onNotFound` (`ino:7378-7445`): landing/captive behaviour. `/books.html` etc. answer 404 "File not found" (`sendSdFile` `:6475-6477`) | Nothing; optional: none of the kept code redirects |
+| Bookmarks to `/books`, `/epub?path=`, `/pdf?path=`, `/comics?path=` | No route; extensionless URLs fall to `onNotFound` (`ino:7378-7445`): landing/captive behaviour. `/books.html` etc. answer 404 "File not found" (`sendSdFile` `:6476-6477`) | Nothing; optional: none of the kept code redirects |
 | OPDS apps subscribed to `http://<ip>/opds/root.xml` | Fall to `onNotFound`; `.xml` has a dot so `sendSdFile` → 404 | Release note |
-| Phone `localStorage` | `nomad:progress:v1` items of kind `epub/pdf/comic/audio` are no longer shown (menu filter `:996`) and age out (MAX 400, `nomad-utils.js:592-602`). Left behind, harmless: `nomad_resume_store_v1`, `nomad_audio_speed`, `nomadBooksSize`, `nomadBooksAnimated_v1`, `nomad_epub_progress_*`, `nomad_epub_font_pct`, `nomad_epub_flow`, `nomad_pdf_progress_*`, `nomad_comic_mode`, `nomad_comic_direction`, `comic_page_*`, `nomad_readaloud`. `nomad_marks_v1` is **shared** (Movies/Shows): never clear it | No cleanup code (per-phone, tiny) |
+| Phone `localStorage` | `nomad:progress:v1` items of kind `epub/pdf/comic/audio` are no longer shown (menu filter `:996`) and age out (MAX 400, `nomad-utils.js:593`, `:600-606`). Left behind, harmless: `nomad_resume_store_v1`, `nomad_audio_speed`, `nomadBooksSize`, `nomadBooksAnimated_v1`, `nomad_epub_progress_*`, `nomad_epub_font_pct`, `nomad_epub_flow`, `nomad_pdf_progress_*`, `nomad_comic_mode`, `nomad_comic_direction`, `comic_page_*`, `nomad_readaloud`. `nomad_marks_v1` is **shared** (Movies/Shows): never clear it | No cleanup code (per-phone, tiny) |
 | `sessionStorage` `nomadLoadGuard:/books.html` etc. (`books.html:10`) | Tab-scoped, gone with the tab | Nothing |
 | Service workers, Cache Storage | None registered by Books pages (grep: no `serviceWorker`, `caches.` in the four pages or readers). `epub.min.js` bundles localForage (`THIRD-PARTY-NOTICES.md:62`); epub.js 0.3 only uses it when a `store` is configured, which `nomad-epub-reader.js` does not do. UNVERIFIED in a browser | Nothing |
 
