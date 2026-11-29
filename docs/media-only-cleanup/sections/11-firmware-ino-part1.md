@@ -915,7 +915,7 @@ grep -nE '"books"|"files"|"games"|"maps"|"archive"|"translate"|"cookbook"|"works
 # expected exceptions: the /api/menu constant (E-H1), one line holding the six keys; and
 # o["files"] / stats.files at old lines 5128, 5179, 7203 (BreakdownStats file counts, kept).
 # Today it also hits the page-alias table at 7338-7357 (other half): it must be gone too.
-grep -nE 'epub|cbz|cbr' $f                           # must print nothing
+grep -nE 'epub|cbz|cbr' $f                           # must print nothing (today also 7352, the alias table)
 grep -nE '/archive/|/Archive/' $f                    # must print nothing
 grep -nE '/Archive' $f                               # only the skip at the old line 876 if U1 = keep
 grep -rnw 'kMenuPages' firmware/JcorpNomadProject    # only the .ino definition and its uses, plus NomadUsage.h
