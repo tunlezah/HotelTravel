@@ -21,8 +21,8 @@ Summary:
 4. **Proven.** I built the PC preview before and after the change. The 18 pages that don't show the
    ring come out pixel-identical. The ring pages draw correctly with five kinds and with an old
    card's Books/Maps/Archive folded into Other. Re-running `icongen.py` on the baseline gives a
-   byte-identical file, so the generator is deterministic. A firmware build of the changed tree
-   for `s3-usba` is in §8.3.
+   byte-identical file, so the generator is deterministic. The changed tree builds for `s3-usba`:
+   "Sketch uses" drops by 5,008 bytes and global variables by 272 bytes (§8.3).
 5. **Single biggest risk.** The kinds are **positional** arrays (`kKinds`, `s_kindColor`) indexed
    by the enum value. If the enum loses its middle values and an array is not reordered to match,
    the code still compiles, but the legend shows the wrong names and colours. (A missing array
@@ -451,8 +451,8 @@ replaced by `06-scan-all` and `06b-scan-old-card`.
   with `lv_mem_monitor` around `statusInit()` on the PC build: **17,640 -> 10,216 bytes (7,424
   saved)**. On the ESP32, `lv_obj_t` and style entries are smaller (32-bit pointers), so the device
   figure is lower. UNVERIFIED on hardware.
-- **Flash**: about 4.7 KB of icon data, plus the removed names, colours and table entries
-  (a few hundred bytes). The "Sketch uses" line is in §8.3.
+- **Flash**: measured 5,008 bytes less "Sketch uses" for `s3-usba` (2,355,275 -> 2,350,267). That
+  is 4,704 bytes of icon data and descriptors, plus the removed names, colours and table entries.
 - **NVS keys, settings keys, card files**: none. `sd_breakdown.json` keeps folder names, so old
   snapshots load unchanged (`.ino:5158-5185`).
 - **Boot-time work**: `statusInit()` does less, as above.
@@ -529,9 +529,19 @@ Expect `same` for all 19 shared names, `sheet.png` excepted.
   into the container for this; the repo doesn't ship it).
 - **Sizes**: `icons.o` `.text` 169,408 -> 164,800 (-4,608), `.data` 464 -> 336; `StatusMsg` 256
   -> 192; LVGL pool used by `statusInit()` 17,640 -> 10,216.
-- **Firmware build** (`tools/build.sh --board s3-usba` on a scratch git copy of the changed tree,
-  and on the baseline, using the cached pinned toolchain): see the addendum at the end of this
-  section.
+- **Firmware build** (`tools/build.sh --board s3-usba`, dev mode, on scratch git copies of the
+  baseline and of the changed tree, using the cached pinned toolchain): both build with rc 0 and
+  0 warnings in the changed tree's compile log.
+
+  | | Sketch uses (flash) | Global variables (internal RAM) |
+  |---|---|---|
+  | baseline | 2,355,275 bytes | 142,864 bytes |
+  | changed | 2,350,267 bytes | 142,592 bytes |
+  | **saved** | **5,008 bytes** | **272 bytes** |
+
+  The 272 bytes of static RAM do not include the LVGL pool objects, which come out of the 48 KB
+  pool at run time, or the queue, which lives in PSRAM. `s3-usbc` differs only in the backlight
+  pin, and I did not build it.
 
 ### 8.4 Checks worth adding (optional, small)
 
@@ -648,8 +658,9 @@ That is correct while Books is still indexed.
    the root and `/assets`, plus `/.system-index` and any hidden folder. After the cut it also holds
    old sections. Should the owner want a distinct "Old sections" kind, that would mean adding
    names back to the folder table. Not recommended: "Other" matches the brief.
-4. **Flash and RAM savings on the device** are estimates from PC builds (32-bit layout differs for
-   LVGL objects). The flash number from the firmware build is in §8.3.
+4. **LVGL pool saving on the device** is not measured. The 7,424 bytes come from a 64-bit PC
+   build, and the ESP32 figure will be lower. The flash (-5,008) and static RAM (-272) numbers
+   are measured from real `s3-usba` builds (§8.3).
 5. **Inkscape version.** Byte-identical regeneration is proven with Inkscape 1.2.2 only. Another
    version could change kept icons; the check in §4.4 detects that.
 6. "Connected Users" on the main screen counts hotspot stations (`.ino:3071-3077`,
