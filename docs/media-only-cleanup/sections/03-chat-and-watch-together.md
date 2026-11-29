@@ -1,7 +1,7 @@
 # 03 Chat, and Watch Together: removal guide
 
-Baseline: commit `ecaa43cd209c3cfedd163482529b4a0f952d3acd` (the working tree adds only the brief on top
-of it; `git diff --stat ecaa43c HEAD` shows `docs/media-only-cleanup/00-research-brief.md` alone).
+Baseline: commit `ecaa43cd209c3cfedd163482529b4a0f952d3acd` (later commits on the branch add only files
+under `docs/media-only-cleanup/`: `git diff --stat ecaa43c HEAD -- . ':!docs/media-only-cleanup'` is empty).
 Researched 2026-11-29. Every line number below is from that commit. Nothing in the repository was
 changed except this file.
 
