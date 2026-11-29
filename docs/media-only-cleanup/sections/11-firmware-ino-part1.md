@@ -196,18 +196,13 @@ Summary:
 | 4587-4622 | `handleMpState` | GET /api/mp/state | REMOVE:games | Registered 7280 |
 | 4623-4750 | `handleRename` (first part; it continues to about 4840) | POST /rename | KEEP | Admin file browser. Nothing section-specific in 4623 to 4750 |
 
-**Row counts (148 rows):** KEEP 96, EDIT 26, REMOVE 22 (books 8, games 7, archive 2, maps 2, the
-shared menu helpers 3: 4263-4269, 4270-4288, 4304-4322; translate 1 is counted inside the 22 as
-4289-4299), DEAD-AFTER 4 (`isMediaFile`, `writeBucketIndex`, the menu cache globals,
-`nomadMenuTick`), UNSURE 0. The one open question (876) is tracked as U1 under an EDIT row.
-
-Exact REMOVE breakdown: books 8 (193-194, 1395-1441, 1442-1448, 2843-2853, 3042-3046, 3060-3069,
-3079-3083, 3084-3115, 3116-3250, which is 9 ranges; 3084-3115 and 3116-3250 are counted as 2, so
-books is 9), games 7 (767-790, 4160-4214, 4353-4395, 4396-4465, 4466-4507, 4508-4586,
-4587-4622), archive 2 (4043-4057, 4058-4159), maps 2 (4215-4262, 4346-4352), translate 1
-(4289-4299), multi-section menu 3 (4263-4269, 4270-4288, 4304-4322). Total REMOVE = **24** rows,
-so the corrected totals are KEEP 94, EDIT 26, REMOVE 24, DEAD-AFTER 4. These corrected totals are
-the ones to use (they were rechecked against the table by counting each verdict cell).
+**Row counts (146 rows; counted by script from the verdict column, and the line ranges were checked
+to run 1 to 4750 with no gap or overlap):** KEEP 96, EDIT 22, REMOVE 24, DEAD-AFTER 4, UNSURE 0
+(the one open question, line 876, is tracked as U1 under its EDIT row).
+REMOVE by section: books 9, games 7, archive 2, maps 2, translate 1, multi-section menu helpers 3
+(`MENU_*` and `menuDirHas`: archive, maps, cookbook, workshop; `menuFeaturesRefresh`: archive, games,
+maps, translate, cookbook, workshop). DEAD-AFTER: `isMediaFile` and `writeBucketIndex` (both have
+zero callers already today), the menu cache globals, and `nomadMenuTick`.
 
 ---
 
@@ -820,6 +815,9 @@ Removed headers calling into this half (no action needed in this half, listed fo
 - **Not-found dispatch to `handleRangeRequest`:** 7403-7405 (`/Books/`, `/Archive/`, `.pmtiles`,
   `/Maps/*.bin`); 7411-7414 (bucket prefixes); 7396 (`/Games/` gzip); 6532 (`/EmulatorJS/`,
   `/Files/` cache rule); 7432 (`/Files/` user bucket). These belong to guides 01, 02, 04, 05 and 06.
+- **Page alias table (the other half), 7336-7357**: `{ "books", "/books.html" }`, `games`, `maps`,
+  `archive`, `files`, `translate`, `chat`, `cookbook`, `workshop` (the "/name" short routes). This is
+  the third page registry next to `kMenuPages` and `pageIndexForFile`. Trim all three together.
 - **`NomadGuard.h:303-307` `nomadVisitorPage`** returns `"gallery"`, `"files"`, `"cookbook"` and
   `"games"`; `:386` and `:393+` hold the whiteboard and cookbook rules; `:410` `nomadDocNeedsSandbox`
   trusts `/EmulatorJS/` and `/Games/`. Guides 04, 06 and 08 own these. Through `visitorPageOn` they
@@ -914,7 +912,9 @@ grep -nE 'menuDirHas|menuTranslatePacks|menuFeaturesRefresh|nomadMenuTick|g_menu
 grep -nE 'MpRoom|mpRooms|gameMutex|MP_[A-Z_]+|handleMp[A-Z]|mpReapIdleRooms|mpFind|mpGenerate|/api/mp/' $f
 grep -nE '"comic"|\\"comic\\"|isBooks|/opds|comicreader' $f
 grep -nE '"books"|"files"|"games"|"maps"|"archive"|"translate"|"cookbook"|"workshop"|"chat"' $f
-# expected exception: the /api/menu constant (E-H1), one line, the six keys
+# expected exceptions: the /api/menu constant (E-H1), one line holding the six keys; and
+# o["files"] / stats.files at old lines 5128, 5179, 7203 (BreakdownStats file counts, kept).
+# Today it also hits the page-alias table at 7338-7357 (other half): it must be gone too.
 grep -nE 'epub|cbz|cbr' $f                           # must print nothing
 grep -nE '/archive/|/Archive/' $f                    # must print nothing
 grep -nE '/Archive' $f                               # only the skip at the old line 876 if U1 = keep
