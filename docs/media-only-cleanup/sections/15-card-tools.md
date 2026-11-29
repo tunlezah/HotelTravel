@@ -430,7 +430,7 @@ The zip's contents today and what leaves (`unzip -l`, 72 entries):
 | `zim/` (folder), `zim/fzstd.min.js`, `zim/nomad-zim.js`, `zim/pins.json`, `zim/zim_indexer.js` | **leave** |
 | `build_map_pack.py`, `games_prepare.py`, `import_zim.py`, `map_buckets.py`, `map_build.py`, `map_catalog.py`, `map_packs.py`, `map_sizes.py`, `map_tiles.py`, `nomad_route.py`, `optimize_tiles.py`, `osm_extras.py`, `osm_graph.py`, `osm_pbf.py`, `pmtiles_extract.py`, `route_pack.py`, `route_tiles.py`, `translate_packs.py`, `translate_pins.json`, `zim_engine.py`, `zim_prepare.py` | **leave** |
 
-Result in the trial: 26 entries (3 folders and 23 files), 284,167 bytes, before the README rewrite.
+Result in the trial: 26 entries (3 folders and 23 files), about 284 KB (284,148 to 284,167 bytes across two trial builds; the date stamp differs), before the README rewrite.
 
 Who links to or reads the zip:
 - `docs/INSTALL.md:146, 700, 717, 808` (text, keep)

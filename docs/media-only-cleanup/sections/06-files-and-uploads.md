@@ -290,7 +290,7 @@ Order: §4.1 to §4.3 (card pages), then §4.4 and the guardtest (§8.2) togethe
    (`:216,1760,1807`).
 
 Migration in the admin page itself: `savePerms()` rebuilds `hiddenPages`, `dlOff`, `ulOff` from the
-rendered rows only (`:1715-1720`), so the first save after the update drops a leftover `"files"`.
+rendered rows only (`:1714-1720`), so the first save after the update drops a leftover `"files"`.
 
 ### 4.4 `firmware/JcorpNomadProject/NomadGuard.h`
 
@@ -584,7 +584,7 @@ in `tools/` calls `/bench/mk` (searched `bench/mk`, `zdeep`, `zbig`).
 | `/.system-index/Files.index.ndjson`, `Files__*.nested.ndjson` | Orphan, a few KB to MB; nothing reads them after §4.3, §4.7 | Optional: delete them in a one-time boot cleanup; harmless if left |
 | `/.system-ui.json` with `"files"` in `hiddenPages`/`dlOff`/`ulOff` | Ignored, then dropped (§6) | None |
 | `/config/usage.json` v1 with positional `pages` | Would be misattributed | §4.6 |
-| Bookmarks `/files`, `/files.html`, `/docview.html?file=...`, home-search links `/files#open=` | `/files` → landing page (`ino:7449-7451`); `.html` paths → 404 once deleted | Optional retired-pages redirect (shared) |
+| Bookmarks `/files`, `/files.html`, `/docview.html?file=...`, home-search links `/files#open=` | `/files` → landing page (`ino:7453`, after the hotspot Apple branch `:7446-7449`); `.html` paths → 404 once deleted | Optional retired-pages redirect (shared) |
 | Browser storage: `localStorage` `nomad:files:view:v1`, IndexedDB `nomad-files-thumbs` (thumbnail blobs, can be MBs per phone), `sessionStorage` `nomadLoadGuard:/files.html`, `/docview.html` | Orphaned in each visitor's browser | Optional, in `menu.html`'s boot script: `try { localStorage.removeItem('nomad:files:view:v1'); indexedDB.deleteDatabase('nomad-files-thumbs'); } catch (e) {}` (run once, guard with a `nomad:cleanup:files:v1` flag). No service worker or Cache Storage is involved |
 | Browser HTTP cache of `/Files/*` (max-age 86400) | Expires within a day | None |
 
@@ -717,7 +717,8 @@ git grep -n -E "'files'|\"files\"" -- SD_Card_Template/admin.js SD_Card_Template
 #   allowed: ino o["files"] (sd_usage file counts, ~:5128, ~:5179, ~:7203)
 
 # the visitor policy knows only Gallery (after 04 and 08 too; before them cookbook/games remain)
-grep -n 'return "' firmware/JcorpNomadProject/NomadGuard.h | grep -n -v gallery | grep -i 'visitor\|"files"\|"cookbook"\|"games"'
+grep -n -E 'return "(files|cookbook|games)"' firmware/JcorpNomadProject/NomadGuard.h
+#   after this guide alone: the cookbook and games lines remain (guides 08, 04); "files" must be gone
 
 # no /Files bucket left in firmware, card tools or tests
 git grep -n -E '"/Files|/Files/|"Files"|SK_FILES|k_files' -- firmware tools SD_Card_Template ':!SD_Card_Template/Travel-Card-Tools.zip'
@@ -800,7 +801,7 @@ Questions for the owner:
    `UL_PAGES`, the Uploads column and master in `admin.html`, `uiCfg.uploadsDisabled`/`ulOff`,
    `visitorPageOn`, `g_guestWritesOff`, `g_ulOffMask`, `nomadVisitorPage`, `nomadVisitorNameOk`,
    `nomadHasDotComponent`, the `NW_GUESTS_OFF`/`NW_TYPE` verdicts' visitor paths, the Gallery upload
-   button (`gallery.html:222,262,289,1567-1581`) and the ulReset notice (`admin.html:1154-1157`,
+   button (`gallery.html:222,262,289,1567-1581`) and the ulReset notice (`admin.html:1156-1157`,
    `admin.js:1662-1672`, `ino:2563-2589`, `nomadUiUploadsOff`); `NomadUpload` stays for the admin
    browser. That is a separate module, not part of this guide.
 
