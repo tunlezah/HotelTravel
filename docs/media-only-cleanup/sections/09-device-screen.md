@@ -611,8 +611,9 @@ git grep -nE 'nomad_icon_k_(books|games|maps|archive|cookbook|workshop|translate
 ls tools/screen/icons/k-*.svg            # prints exactly: k-gallery k-movies k-music k-other k-shows
 # the folder table names only the kept folders (prints the one line with Movies, Shows, Music, Gallery)
 sed -n '/statusKindForFolder/,/^}/p' firmware/JcorpNomadProject/NomadStatus.cpp | grep -E '"[A-Za-z]+", SK_'
-# the legend names only kept kinds plus Other: prints 5
-grep -cE '^\s*\{ "(Movies|Shows|Music|Gallery|Other)", &nomad_icon_k_' firmware/JcorpNomadProject/NomadStatus.cpp   # rows may hold two entries: inspect visually
+# the legend uses only the five kept icons: prints 10 (5 LV_IMG_DECLAREs + 5 kKinds entries)
+grep -o 'nomad_icon_k_[a-z]*' firmware/JcorpNomadProject/NomadStatus.cpp | wc -l
+grep -o 'nomad_icon_k_[a-z]*' firmware/JcorpNomadProject/NomadStatus.cpp | sort -u   # gallery movies music other shows
 grep -n 'STATUS_SEGS 5' firmware/JcorpNomadProject/NomadStatus.h          # prints one line
 grep -n 'static_assert(STATUS_SEGS == SK_COUNT' firmware/JcorpNomadProject/NomadStatus.cpp   # prints one line
 # generated file regenerated, deletions only (prints "0<TAB>216<TAB>...")
