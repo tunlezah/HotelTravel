@@ -137,7 +137,7 @@ Order: pages first, then firmware, then field cleanup, then words. The tree buil
 **`:1202`** delete `<button onclick="clearChatHistory()" class="btn btn-secondary">Clear chat</button>`.
 The row `:1201-1204` then holds only "Clear whiteboard" (guide 04 removes that one; when both are
 gone, delete the empty `<div class="adm-btn-row">` too). **Keep** `<div id="ui-community-msg">`
-(`:1205`): the menu message and the bookmarks switch report into it (`admin.js:1734`, `:1678`).
+(`:1205`): the menu message and the bookmarks switch report into it (`admin.js:1734`, `:1679`).
 The card's title "Community &amp; sharing" (`:1164`) is left for the owner (A12, Q4).
 
 ### A4.3 `SD_Card_Template/admin.js`
@@ -296,7 +296,7 @@ card's `/.chat`.
 | `admin.js` `UI_PAGES` | `['chat', 'Chat']` | `admin.js:1635` | shared (`DL_PAGES`, `UL_PAGES` have no chat) |
 | `admin.js` `Usage.NAMES` | `chat: 'Chat'` | `admin.js:2693` | shared |
 | `.system-ui.json` `hiddenPages` | `"chat"` | template line 1 | shared |
-| Home **More** card | Chat tile | `menu.html:251` | More holds Archive (02), Translate (07), Cookbook (08) and Chat. When all four are gone, `#moreTile` (`:246`), `#moreList` (`:247-252`), `.home-more` CSS (`:92-98`), `updateMore`/`MORE_KEY` (`:1435-1451`) and the `nomadMenuMore.v1` key (`:259`) are dead. Whoever lands last removes them. |
+| Home **More** card | Chat tile | `menu.html:251` | More holds Archive (02), Translate (07), Cookbook (08) and Chat. When all four are gone, `#moreTile` (`:246`), `#moreList` (`:247-252`), `.home-more` CSS (`:92-98`), `updateMore`/`MORE_KEY` (`:1435-1451`) and the `nomadMenuMore.v1` key (`:262`, `:1439`) are dead. Whoever lands last removes them. |
 | `kLoopSteps` | `"chat"` slot 15 | `NomadSupport.h:79` | |
 | Admin "Community & sharing" card | Clear chat | `admin.html:1202` | Clear whiteboard (04) and the Watch Together switch (Module B) share it |
 | `clearCommunityDir` | chat use | `admin.js:1784` | whiteboard (04) keeps it alive |
@@ -381,12 +381,12 @@ boards (`s3-usba`, `s3-usbc`). UNVERIFIED.
 | `/chat.html` on the card | A signed interface update removes it if the previous release listed it (`--previous`, `.github/workflows/firmware.yml:176`) | Add `/chat.html` to `tools/ui-removed.txt` anyway: `--previous` covers only the release just before, so a card that skips one keeps the file otherwise. **1 remove** of 512. Could not check the published v1.0.0/v1.0.1 lists (no tags in this clone): UNVERIFIED that they list it, but they ship the template's root pages. |
 | `/chat.html` left on a card that only took the firmware update | Still served (onNotFound `.ino:7411-7440`), no longer hideable (its `pageIndexForFile` entry is gone). It gets 404 from `/api/chat`, switches to `ChatFiles` (`chat.html:236`, `:280-286`) and tries `/mkdir` + `/save` into `/.chat`, which the guard refuses for visitors (`guardtest.cpp:194`, `:201`); polls `/listfiles` every 2.5 s. Broken but harmless. | The interface update fixes it. Nothing more. |
 | `/.chat/log.jsonl` (and possibly `log.jsonl.tmp`, old `chat_*.json`) | **Personal data, publicly readable now and after removal:** `GET /.chat/log.jsonl` is served by `onNotFound` → `sendSdFile` (only `/config` is blocked, `.ino:7417`), and `/listfiles` (`handleListFiles`, `.ino:3947`) checks no sign-in. Not an interface path (`tools/ui-manifest.py` `interface_path()` takes only root files with an extension and `/assets`), so `ui-removed.txt` **cannot** name it: the build would stop with "not an interface file". | Recommended: the one-time boot delete in A4.7 step 9. Alternatives (owner, A12 Q2): tell owners in the release notes to delete `/.chat` in the admin file browser; or leave it. |
-| `/.system-ui.json` with `"chat"` in `hiddenPages` | Kept as a string (`uiConfigBuild` keeps any name under 24 chars, `.ino:2569-2573`) but `pageBit("chat")` is 0, so it does nothing. The admin's next Pages save rebuilds the list from the table rows (`admin.js:1717`) and drops it. | Nothing. |
+| `/.system-ui.json` with `"chat"` in `hiddenPages` | Kept as a string (`uiConfigBuild` keeps any name under 24 chars, `.ino:2569-2573`) but `pageBit("chat")` is 0, so it does nothing. The admin's next Pages save rebuilds the list from the table rows (`admin.js:1716`) and drops it. | Nothing. |
 | `/config/usage.json` page counts | 13 numbers by position; the new firmware reads the first 12 (`NomadUsage.h:148`) and writes 12. Chat is last, so nothing shifts. | Nothing (but see the A5 trap). |
 | `/config/clock.json` | Kept: the clock stays. | Nothing. |
 | An older `admin.js` on the card | "Clear chat" gets 404 from `/api/chat/clear`, then falls back to deleting `/.chat` file by file through `/delete` (`admin.js:1782-1784`). Works. | Nothing. |
 | Browsers: `localStorage` `nomad_chat_name`, `nomad_chat_cid`, `nomad_chat_outbox` (unsent text); `sessionStorage` `nomad_chat_id`, `nomadClockSent`, `nomadLoadGuard:/chat.html` | Orphaned. | A4.6 removes the `localStorage` ones on the next visit to any page. `sessionStorage` dies with the tab. |
-| Menu caches `nomadMenuTiles.v1`, `nomadMenuHidden.v1` (`menu.html:258`, `:1391`) | May list `chat`; harmless, rewritten on the next visit. | Nothing. |
+| Menu caches `nomadMenuTiles.v1`, `nomadMenuHidden.v1` (`menu.html:261`, `:1391`, `:1412`) | May list `chat`; harmless, rewritten on the next visit. | Nothing. |
 | Bookmarks `/chat`, `/chat.html` | `/chat` → home page; `/chat.html` → plain 404 once the file is gone. | Nothing (optional redirect not worth code). |
 | Service workers, Cache Storage | Chat registered none. | Nothing. |
 
