@@ -390,8 +390,8 @@ Exact diff (baseline → after), compiled in trial B:
 #### 4.1.1 The `.ino` lines this forces (owned by the `.ino` guides; listed so they land in the same commit)
 
 - `.ino:6708`: `return !isCommunityPath(root) && !SD_MMC.exists(root);` → `return !SD_MMC.exists(root);`
-- `.ino:6710-6727`: delete `nomadWhiteboardLayers()` (its comment and body). Its only caller is the `/save` block below.
-- `.ino:7764-7781`: the whole `if (!signedIn) { ... }` visitor block in `/save` (it uses `nomadVisitorSaveMax`, `nomadIsWhiteboardLayer`, `NOMAD_WB_MAX_LAYERS`, `nomadWhiteboardLayers`) becomes:
+- `.ino:6711-6728`: delete `nomadWhiteboardLayers()` (its comment and body). Its only caller is the `/save` block below.
+- `.ino:7764-7782`: the whole `if (!signedIn) { ... }` visitor block in `/save` (it uses `nomadVisitorSaveMax`, `nomadIsWhiteboardLayer`, `NOMAD_WB_MAX_LAYERS`, `nomadWhiteboardLayers`) becomes:
 
   ```cpp
     // nothing on the card is a visitor's to /save: the guard refuses it first, this is the backstop
