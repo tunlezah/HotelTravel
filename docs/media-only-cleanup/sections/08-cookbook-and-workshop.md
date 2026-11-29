@@ -329,11 +329,12 @@ commit as A4.6.
 - `build_index.py:29-30`: remove `"/Cookbook", ` from `BUCKETS`; `:241` delete
   `"/Cookbook": ("recipe categories", "Cookbook"),` from `_NESTED`.
 - `pictures.py` (the "Shrink recipe photos" job; not in the brief's list, found by searching "recipe"):
-  `:21` docstring line, `:25`-ish "The last two overwrite" stays true only if reworded to "The last one";
+  `:21` delete the "Shrink recipe photos" docstring line; `:6` "The first three only add files. The last
+  two overwrite pictures and ask first." becomes "...The last one overwrites pictures and asks first.";
   `:65-67` `RECIPE_W`, `RECIPE_Q`; `:77` `JOBS` remove `"recipes"`; `:78` `OVERWRITES = {"shrink"}`;
   `:581-583` delete `_plan_recipes`; `:665` remove `, "recipes": _plan_recipes(root)`; `:703-704` delete
-  the recipes row; `:761-762` delete; `:786-788` delete. Also `pictures.py:4` docstring "The first three
-  only add files. The last two overwrite pictures" becomes "...The last one overwrites pictures".
+  the recipes row; `:761-762` delete; `:786-788` delete. `--jobs` help (`:805`, `:813-815`) reads `JOBS`,
+  so it follows automatically.
 - `nomad_common.py:379-380` docstring: drop "Cookbook" from the list.
 - `README.md` (card tools): `:109` delete the "Shrink recipe photos" bullet; `:111-112` "The two shrink
   jobs **replace**" becomes "The shrink job **replaces**"; `:257-258` drop "Cookbook" from the hidden-pages
