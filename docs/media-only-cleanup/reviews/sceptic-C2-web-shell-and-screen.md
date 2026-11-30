@@ -11,7 +11,8 @@ files are refused by the firmware; one release whose firmware raises the remove 
 card's `admin.html`, `admin.js`, `nomad-utils.js` must keep working against the new firmware long
 enough to install the interface update.
 
-Status: **in progress**. Sections are appended as each check is finished.
+Status: **complete**. Sections 1 to 7 are the working checks; the per-guide verdicts in the
+sceptic brief's format, and the summary, are at the end.
 
 ---
 
@@ -111,12 +112,13 @@ result:
 - Search covers exactly the four: `BUCKETS` (step 4), `activeBuckets()` honours `hiddenPages`,
   `renderResults` (step 11), `BUCKET_ORDER` (step 12), `onResultClick` (step 15) all name
   Movies, Shows, Music, Gallery. The fallback `location.href = '/' + bucket` stays harmless.
-- `menu.html` then fetches nothing but `/api/ui-config` (and its file fallback) and the four
-  index files. The guide's claim "after its edit nothing reads `/api/menu`" is right.
-- Leftovers: `menu.html:82` (dead CSS, section 2). The comments at `:948` and `:956` are covered by
-  steps 12 and 13 although sceptic C's script did not apply them.
+- `menu.html` then fetches nothing but `/api/ui-config` (and its file fallback) and the index
+  files of the four buckets (plus covers and previews under `/media`).
+  The guide's claim "after its edit nothing reads `/api/menu`" is right.
+- Leftovers: `menu.html:82` (dead CSS, section 2). The comments at baseline `:1247` and `:1255` are
+  covered by steps 12 and 13 although sceptic C's script did not apply them.
 
-(The task's "`TILE_KEYS` and the `runSix` probe list are paired by position" is true of the code,
+("`TILE_KEYS` and the `runSix` probe list are paired by position", as this review's brief put it, is true of the code,
 `menu.html:1413` and `:1484-1491` ("in TILE_KEYS order"), but guide 10 deletes both whole, so the
 pairing never has to be kept.)
 
@@ -308,3 +310,244 @@ contradicts itself (the intent, from the parenthesis, is to drop it). MINOR.
 Outside the sample, while checking edits: `nomad-icons.js` `books` (section 2) and `admin.js:209`
 "still true" are the only wrong statements found.
 
+## 7. Guide 09 against `NomadStatus.h` / `NomadStatus.cpp` (check 7)
+
+Read in full: `NomadStatus.h` (80 lines), `NomadStatus.cpp:20-100`, `:168-185`, `:300-330`,
+`:455-526`, and every `SK_`/`STATUS_SEGS`/`kKinds`/`s_kindColor` line.
+
+**The "after" tables line up, entry by entry.**
+
+| Index | Enum (§4.1) | `kKinds` (§4.2b) | `s_kindColor` (§4.2b) | Old colour line | Folder table (§4.2c) |
+|---|---|---|---|---|---|
+| 0 | `SK_MOVIES` | "Movies", `k_movies` | `0xffc230` | `NomadStatus.cpp:74` | "Movies" |
+| 1 | `SK_SHOWS` | "Shows", `k_shows` | `0x00ccff` | `:75` | "Shows" |
+| 2 | `SK_MUSIC` | "Music", `k_music` | `0x009252` | `:76` | "Music" |
+| 3 | `SK_GALLERY` | "Gallery", `k_gallery` | `0xe83e8c` | `:78` | "Gallery" |
+| 4 | `SK_OTHER` | "Other", `k_other` | `C_SECONDARY` | `:86` | (fallback, `:182`) |
+
+Five initialisers in each array, `SK_COUNT == 5`, `STATUS_SEGS 5`, and the new
+`static_assert(STATUS_SEGS == SK_COUNT, ...)` compiles where it is placed (both names are in scope
+in the `.cpp`). The kept declares are `:23-25,27,35`; the eight deleted are `:26,28-34`. Every
+quoted "before" matches the file. `sizeof(StatusMsg)` arithmetic checks: 5 + 28 + 64 + 16 + 32 = 145,
+padded to 148, + `capMb` = 152, + 13 x 8 = 256 before and + 5 x 8 = 192 after.
+
+**Nothing outside the status screen uses `SK_*` or `STATUS_SEGS`.** Whole-repository `git grep`
+for `\bSK_[A-Z]+\b|STATUS_SEGS|statusKindForFolder|StatusSeg|\.seg\[` outside `NomadStatus.*`:
+`JcorpNomadProject.ino:5220-5242` (`sendRing()`, the ring's only producer: `SK_COUNT`, `SK_OTHER`,
+`STATUS_SEGS`, all still defined), `tools/screen/preview/preview.cpp:77-85` (edited by §4.5), and
+`gallery.html:63` (`.seg[hidden]`, CSS, false hit). Nothing stores a kind number (the queue is
+in RAM; `sd_breakdown.json` and `/api/sd-breakdown` carry folder names). The guide is right.
+
+**One error: the preview line range.** §2 and §4.5 say "Lines 111-125" of `preview.cpp`. The file
+has **123 lines**; the scan block is `preview.cpp:73-87` (comment `:73` to closing `}` `:87`). The
+quoted "current" text is right, so an implementer who matches the quote is fine (sceptic C's
+`apply09.py` did, and its preview built with 21 cards), but one who replaces "lines 111-125" by
+number cannot. Guides 01, 02, 04 to 08 all cite the right lines (`:80-85`). MINOR.
+
+**The author's build and render.** Not rebuilt. Sceptic C's private copy (`C/tree09/`, preview in
+`C/work/prev-after/`) agrees: 21 cards, `06-scan-all` draws the ring and the legend Shows 118,
+Music 54, Other 0.9, Gallery 9.7 with the right colours, Movies scrolled out of the four-row window
+(§12 item 2 explains the window).
+
+**Citation sample, guide 09:** seed 20261130, 25 citations from sceptic C's extraction
+(`C2/sample09.txt`). 0 substantive errors. Two loose ranges: `brand/README.md:15-40` (the file has
+35 lines; a "read in part" note) and `.ino:420-430` for `lvglDrainQueue` (it starts at `:422`).
+Found outside the sample: `preview.cpp:111-125` (above).
+
+**Proofs (§10):** each prints today (the `SK_` grep, the 13 SVGs, three folder-table lines, 26
+`nomad_icon_k_` names, `STATUS_SEGS 13`), so each discriminates. The `git diff --numstat ecaa43cd`
+checks name the baseline by short hash, fine in this repository.
+
+### The status-screen parts of guides 01 to 08
+
+| Guide | Its status-screen part | Same end state as 09? | Conflict |
+|---|---|---|---|
+| 01 Maps | optional "module S" (`01:251-260`): drop `SK_MAPS`, `STATUS_SEGS 12` | yes, for its row | "13 -> 12" |
+| 02 Archive | optional "module S" (`02:434-440`) | yes | "13 -> 12" |
+| 04 Games | required (`04:314-321`) | yes; notes the final value is `SK_COUNT` | "13 -> 12" |
+| 05 Books | required (`05:436-446`) | yes; suggests `#define STATUS_SEGS SK_COUNT` | "12" or `SK_COUNT` |
+| 06 Files | required (`06:463-470`) | yes; suggests setting the final count once | "becomes 12 here" |
+| 07 Translate | required (`07:323-341`) | yes | "13 -> 12" |
+| 08 Cookbook/Workshop | required (`08:295-308`), "11" with module B | yes | "13 -> 12" / "11" |
+| 03 Chat | none (rightly: `x-people.svg` is the users icon, `03:99`) | n/a | none |
+
+They **agree with guide 09** on everything that matters: the same rows go, the removed folders fall
+to Other, the arrays keep enum order, the SVGs are deleted and `nomad_status_icons.c` regenerated.
+They **conflict on the text of the edit**: seven guides each write "`STATUS_SEGS 13` -> `12`" on the
+same line, which matches the file only for the first one applied; each edits `preview.cpp:80-85`
+line by line (`segN` counts) where guide 09 rewrites the block; and 01/02 call it optional while the
+rest call it required. Done piecemeal, the second guide's "before" no longer matches and the
+preview is left in an intermediate state. **Guide 09 should own the whole change** (enum, arrays,
+folder table, `static_assert`, the eight SVGs, the regenerate, the preview), done once; guides 01 to
+08 should replace their status-screen parts with "done by guide 09" (and 01/02 drop "optional").
+Guide 09 already says "if several guides each say remove `SK_BOOKS`, do it once" (§11); the section
+guides do not say the same back. MINOR (no break if an implementer follows 09, but conflicting
+instructions on the same lines).
+
+---
+
+## docs/media-only-cleanup/sections/10-web-shell.md
+
+Verdict: **PASS WITH GAPS**
+
+The asset work is exact: every row of the asset table agrees with the independent graph, no deleted
+asset is loaded by a kept page, the `menu.html` and `admin.js` "afters" are whole, the page tests
+pass with every removal applied, and 40 sampled citations are all right. The gaps are on the
+boundary with the firmware: the guide tells the firmware guides to delete `/api/menu` (settled:
+keep it) and to filter `hiddenPages` (which makes old home pages worse), and it misses that the old
+home page keeps its Books, Files and Chat tiles whatever `/api/menu` says. Its main proof cannot
+print nothing.
+
+### Misses
+- **10-C2-2 (MAJOR).** Old `menu.html` on an un-updated card with the settled all-false `/api/menu`
+  still shows **Books** (`menu.html:240`) and **Files** (`:242`), and **Chat** in a More card
+  (`:251`, `:1392-1398`, `:1440-1445`) unless `hiddenPages` names it, because only the six
+  `TILE_KEYS` (`:1413`) are governed by `/api/menu`. §7's last row says all-false makes "old menus
+  show nothing extra". Section 3b.
+- **10-C2-5 (MINOR).** Backup/restore (`admin.js:2313-2365`) posts an old backup's `pages` object
+  verbatim (`:2351`), the one path where the new admin writes old keys; not in §4.10's contract
+  table. Section 2.
+- **10-C2-6 (MINOR).** `menu.html:82` `.tile .label small` is left dead after the More card goes.
+- **10-C2-7 (MINOR).** `admin.js:1794` keeps `.m4b` in `STAT_EXTS.audio` (guide 05 drops it).
+- **10-C2-8 (MINOR).** §7's row "Old `admin.js` against new firmware" lists only `watchOff`. It
+  should say: 13-row Pages table, Library counted from the stale removed-bucket indexes, Clear chat
+  falls back on the JSON 404 (`admin.js:1776-1785`), and the interface updater has no client-side
+  remove limit (`:2055-2066`), so the update installs. Section 4.
+
+### Errors
+- **10-C2-9 (MINOR).** §4.3 keeps the `books` icon because "`menu.html` draws it". `menu.html`
+  never calls `NomadIcons`; `books` is drawn only by `books.html` and `archive.html`. It is
+  REMOVE-ONLY after the cut (`book` is right to keep: `nomad-files.js:61`).
+- **10-C2-10 (MINOR).** §4.5 item 11: `admin.js:209` "not just the 6 known buckets" is not "still
+  true"; there will be 4.
+- **10-C2-11 (MINOR).** §9 row `docs/INSTALL.md:808-810`: "`*.jpg` stays (... drop `*.jpg`)"
+  contradicts itself.
+- **10-C2-12 (MINOR).** §3.1 says `links_test.mjs`/`check_pages.py` "die with ENOENT" once the pages
+  go; true only if guides 02, 04, 05 and 08 skip their own edits to those files.
+
+### Unsafe edits
+- **10-C2-1 (MAJOR).** `/api/menu`: §4.10, §5 (row "Firmware `/api/menu`"), §6 and §11 step 4 tell
+  the firmware guides to delete the route, handler and cache. Settled: keep `GET /api/menu`
+  answering all six keys `false` (sceptic D 6a). Following guide 10 here gives old home pages the
+  `runSix` probes, which list `/Cookbook` and `/Workshop` from the card (`menu.html:1484-1499`).
+- **10-C2-3 (MAJOR).** §4.10 (table, last row), §5 (`uiConfigBuild` row) and §11 step 4 ask the
+  firmware to filter `hiddenPages` by `pageBit()`. With `kMenuPages` cut to four, that strips
+  "chat", "books", "files" and the rest from every `hiddenPages` served, so old home pages show
+  Chat (and More), and Books and Files even where the admin hid them. The release sceptic's fix is
+  the reverse: add the nine removed keys to `hiddenPages` in `GET /api/ui-config`. Section 3b.
+- The ten riskiest edits otherwise work as written: `menu.html` steps 3, 6, 9, 17, 18, 19, 20;
+  `nomad-utils.js` step 5 (the `_all()` purge: `NomadPrefs.set`, `this.KEY`, `this._cache.items`
+  all exist, `nomad-utils.js:569-600`; only `film` and `episode` are written by kept pages,
+  `movies.html:411`, `shows.html:499,507`); `admin.js` steps 1, 3, 8, 10. Applied in a private copy
+  and run (section 5).
+
+### Weak proofs
+- **10-C2-4 (MAJOR).** §10 item 1 prints 169 lines on the fully edited copy, about 140 of them
+  `.map(`/`new Map(` matched by `\bmaps?\b` under `-i`; and its `\b(...)\b` group means `translat`,
+  `emulat`, `audiobook`, `recipe`, `wiki` never match "Translate", "Emulator", "Audiobooks",
+  "recipes", "Wikipedia". It can neither print nothing nor catch those words. Section 6b has a fix.
+- Items 2 to 4 print today and nothing after: good.
+
+### Contradictions with other guides
+- **Guide 06** §8.3 retargets `visitor_writes_test.mjs:79-103` at `/gallery.html`; guide 10 deletes
+  the block and asks in prose for a new Gallery check. 06's version runs: **12 passed** on the edited
+  copy (guide 10's file: 7), keeping the kept Gallery upload button, `NomadUI.authHeaders()` and
+  `NomadUpload._headers()` covered. Adopt 06's edit. MINOR (10-C2-13).
+- **Guides 02, 04, 05, 08** edit `check_pages.py`/`links_test.mjs`; guides 10 and 14 delete them.
+  Say which wins and when (`run.sh:14` is unguarded). MINOR (10-C2-12).
+- **Guide 05**: `.m4b` (10-C2-7), the `books` icon (10-C2-9), and `menu.html` ownership (sceptic C).
+- **Release decision**: §7, §11 step 5 and §12 item 3 offer "two or more releases, or a
+  recursive-remove primitive"; settled is one release whose firmware raises the remove limit; the
+  count is 888 with the existing `ui-removed.txt` line. MINOR (10-C2-14).
+- **Firmware decisions**: 10-C2-1, 10-C2-3 above. §12 item 9 (UNVERIFIED: how a deleted page
+  answers) can now point at sceptic D's refusal table. MINOR (10-C2-15).
+
+### Citation check
+Sample 40, seed 20261130, from 257 body citations: **0 wrong** (section 6c). Outside the sample:
+10-C2-9, 10-C2-10.
+
+### What the author must fix
+1. Withdraw "remove `/api/menu`" in §4.10, §5, §6 and §11; state the settled design (route kept,
+   all six `false`) and that `menu.html` after 4.1 simply no longer asks (10-C2-1).
+2. Withdraw the `hiddenPages` filter request; point at the release sceptic's "add the nine removed
+   keys when serving `/api/ui-config`" fix, and rewrite §7's last row: all-false hides six tiles,
+   not nine; Books, Files and Chat need the `hiddenPages` fix (10-C2-2, 10-C2-3).
+3. Rewrite §10 item 1 so it can print nothing and matches every stem (10-C2-4).
+4. Take guide 06's retargeted Gallery block for `visitor_writes_test.mjs` instead of deleting it
+   (10-C2-13), and say how the `check_pages.py`/`links_test.mjs` deletes relate to 02/04/05/08's
+   edits (10-C2-12).
+5. Add backup/restore to §4.10's table; expand §7's old-`admin.js` row (10-C2-5, 10-C2-8).
+6. Delete the `books` icon (or list it as unused), drop `.m4b`, fix the `admin.js:209` note, delete
+   `menu.html:82`, fix the `*.jpg` row, align the release wording and count (10-C2-6, -7, -9, -10,
+   -11, -14, -15).
+
+---
+
+## docs/media-only-cleanup/sections/09-device-screen.md
+
+Verdict: **PASS**
+
+A tight guide. The kinds enum, the name/icon table, the colour table and the folder-to-kind table
+line up entry by entry (section 7); nothing outside the status screen uses `SK_*` or
+`STATUS_SEGS`; the reasoning that removed folders fall to Other and the ring still adds up is right
+(`NomadStatus.cpp:172-183`, `.ino:5225`); the build and render agree with sceptic C's copy.
+
+### Misses
+None found. (The screen's "Indexing / Books" detail line is correctly left to the indexer guides,
+§5; with sceptic D's adjudication that the old folders join `shouldSkipIndexingPath`, it goes.)
+
+### Errors
+- **09-C2-1 (MINOR).** `preview.cpp:111-125` in §2 and §4.5: the file has 123 lines; the block is
+  `:73-87`. The quote is right.
+- **09-C2-2 (MINOR).** `brand/README.md:15-40` in the search log: the file has 35 lines.
+
+### Unsafe edits
+None. §4.1, §4.2a-c and §4.5 were read as a compiler would; the `static_assert` is in scope, the
+arrays have five initialisers each, `% SK_COUNT` (`:468`, `:491`) and the `STATUS_SEGS` loops
+(`:310-324`, `:459-504`) shrink with the macro.
+
+### Weak proofs
+None: every §10 command prints today and discriminates.
+
+### Contradictions with other guides
+- **09-C2-3 (MINOR).** Guides 01, 02, 04, 05, 06, 07, 08 each carry their own status-screen edit
+  of the same lines ("`STATUS_SEGS 13` -> `12`", piecemeal `preview.cpp:80-85` edits; 01 and 02
+  call it optional). Same end state as guide 09, conflicting edit text. Guide 09 should own it and
+  the section guides should defer to it (section 7).
+
+### Citation check
+Sample 25, seed 20261130: 0 substantive errors, two loose ranges (section 7). Outside the sample:
+09-C2-1.
+
+### What the author must fix
+1. Correct the `preview.cpp` range to `73-87` in §2 and §4.5 (09-C2-1).
+2. Add to §5/§11 that guides 01 to 08's status-screen parts are superseded by this guide, so the
+   implementer does the change once (09-C2-3); fix the `brand/README.md` range (09-C2-2).
+
+---
+
+## Summary
+
+| Guide | Verdict | BLOCKER | MAJOR | MINOR |
+|---|---|---|---|---|
+| 10-web-shell.md | PASS WITH GAPS | 0 | 4 | 11 |
+| 09-device-screen.md | PASS | 0 | 0 | 3 |
+
+What held up: the asset table against the independent graph (46 names, 0 real disagreements); the
+`menu.html` and `admin.js` "afters" (applied with asserts and loaded in a browser by sceptic C;
+read again here); `tools/pagetest/run.sh` on a copy with every removal and guide 10's test edits
+(exit 0; visitor_writes 7, admin_session 15, ui_update 14, cast_ui 33; setuptest 39/16/11);
+40 + 25 sampled citations with no substantive error; guide 09's tables entry by entry.
+
+**The five findings to fix first**
+
+1. **10-C2-3** Guide 10 asks the firmware to filter `hiddenPages`; that makes old home pages
+   show Chat, Books and Files. Replace with the release sceptic's "add the nine removed keys" fix. MAJOR.
+2. **10-C2-1** Guide 10 tells the firmware guides to delete `/api/menu`; settled is keep it,
+   all six `false`. MAJOR.
+3. **10-C2-2** Guide 10 §7 claims an all-false `/api/menu` cleans up old home pages; Books, Files
+   and Chat are outside `TILE_KEYS`. MAJOR.
+4. **10-C2-4** Guide 10's word proof prints 169 lines after the work and cannot match "Translate",
+   "Emulator", "Audiobooks", "recipes". MAJOR.
+5. **10-C2-13** Keep a Gallery visitor-upload test (guide 06's retarget, 12 passed here) rather
+   than deleting the Files block outright. MINOR.

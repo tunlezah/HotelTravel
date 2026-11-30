@@ -71,7 +71,26 @@ say exactly what has to be tried on a unit and what result to expect.
    old card's admin page.
 8. **The device screen**: guide 09's edit (five kinds: Movies, Shows, Music, Gallery, Other,
    with a `static_assert`), icons regenerated, not hand-edited.
-9. Smaller ones: `.pdf` and `.epub` keep their MIME lines (the admin file browser opens them);
+9. **Old home pages must not grow tiles.** An un-updated card's `menu.html` shows Books, Files
+   and Chat from its own built-in list, whatever `/api/menu` says, and hides them only when
+   `hiddenPages` in `/api/ui-config` names them. So when the firmware **serves**
+   `/api/ui-config` it adds the removed page keys (books, files, games, maps, archive, chat,
+   translate, cookbook, workshop) to `hiddenPages`; it must not filter them out, which would
+   un-hide them. Work out where that is done and that the admin's own save path can't write
+   them back to the card in a way that matters (the admin page also restores old backups
+   straight to `/api/ui-config`, `admin.js` near line 2351).
+10. **The PC index builder's skip list stays as it is.** `shouldSkipIndexingPath` only stops
+   the indexer going *into* a folder; the folder is still listed in the root index. So adding
+   the removed folders to the firmware's skip list needs no matching change to
+   `tools/card-tools/build_index.py`'s `SKIP_FOLDERS` (changing it would break the root index
+   signature on old cards). Only its bucket list and its Books depth and comic rules change,
+   in the same commit as `.ino:5851`.
+11. **Removed names that are meant to stay.** The retired-page table, the frozen v1 page list
+   for the Usage migration, the constant `/api/menu` keys, the `hiddenPages` additions and the
+   indexer skip list all name removed sections on purpose. Mark each with a comment that says
+   why it must stay, and list them in your report: the acceptance greps need them as an
+   allowlist, or someone will delete a shim to make a grep pass.
+12. Smaller ones: `.pdf` and `.epub` keep their MIME lines (the admin file browser opens them);
    `sendSdFile`'s `gzSibling` parameter goes; `POST /api/clock` is deleted (its only caller was
    the chat page) while `NomadClock.h` stays (admin sign-in uses it); the `/Archive` media
    branches in the `/media` handler go.
