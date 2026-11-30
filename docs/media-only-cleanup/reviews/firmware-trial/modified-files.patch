@@ -1,0 +1,2967 @@
+diff --git a/firmware/JcorpNomadProject/JcorpNomadProject.ino b/firmware/JcorpNomadProject/JcorpNomadProject.ino
+index f373d3b..77ca699 100644
+--- a/firmware/JcorpNomadProject/JcorpNomadProject.ino
++++ b/firmware/JcorpNomadProject/JcorpNomadProject.ino
+@@ -139,7 +139,7 @@ static void nomadSendBusy(AsyncWebServerRequest *request, const char *type, cons
+   g_counts.busyCard++;
+   nomadBusyReply(request, type, body);
+ }
+-// A reply whose source keeps coming back empty. A film or archive reply promises a length,
++// A reply whose source keeps coming back empty. A film reply promises a length,
+ // so its filler answers "ask again" when a read gives nothing: right for a busy card, but a
+ // read that fails every time (a bad spot on the card) would hold the connection and a media
+ // slot for ever. A filler with nothing to send for NOMAD_FILL_GIVE_UP_MS closes the
+@@ -173,7 +173,7 @@ static volatile uint32_t g_fillShareWaits = 0;  // fills put off for their share
+ static volatile uint32_t g_fillNudges = 0;     // single segments sent by replies with nothing in flight
+ static const size_t NOMAD_SEG = 1436;           // CONFIG_LWIP_TCP_MSS
+ #if NOMAD_BENCH
+-static volatile uint32_t g_benchBadRead = 0;    // /bench/fault?badread=1: film and archive reads come back empty
++static volatile uint32_t g_benchBadRead = 0;    // /bench/fault?badread=1: film reads come back empty
+ #endif
+ // `since` belongs to the reply (0 = sending fine). True: give up, the caller returns 0.
+ static bool nomadFillStalled(uint32_t &since, AsyncWebServerRequest *request, const char *what) {
+@@ -190,8 +190,6 @@ static bool nomadFillStalled(uint32_t &since, AsyncWebServerRequest *request, co
+ // has. These walks hold the card lock on the network task, which is watched: on a big card
+ // a playlist request can run past 5 s and restart the board.
+ static const uint32_t NOMAD_WALK_BUDGET_MS = 1500;
+-struct NomadWalkBudget;
+-static bool isComicFolder(const String &dirPath, NomadWalkBudget *walk = nullptr);
+ struct NomadWalkBudget {
+   const uint32_t t0 = millis();
+   bool cut = false;
+@@ -243,7 +241,7 @@ extern void usb_loop();
+ #include <memory>
+ // Text built in memory and sent from where it sits. The web library's own stream response
+ // (beginResponseStream) hands its buffer out one byte at a time and shifts everything after
+-// that byte left each time, on the network task: an 18 KB book feed takes 8.7 s and a full
++// that byte left each time, on the network task: an 18 KB reply takes 8.7 s and a full
+ // card's playlist can trip the watchdog. This grows by doubling and is sent by position.
+ class NomadTextReply : public Print {
+   std::shared_ptr<String> _body = std::make_shared<String>();
+@@ -765,30 +763,6 @@ int g_totalBucketsForProgress = 0;
+ int g_indexProgressPercent = 0;
+ SemaphoreHandle_t indexingPathMutex = NULL;
+ 
+-// Multiplayer room store (HTTP polling, no WebSockets).
+-// Fixed-size char buffers only, no Arduino String and no SD I/O. Strings shared across
+-// tasks corrupted the heap before. Everything here is guarded by gameMutex.
+-#define MP_MAX_ROOMS 8
+-#define MP_CODE_LEN 5      // 4-char room code + NUL
+-#define MP_GAME_LEN 16     // e.g. "tictactoe", "chess"
+-#define MP_TOKEN_LEN 9     // 8 hex chars + NUL
+-#define MP_STATE_LEN 512   // opaque client-owned state blob (chess FEN ~90B, TTT ~32B)
+-#define MP_ROOM_IDLE_MS (2UL * 60UL * 1000UL)  // idle rooms are reclaimed after ~2 min
+-
+-struct MpRoom {
+-  bool active;
+-  char code[MP_CODE_LEN];
+-  char game[MP_GAME_LEN];
+-  char token[2][MP_TOKEN_LEN];  // seat 0/1 tokens, empty string = seat open
+-  char state[MP_STATE_LEN];
+-  uint32_t seq;
+-  uint32_t games;               // finished games, used to alternate who starts a rematch
+-  unsigned long lastMs;
+-  uint32_t hostIp;              // the address that made it
+-};
+-static MpRoom mpRooms[MP_MAX_ROOMS];
+-SemaphoreHandle_t gameMutex = NULL;
+-
+ // Function declarations for task management
+ void shutdownBackgroundTasksForStreaming();
+ void startBackgroundTasksIfNeeded();
+@@ -871,9 +845,23 @@ static bool isFilesystemNoisePath(const String &path) {
+   return false;
+ }
+ 
++// Top folders left on old cards by sections this firmware no longer has (2.0.0). Nothing reads
++// their indexes now, and /Books without its old depth-0 rule would be walked page by page.
++// The folder is still listed in the root index (its entry is written before the walk asks
++// here), as /Archive's always was. KEEP: it names removed sections on purpose.
++static bool isRetiredTopFolder(const String &path) {
++  static const char *const kRetired[] = { "/Books", "/Files", "/Games", "/Cookbook", "/Workshop", "/Maps", "/Translate" };
++  for (const char *r : kRetired) {
++    const size_t n = strlen(r);
++    if (path.length() >= n && !strncasecmp(path.c_str(), r, n) && (path.length() == n || path.charAt(n) == '/')) return true;
++  }
++  return false;
++}
++
+ static bool shouldSkipIndexingPath(const String &path) {
+   if (isFilesystemNoisePath(path)) return true;
+-  if (path.startsWith("/Archive")) return true;             // large ZIM archives, not media
++  if (path.startsWith("/Archive")) return true;             // left by older versions: ZIM files of many GB, not media
++  if (isRetiredTopFolder(path)) return true;
+   return false;
+ }
+ 
+@@ -1348,37 +1336,10 @@ bool readIndexHeaderSig(const String &indexPath, String &outSig, uint32_t &outCo
+   outCount = (uint32_t)(doc["count"] | doc["count"]); // header key is "count"
+   return true;
+ }
+-// Media file detector + safe recursive counter
+-static bool isMediaFile(const String &lowerName) {
+-  int dot = lowerName.lastIndexOf('.');
+-  if (dot < 0) return false;
+-  String ext = lowerName.substring(dot); // includes the dot, e.g. ".mp4"
+-
+-  // Video (playback generally reliable: mp4, mov, mkv, webm, m4v)
+-  if (ext == ".mp4"  || ext == ".mov"  || ext == ".mkv"  || ext == ".webm" || ext == ".m4v"
+-   || ext == ".ts"   || ext == ".m2ts") return true;
+-
+-  // Audio (mp3/flac/wav plus common containers)
+-  if (ext == ".mp3"  || ext == ".flac" || ext == ".wav"  || ext == ".aac"  || ext == ".m4a"
+-   || ext == ".ogg"  || ext == ".opus") return true;
+-
+-  // Images
+-  if (ext == ".jpg"  || ext == ".jpeg" || ext == ".png"  || ext == ".webp" || ext == ".avif"
+-   || ext == ".gif"  || ext == ".bmp"  || ext == ".tiff" || ext == ".tif"  || ext == ".heic") return true;
+-
+-  // Books / Documents / Archives (PDF and EPUB primary,CBZ works, CBR will not)
+-  if (ext == ".pdf"  || ext == ".epub" || ext == ".txt"  || ext == ".html" || ext == ".htm"
+-   || ext == ".cbz"  || ext == ".cbr"  || ext == ".azw3" || ext == ".mobi") return true;
+-
+-  // Other video containers we count (wont work, dont use these dummy): .avi, .flv, .rmvb
+-  if (ext == ".avi" || ext == ".flv" || ext == ".rmvb") return true;
+-
+-  return false;
+-}
+ 
+-// Audio or video a player pulls with Range requests over minutes. isMediaFile() also
+-// covers images and books, and the grids fetch every cover through /media, so using it
+-// would mark the box as streaming on every scroll. Keep the two lists next to each other.
++// Audio or video a player pulls with Range requests over minutes. Covers and pictures also
++// come through /media (the grids fetch every cover there), and counting them would mark the
++// box as streaming on every scroll.
+ static bool isTimedMediaExtension(const String &lowerPath) {
+   int dot = lowerPath.lastIndexOf('.');
+   if (dot < 0) return false;
+@@ -1392,60 +1353,6 @@ static bool isTimedMediaExtension(const String &lowerPath) {
+ 
+   return false;
+ }
+-static bool isComicFolder(const String &dirPath, struct NomadWalkBudget *walk) {
+-  File d = SD_MMC.open(dirPath);
+-  if (!d || !d.isDirectory()) {
+-    if (d) d.close();
+-    return false;
+-  }
+-  
+-  bool hasImages = false;
+-  bool hasBookFiles = false;
+-  int imageCount = 0;
+-  
+-  d.rewindDirectory();
+-  File e;
+-  while ((e = d.openNextFile())) {
+-    if (walk && walk->spent()) { e.close(); d.close(); return false; }   // a web request's time is up
+-    if (e.isDirectory()) {
+-      e.close();
+-      continue;
+-    }
+-    
+-    String name = String(e.name());
+-    int lastSlash = name.lastIndexOf('/');
+-    if (lastSlash >= 0) name = name.substring(lastSlash + 1);
+-    name.toLowerCase();
+-    
+-    if (name.endsWith(".pdf") || name.endsWith(".epub") || 
+-        name.endsWith(".azw3") || name.endsWith(".mobi") ||
+-        name.endsWith(".mp3") || name.endsWith(".m4a") || 
+-        name.endsWith(".m4b") || name.endsWith(".flac")) {
+-      hasBookFiles = true;
+-      e.close();
+-      break;
+-    }
+-    
+-    if (name.endsWith(".png") || name.endsWith(".jpg") || 
+-        name.endsWith(".jpeg") || name.endsWith(".webp")) {
+-      hasImages = true;
+-      imageCount++;
+-    }
+-    
+-    e.close();
+-  }
+-  
+-  d.close();
+-  
+-  return hasImages && !hasBookFiles && imageCount >= 3;
+-}
+-
+-static bool isBookFormat(const String &name) {
+-  String lower = name;
+-  lower.toLowerCase();
+-  return lower.endsWith(".pdf") || lower.endsWith(".epub") || 
+-         lower.endsWith(".azw3") || lower.endsWith(".mobi");
+-}
+ // Ensure INDEX_DIR exists (creates it if missing.. usualy)
+ void ensureIndexDir(){
+   if (!SD_MMC.exists(INDEX_DIR)) {
+@@ -1610,19 +1517,10 @@ static bool writeNDIndexForDirLocked(const String &dirPath, const String &outFil
+   bool isShowSubfolder = normPath.startsWith("/Shows/") && normPath.indexOf('/', 7) < 0;
+   bool isShowSeasonFolder = normPath.startsWith("/Shows/") && normPath.indexOf('/', 7) > 0;
+   bool isMusicSubfolder = normPath.startsWith("/Music/");
+-  bool isBooks = (normPath == "/Books");
+-  bool isBooksSubfolder = normPath.startsWith("/Books/") && normPath.indexOf('/', 7) < 0;
+-  bool isBooksComicFolder = normPath.startsWith("/Books/") && normPath.indexOf('/', 7) > 0;
+   int maxDepth = 10;
+ 
+   if (isRoot) {
+     maxDepth = 0;
+-  } else if (isBooks) {
+-    maxDepth = 0;
+-  } else if (isBooksSubfolder) {
+-    maxDepth = 0;
+-  } else if (isBooksComicFolder) {
+-    maxDepth = 0;
+   }
+ 
+   Serial.printf("[Index] Recursion depth for '%s': %d\n", normPath.c_str(), maxDepth);
+@@ -1650,11 +1548,6 @@ static bool writeNDIndexForDirLocked(const String &dirPath, const String &outFil
+     return;
+     }
+ 
+-    if (path.startsWith("/Books/") && isComicFolder(path)) {
+-    Serial.printf("[Index] Detected comic folder, skipping contents: %s\n", path.c_str());
+-    return;
+-    }
+-
+     File d = SD_MMC.open(path);
+     if (!d || !d.isDirectory()) { if (d) d.close(); return; }
+     vTaskDelay(pdMS_TO_TICKS(1));
+@@ -1845,8 +1738,6 @@ static bool writeNDIndexForDirLocked(const String &dirPath, const String &outFil
+ 
+     if (shouldSkipIndexingPath(path)) return;
+ 
+-    if (path.startsWith("/Books/") && isComicFolder(path)) return;
+-
+     File d = SD_MMC.open(path);
+     if (!d || !d.isDirectory()) { if (d) d.close(); return; }
+     vTaskDelay(pdMS_TO_TICKS(1));
+@@ -1918,10 +1809,9 @@ static bool writeNDIndexForDirLocked(const String &dirPath, const String &outFil
+     escName, escPath, (unsigned long long)fsz, (unsigned long long)fmt);
+     if (!emitLine(pos)) { e.close(); break; }
+     } else {
+-    bool isComic = full.startsWith("/Books/") && isComicFolder(full);
+     int pos = snprintf(g_lineBuf, GLOBAL_INDEX_BUF,
+-    "{\"t\":\"d\",\"n\":\"%s\",\"p\":\"%s\"%s}\n",
+-    escName, escPath, isComic ? ",\"comic\":true" : "");
++    "{\"t\":\"d\",\"n\":\"%s\",\"p\":\"%s\"}\n",
++    escName, escPath);
+     if (!emitLine(pos)) { e.close(); break; }
+     }
+ 
+@@ -2264,9 +2154,9 @@ bool loadSettings() {
+ // has said no (nomadSDFull()), and that clears as soon as anything is removed, the config
+ // writer's own .bak included. g_cardFull is the slower flag the pages are answered from: set
+ // at the same moment, cleared when a person's delete goes through, when a measurement finds
+-// room, or by a restart. While it is set uploads and guest saves are turned away before they
++// room, or by a restart. While it is set uploads are turned away before they
+ // touch the card.
+-static const uint64_t NOMAD_CARD_RESERVE = 32ULL * 1024 * 1024;   // kept back from uploads and guest saves
++static const uint64_t NOMAD_CARD_RESERVE = 32ULL * 1024 * 1024;   // kept back from uploads
+ // A little space held under a name. On a card filled to the last cluster (from a PC, mostly)
+ // the config writer gives it up, and settings, sign-ins and usage carry on saving in it.
+ static const char *const NOMAD_RESERVE_PATH = "/.system-index/reserve.bin";
+@@ -2292,7 +2182,7 @@ struct ConfigWriteJob {
+ QueueHandle_t cfgWriteQueue = NULL;
+ static volatile bool g_cfgWriting = false;   // the writer has a job in hand (picked up, not yet on the card)
+ // Jobs queued and not yet picked up, so a second save of the same file replaces the content
+-// of the one waiting (the brightness slider, a whiteboard layer) and doesn't fill the queue.
++// of the one waiting (the brightness slider) and doesn't fill the queue.
+ static const int CFG_PENDING = 8;
+ static ConfigWriteJob *cfgPending[CFG_PENDING] = {nullptr};
+ static SemaphoreHandle_t cfgPendingMutex = NULL;
+@@ -2408,8 +2298,8 @@ void configWriterTask(void *param) {
+       for (int i = 0; i < CFG_PENDING; i++) if (cfgPending[i] == job) cfgPending[i] = nullptr;
+       if (cfgPendingMutex) xSemaphoreGive(cfgPendingMutex);
+       bool ok = writeFileAtomicBlocking(job->path, job->content, job->createOnly);
+-      // /save writes land here, so a file saved into a content folder (the cookbook
+-      // editor) needs that folder's index refreshed or it won't show up until the next
++      // /save writes land here, so a file saved into a content folder (the admin file
++      // browser's editor) needs that folder's index refreshed or it won't show up until the next
+       // full scan. Queued after the write so the rebuild can't run before the file exists.
+       // Non-bucket paths (settings, .system-ui.json) are ignored by the callee.
+       if (ok) triggerIndexingIfNeeded(job->path);
+@@ -2452,14 +2342,14 @@ bool queueConfigWrite(const String &path, const String &content, bool createOnly
+   return true;
+ }
+ 
+-// UI config (menu pages, downloads, uploads, motd, Watch Together and video bookmarks).
++// UI config (menu pages, downloads, uploads, motd and video bookmarks).
+ // Held and served from RAM, saved to /.system-ui.json through the config writer, and
+ // only changed through the admin POST /api/ui-config. Pages can still read the file.
+ const char *UI_CONFIG_PATH = "/.system-ui.json";
+ // What a Nomad with no UI config (or an unreadable one) uses: every page on the menu, and
+ // visitor uploads off until the admin turns them on (plan 6.2 §4.4).
+ static const char UI_CONFIG_DEFAULT[] =
+-    "{\"v\":2,\"hiddenPages\":[],\"downloadsDisabled\":false,\"uploadsDisabled\":true,\"watchOff\":false,"
++    "{\"v\":2,\"hiddenPages\":[],\"downloadsDisabled\":false,\"uploadsDisabled\":true,"
+     "\"marksOff\":false,\"dlOff\":[],\"ulOff\":[],\"motd\":\"\"}";
+ String g_uiConfigJson = UI_CONFIG_DEFAULT;
+ SemaphoreHandle_t uiCfgMutex = NULL;
+@@ -2467,22 +2357,23 @@ SemaphoreHandle_t uiCfgMutex = NULL;
+ // The admin's upload and download switches, read whenever the UI config changes so the
+ // firmware enforces them itself. Each has a master switch and a per-page list (ulOff,
+ // dlOff: page keys, the folder names in lower case). A page's bit is its place in kMenuPages.
+-static const char *const kMenuPages[] = { "movies", "shows", "music", "books", "gallery", "files", "games",
+-                                          "maps", "archive", "translate", "cookbook", "workshop", "chat" };
++// 2.0.0: the four sections Travel has. Not saved by place anywhere: usage.json keeps counts by
++// name since v2 (NomadUsage.h kUsagePagesV1 reads the older, 13-page files).
++static const char *const kMenuPages[] = { "movies", "shows", "music", "gallery" };
+ volatile bool g_guestWritesOff = true;   // visitor uploads: off until the config says on
+ volatile bool g_downloadsOff = false;
+ volatile uint32_t g_ulOffMask = 0, g_dlOffMask = 0;
+ // pages taken off the menu: their page files answer with a "turned off" page instead, so
+ // typing the address doesn't get round it
+ volatile uint32_t g_hiddenMask = 0;
+-static const char *const kMenuPageNames[] = { "Movies", "Shows", "Music", "Books", "Gallery", "Files", "Games",
+-                                              "Maps", "Archive", "Translate", "Cookbook", "Workshop", "Chat" };
++static const char *const kMenuPageNames[] = { "Movies", "Shows", "Music", "Gallery" };
++static_assert(sizeof(kMenuPages) == sizeof(kMenuPageNames), "page tables differ");
+ static uint32_t pageBit(const char *key) {
+   for (size_t i = 0; i < sizeof(kMenuPages) / sizeof(kMenuPages[0]); ++i) if (!strcasecmp(key, kMenuPages[i])) return 1u << i;
+   return 0;
+ }
+ // the page a path belongs to: its first folder ("/Gallery/x.jpg" is gallery), after folding
+-// the path the way SdFat opens it, so "//Files/x" and "/FILES./x" are the Files page too
++// the path the way SdFat opens it, so "//Gallery/x" and "/GALLERY./x" are the Gallery page too
+ static uint32_t pageBitForPath(const String &path) {
+   const String c = canonicalPath(path);
+   int b = c.indexOf('/', 1);
+@@ -2493,12 +2384,10 @@ static uint32_t pageBitForPath(const String &path) {
+   strcpy(key, first.c_str());
+   return pageBit(key);
+ }
+-// The admin's switch for a visitor page (NomadGuard.h nomadVisitorPage): the upload switches
+-// for gallery, files and cookbook, and the Games page being shown for the live whiteboard.
++// The admin's switch for a visitor page (NomadGuard.h nomadVisitorPage): Gallery's upload switch.
+ bool visitorPageOn(const char *page) {
+   const uint32_t bit = pageBit(page);
+   if (!bit) return false;
+-  if (!strcmp(page, "games")) return !(g_hiddenMask & bit);
+   return !g_guestWritesOff && !(g_ulOffMask & bit);
+ }
+ bool downloadsOffFor(const String &path) { return g_downloadsOff || (g_dlOffMask & pageBitForPath(path)); }
+@@ -2517,20 +2406,15 @@ void refreshUiFlags(const String &json) {
+   g_hiddenMask = hid;
+ }
+ 
+-// The page a page file belongs to, for the hidden-pages switch: its own file, the music
+-// page's tabs, and the built-in games. Readers (epub, pdf, comics) and Watch together are
+-// not pages of their own on the menu and stay reachable.
++// The page a page file belongs to, for the hidden-pages switch and the usage counts: its own
++// file and the music page's tabs.
+ static int pageIndexForFile(const String &path) {
+   String f = path;
+   f.toLowerCase();
+   static const char *const files[][2] = {
+     { "/movies.html", "movies" }, { "/shows.html", "shows" }, { "/music.html", "music" }, { "/songs.html", "music" },
+-    { "/playlist.html", "music" }, { "/queue.html", "music" }, { "/books.html", "books" }, { "/gallery.html", "gallery" },
+-    { "/files.html", "files" }, { "/games.html", "games" }, { "/maps.html", "maps" }, { "/maps-basic.html", "maps" },
+-    { "/archive.html", "archive" }, { "/translate.html", "translate" }, { "/cookbook.html", "cookbook" },
+-    { "/workshop.html", "workshop" }, { "/chat.html", "chat" } };
++    { "/playlist.html", "music" }, { "/queue.html", "music" }, { "/gallery.html", "gallery" } };
+   const char *key = nullptr;
+-  if (f.startsWith("/games/") && f.endsWith(".html") && f != "/games/watch together.html") key = "games";
+   for (auto &m : files) if (!key && f == m[0]) key = m[1];
+   if (!key) return -1;
+   for (size_t i = 0; i < sizeof(kMenuPages) / sizeof(kMenuPages[0]); ++i) if (!strcmp(key, kMenuPages[i])) return i;
+@@ -2575,8 +2459,7 @@ static void uiConfigBuild(JsonVariantConst in, bool fromFile, JsonDocument &out,
+   bool wasOn = false;
+   out["uploadsDisabled"] = nomadUiUploadsOff(fromFile, in["v"] | 0, in["uploadsDisabled"].is<bool>(),
+                                              in["uploadsDisabled"] | true, &wasOn);
+-  // Movies and Shows: hide Watch Together and the player's bookmarks
+-  out["watchOff"] = in["watchOff"] | false;
++  // Movies and Shows: hide the player's bookmarks
+   out["marksOff"] = in["marksOff"] | false;
+   // per page, only names the firmware knows
+   for (const char *list : { "dlOff", "ulOff" }) {
+@@ -2590,6 +2473,28 @@ static void uiConfigBuild(JsonVariantConst in, bool fromFile, JsonDocument &out,
+   if (reset) *reset = wasOn;
+ }
+ 
++// The UI config as GET /api/ui-config serves it: the saved one, with the page keys of the
++// sections this firmware no longer has added to hiddenPages. An old menu.html still on a card
++// draws Books, Files and Chat from its own list and hides one only when hiddenPages names it,
++// so they must be named, never filtered out. Only the served copy has them: the file and the
++// RAM copy keep what the admin saved, and whatever an old admin page or a restored backup posts
++// back, the next GET adds them again. KEEP: it names removed sections on purpose.
++static String uiConfigForPages(const String &json) {
++  static const char *const kRetiredPageKeys[] = { "books", "files", "games", "maps", "archive", "chat",
++                                                  "translate", "cookbook", "workshop" };
++  JsonDocument d;
++  if (deserializeJson(d, json) || !d.is<JsonObject>()) d.to<JsonObject>();
++  JsonArray hp = d["hiddenPages"].is<JsonArray>() ? d["hiddenPages"].as<JsonArray>() : d["hiddenPages"].to<JsonArray>();
++  for (const char *k : kRetiredPageKeys) {
++    bool have = false;
++    for (JsonVariant v : hp) if (v.is<const char *>() && !strcmp(v.as<const char *>(), k)) { have = true; break; }
++    if (!have) hp.add(k);
++  }
++  String out;
++  serializeJson(d, out);
++  return out;
++}
++
+ // Read once at start-up. Anything but a file of 1 to 4095 bytes holding a JSON object keeps
+ // the default (uploads off). Nothing is written back: a migrated config lives in RAM until
+ // the admin next saves the Pages card, which writes v2.
+@@ -2841,17 +2746,6 @@ static void nomadCardTick() {
+   pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
+ }
+ 
+-String rfc3339Now() {
+-  // no NTP/RTC offline, so fake it: fixed epoch + uptime so OPDS times at least move
+-  const time_t REFERENCE_EPOCH = 1752321600; // 2025-07-12T12:00:00Z
+-  time_t now = REFERENCE_EPOCH + (time_t)(millis() / 1000UL);
+-  struct tm t;
+-  gmtime_r(&now, &t);
+-  char buf[21];
+-  strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &t);
+-  return String(buf);
+-}
+-
+ // Captive DNS lives in NomadDNS.cpp
+ AsyncWebServer server(80); // Web server on port 80
+ std::map<AsyncWebServerRequest*, File> activeUploads;
+@@ -2895,7 +2789,7 @@ bool g_lowPower = false;            // NomadSupport.h: power dips in a row, radi
+ String g_staFailReason = "";        // why the last join attempt failed, written in setup() only, read by /api/wifi-mode
+ volatile uint32_t g_wifiModeRestartAt = 0;  // millis deadline for a deferred restart after a wifi-mode change, 0 = none
+ 
+-// every generated URL (OPDS, m3u, DLNA) uses this: the assigned STA address
++// every generated URL (m3u, DLNA) uses this: the assigned STA address
+ // when joined to a home network, the AP address otherwise
+ IPAddress nomadLocalIP() {
+   return g_staMode ? WiFi.localIP() : WiFi.softAPIP();
+@@ -3039,12 +2933,7 @@ void updateSDStatus() {
+         lastSDStatus = currentSDStatus;
+     }
+ }
+-
+-// Stream a chunk of text to save RAM
+-void opdsWrite(Print *s, const String &chunk) {
+-    s->print(chunk);
+-}
+-//(OPDS thing, MUST FIX THIS ITS SO BROKEN (STILL SO BROKEN, will update the paths to handle new library format... later...))
++// XML text escape for NomadDLNA.cpp (DIDL-Lite titles and paths)
+ String xmlEscape(const String &in) {   
+   String out;
+   for (char c : in) {
+@@ -3058,16 +2947,6 @@ String xmlEscape(const String &in) {
+   return out;
+ }
+ 
+-String slugify(const String &in) {        
+-  String out;
+-  for (char c : in) {
+-    if (isalnum(c))       out += (char)tolower(c);
+-    else if (c==' ' || c=='_' || c=='-') out += '-';
+-    // every other char is dropped
+-  }
+-  return out;
+-}
+-
+ // Get a count of currently connected WiFi clients
+ void updateClientCount() {
+     wifi_sta_list_t wifi_sta_list;
+@@ -3076,178 +2955,6 @@ void updateClientCount() {
+         updateUI(connectedClients);
+     }
+ }
+-
+-String absURL(const String &path) {
+-    return "http://" + nomadLocalIP().toString() + path;
+-}
+-
+-
+-void handleOPDSRoot(AsyncWebServerRequest *request) {
+-    NomadTextReply reply;
+-    Print *res = &reply;
+-
+-    opdsWrite(res, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+-                   "<feed xmlns=\"http://www.w3.org/2005/Atom\" "
+-                   "xmlns:opds=\"http://opds-spec.org/2010/catalog\">\n");
+-
+-    opdsWrite(res, "  <id>urn:uuid:nomad-opds-root</id>\n"
+-                   "  <title>" NOMAD_APP_NAME " OPDS Catalog</title>\n"
+-                   "  <updated>2025-07-12T12:00:00Z</updated>\n"
+-                   "  <author><name>" NOMAD_APP_NAME " Server</name></author>\n");
+-
+-    // Add required navigation links
+-    opdsWrite(res, "  <link rel=\"self\" href=\"" + absURL("/opds/root.xml") + "\" "
+-                   "type=\"application/atom+xml;profile=opds-catalog;kind=navigation\"/>\n");
+-    opdsWrite(res, "  <link rel=\"start\" href=\"" + absURL("/opds/root.xml") + "\" "
+-                   "type=\"application/atom+xml;profile=opds-catalog;kind=navigation\"/>\n");
+-
+-    opdsWrite(res, "  <entry>\n"
+-                   "    <title>All Books</title>\n"
+-                   "    <id>urn:uuid:nomad-opds-books</id>\n"
+-                   "    <updated>2025-07-12T12:00:00Z</updated>\n"
+-                   "    <link rel=\"http://opds-spec.org/catalog\" "
+-                   "type=\"application/atom+xml;profile=opds-catalog;kind=acquisition\" "
+-                   "href=\"" + absURL("/opds/books.xml") + "\"/>\n"
+-                   "  </entry>\n");
+-
+-    opdsWrite(res, "</feed>");
+-    reply.send(request, "application/atom+xml;profile=opds-catalog;kind=navigation");
+-}
+-
+-void handleOPDSBooks(AsyncWebServerRequest *request) {
+-    Serial.println("[OPDS] === handleOPDSBooks() called ===");
+-    // full recursive walk of /Books, so wait for the card like every other reader
+-    if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(NOMAD_NET_CARD_WAIT_MS)) != pdTRUE) {
+-      nomadSendBusy(request, "text/plain", "SD busy");
+-      return;
+-    }
+-    NomadTextReply reply;
+-    Print *res = &reply;
+-
+-    opdsWrite(res,"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+-                  "<feed xmlns=\"http://www.w3.org/2005/Atom\" "
+-                  "xmlns:opds=\"http://opds-spec.org/2010/catalog\">\n");
+-    opdsWrite(res,
+-      "  <id>urn:uuid:nomad-opds-books</id>\n"
+-      "  <title>All Books</title>\n"
+-      "  <updated>"+rfc3339Now()+"</updated>\n"
+-      "  <link rel=\"self\"  href=\""+absURL("/opds/books.xml")+"\" "
+-      "type=\"application/atom+xml;profile=opds-catalog;kind=acquisition\"/>\n"
+-      "  <link rel=\"start\" href=\""+absURL("/opds/root.xml")+"\" "
+-      "type=\"application/atom+xml;profile=opds-catalog;kind=navigation\"/>\n");
+-
+-    NomadWalkBudget walk;   // the feed stops growing when the time is up
+-    std::function<void(const String&)> processDir = [&](const String& dirPath) {
+-      if (walk.spent()) return;
+-      File dir = SD_MMC.open(dirPath);
+-      if (!dir || !dir.isDirectory()) {
+-        if (dir) dir.close();
+-        return;
+-      }
+-      
+-      dir.rewindDirectory();
+-      while (true) {
+-        if (walk.spent()) break;
+-        File file = dir.openNextFile();
+-        if (!file) break;
+-
+-        // name() returns the bare entry name, so build the real path from the directory
+-        // being walked
+-        String fileName = String(file.name());
+-        int lastSlash = fileName.lastIndexOf('/');
+-        if (lastSlash >= 0) fileName = fileName.substring(lastSlash + 1);
+-        String fullPath = dirPath + (dirPath.endsWith("/") ? "" : "/") + fileName;
+-        
+-        if (file.isDirectory()) {
+-          if (isComicFolder(fullPath, &walk)) {
+-            String base = fileName;
+-            String safeTitle = xmlEscape(base);
+-            String safeId = "urn:uuid:nomad-comic-" + slugify(base);
+-            
+-            String coverPath = "placeholder.jpg";
+-            File comicDir = SD_MMC.open(fullPath);
+-            if (comicDir && comicDir.isDirectory()) {
+-              comicDir.rewindDirectory();
+-              File firstImg;
+-              while (!walk.spent() && (firstImg = comicDir.openNextFile())) {
+-                if (!firstImg.isDirectory()) {
+-                  String imgName = String(firstImg.name());
+-                  imgName.toLowerCase();
+-                  if (imgName.endsWith(".jpg") || imgName.endsWith(".png") || imgName.endsWith(".jpeg")) {
+-                    coverPath = fullPath.substring(1) + "/" + String(firstImg.name()).substring(String(firstImg.name()).lastIndexOf('/') + 1);
+-                    firstImg.close();
+-                    break;
+-                  }
+-                }
+-                firstImg.close();
+-              }
+-              comicDir.close();
+-            }
+-            
+-            opdsWrite(res,"  <entry>\n"
+-                          "    <title>"+safeTitle+" [Comic]</title>\n"
+-                          "    <id>"+safeId+"</id>\n"
+-                          "    <updated>"+rfc3339Now()+"</updated>\n"
+-                          "    <link rel=\"http://opds-spec.org/image/thumbnail\" "
+-                          "type=\"image/jpeg\" href=\""+absURL("/"+urlencode(coverPath))+"\"/>\n"
+-                          "    <link rel=\"alternate\" "
+-                          "type=\"text/html\" "
+-                          "href=\"" + absURL("/comicreader.html?path=" + urlencode(fullPath)) + "\"/>\n"
+-                          "  </entry>\n");
+-          } else {
+-            processDir(fullPath);
+-          }
+-          file.close();
+-          continue;
+-        }
+-        
+-        String fnLower = fileName;
+-        fnLower.toLowerCase();
+-        
+-        if (!(fnLower.endsWith(".epub") || fnLower.endsWith(".pdf"))) {
+-          file.close();
+-          continue;
+-        }
+-        
+-        String base = fileName.substring(0, fileName.lastIndexOf('.'));
+-        String safeTitle = xmlEscape(base);
+-        String safeId = "urn:uuid:nomad-book-" + slugify(base);
+-        String mime = fnLower.endsWith(".epub") ? "application/epub+zip" : "application/pdf";
+-        
+-        String parentPath = fullPath.substring(0, fullPath.lastIndexOf('/'));
+-        String coverPath = parentPath + "/" + base + ".jpg";
+-        if (!SD_MMC.exists(coverPath)) {
+-          coverPath = "placeholder.jpg";
+-        } else {
+-          coverPath = coverPath.substring(1);
+-        }
+-        
+-        String ext = fnLower.endsWith(".pdf") ? ".pdf" : ".epub";
+-        String dlPath = fullPath;
+-        
+-        opdsWrite(res,"  <entry>\n"
+-                      "    <title>"+safeTitle+"</title>\n"
+-                      "    <id>"+safeId+"</id>\n"
+-                      "    <updated>"+rfc3339Now()+"</updated>\n"
+-                      "    <link rel=\"http://opds-spec.org/image/thumbnail\" "
+-                      "type=\"image/jpeg\" href=\""+absURL("/"+urlencode(coverPath))+"\"/>\n"
+-                      "    <link rel=\"http://opds-spec.org/acquisition\" "
+-                      "type=\""+mime+"\" "
+-                      "href=\"" + absURL(dlPath) + "\"/>\n"
+-                      "  </entry>\n");
+-        
+-        file.close();
+-      }
+-      
+-      dir.close();
+-    };
+-    
+-    processDir("/Books");
+-
+-    if (sdMutex) xSemaphoreGive(sdMutex);
+-    opdsWrite(res,"</feed>");
+-    reply.send(request, "application/atom+xml;profile=opds-catalog;kind=acquisition");
+-}
+ String urlDecode(const String& str) {
+     String decoded = "";
+     char temp[] = "0x00";
+@@ -3301,6 +3008,7 @@ static String nomadAttachment(const String &path) {
+ 
+ // The Content-Type /media answers with, from the lower-cased path. One table for GET and HEAD.
+ static const char *nomadMediaMime(const String &pLower) {
++  // .epub and .pdf stay: the admin file browser opens them (assets/nomad-files.js)
+   if (pLower.endsWith(".epub")) return "application/epub+zip";
+   if (pLower.endsWith(".pdf")) return "application/pdf";
+   if (pLower.endsWith(".mp3")) return "audio/mpeg";
+@@ -3318,8 +3026,6 @@ static const char *nomadMediaMime(const String &pLower) {
+   if (pLower.endsWith(".gif")) return "image/gif";
+   if (pLower.endsWith(".bmp")) return "image/bmp";
+   if (pLower.endsWith(".avif")) return "image/avif";
+-  if (pLower.endsWith(".cbz")) return "application/vnd.comicbook+zip";
+-  if (pLower.endsWith(".cbr")) return "application/vnd.comicbook-rar";
+   return "application/octet-stream";
+ }
+ 
+@@ -3616,10 +3322,6 @@ void handleRangeRequest(AsyncWebServerRequest *request) {
+     lastStreamIoMs = millis();
+   }
+ 
+-  if (pLower.indexOf("/archive/") >= 0) {
+-    mediaStreamingActive = true;
+-    lastStreamIoMs = millis();
+-  }
+ 
+   uint32_t streamId = 0;
+   if (streamingFilesMutex && xSemaphoreTake(streamingFilesMutex, pdMS_TO_TICKS(300)) == pdTRUE) {
+@@ -3677,20 +3379,6 @@ void handleRangeRequest(AsyncWebServerRequest *request) {
+       }
+     }
+ 
+-    bool isArchive = (filePath.indexOf("/Archive/") >= 0) || (filePath.indexOf("/archive/") >= 0);
+-    if (isArchive) {
+-      for (auto ait = streamingFiles.begin(); ait != streamingFiles.end(); ) {
+-        const String &ap = ait->second.path;
+-        if (ap.indexOf("/Archive/") >= 0 || ap.indexOf("/archive/") >= 0) {
+-          Serial.printf("[Stream] Archive single-handle: closing #%u (%s)\n", ait->first, ap.c_str());
+-          streamUnpublish(ait->second.path, ait->first);
+-          ait->second.file.close();
+-          ait = streamingFiles.erase(ait);
+-        } else {
+-          ++ait;
+-        }
+-      }
+-    }
+ 
+     if ((int)streamingFiles.size() >= MAX_CONCURRENT_STREAMS) {
+       // Evicting a handle that's still filling cuts that response short. Take the oldest
+@@ -3951,7 +3639,7 @@ void handleListFiles(AsyncWebServerRequest *request) {
+     }
+     String dir = request->getParam("dir")->value();
+ 
+-    // chat and the live whiteboard poll this every couple of seconds, so it has
++    // the file browser and pages call this on the network task, so it has
+     // to fail fast rather than wait on the SdFat lock with no timeout
+     if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+         nomadSendBusy(request, "application/json", "{\"error\":\"SD busy\"}");
+@@ -4022,7 +3710,7 @@ void handleListFiles(AsyncWebServerRequest *request) {
+     reply.send(request, "application/json");
+ }
+ 
+-// Archive manifest
++// JSON string escape (NomadHealth.h, NomadUpdate.h use it too)
+ String escapeJsonString(const String &in) {
+   String out;
+   out.reserve(in.length());
+@@ -4041,585 +3729,18 @@ String escapeJsonString(const String &in) {
+   return out;
+ }
+ 
+-static String archiveTypeForExt(const String &lowerName) {
+-  if (lowerName.endsWith(".zim")) return "zim";
+-  // .zimaa .. .zimzz split parts
+-  int len = lowerName.length();
+-  if (len > 6 && lowerName.lastIndexOf(".zim") == len - 6) {
+-    char a = lowerName.charAt(len - 2), b = lowerName.charAt(len - 1);
+-    if (a >= 'a' && a <= 'z' && b >= 'a' && b <= 'z') return "zim";
+-  }
+-  if (lowerName.endsWith(".mbtiles")) return "maps";     // future: map tiles
+-  if (lowerName.endsWith(".nes") || lowerName.endsWith(".sfc") || lowerName.endsWith(".smc") ||
+-      lowerName.endsWith(".gb")  || lowerName.endsWith(".gbc") || lowerName.endsWith(".gba") ||
+-      lowerName.endsWith(".md")  || lowerName.endsWith(".z64")) return "rom"; // future: EmulatorJS
+-  return "file";
+-}
+-
+-void handleArchiveList(AsyncWebServerRequest *request) {
+-  struct ArchivePart { String path; uint64_t size; };
+-  struct ArchiveGroup { String id; String type; bool split; std::vector<ArchivePart> parts; };
+-  std::vector<ArchiveGroup> groups;
+-
+-  bool sdLocked = false;
+-  if (sdMutex) {
+-    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+-      nomadSendBusy(request, "application/json", "{\"error\":\"SD busy\"}");
+-      return;
+-    }
+-    sdLocked = true;
+-  }
+-
+-  File root = SD_MMC.open("/Archive");
+-  if (!root || !root.isDirectory()) {
+-    if (root) root.close();
+-    if (sdLocked) xSemaphoreGive(sdMutex);
+-    // No /Archive folder is a normal setup, not an error: empty manifest.
+-    AsyncWebServerResponse *r = request->beginResponse(200, "application/json", "{\"archives\":[]}");
+-    request->send(r);
+-    return;
+-  }
+-
+-  int fileCount = 0;
+-  File file = root.openNextFile();
+-  while (file && fileCount < 128) {
+-    if (!file.isDirectory()) {
+-      fileCount++;
+-      String name = String(file.name());
+-      int slash = name.lastIndexOf('/');
+-      if (slash >= 0) name = name.substring(slash + 1);
+-      if (!name.startsWith(".")) {
+-        String lower = name;
+-        lower.toLowerCase();
+-        String type = archiveTypeForExt(lower);
+-
+-        // id = filename minus extension, split parts (.zimaa) drop the suffix too so they share one id
+-        String id = name;
+-        bool isSplitPart = false;
+-        int len = lower.length();
+-        if (type == "zim" && len > 6 && lower.lastIndexOf(".zim") == len - 6 && !lower.endsWith(".zim")) {
+-          isSplitPart = true;
+-          id = name.substring(0, len - 6);
+-        } else {
+-          int dot = id.lastIndexOf('.');
+-          if (dot > 0) id = id.substring(0, dot);
+-        }
+-
+-        ArchiveGroup *g = nullptr;
+-        for (auto &existing : groups) {
+-          if (existing.id == id && existing.type == type) { g = &existing; break; }
+-        }
+-        if (!g) {
+-          groups.push_back(ArchiveGroup{ id, type, false, {} });
+-          g = &groups.back();
+-        }
+-        if (isSplitPart) g->split = true;
+-        // size() sticks at SIZE_MAX past 4 GB, then ask fileSize64. big ZIMs are why the
+-        // exFAT build exists
+-        uint64_t psz = (uint64_t)file.size();
+-        if (psz == (uint64_t)SIZE_MAX) psz = SD_MMC.fileSize64(file.path());
+-        g->parts.push_back(ArchivePart{ String("/Archive/") + name, psz });
+-      }
+-    }
+-    file.close();
+-    file = root.openNextFile();
+-    yield();
+-  }
+-  root.close();
+-  if (sdLocked) xSemaphoreGive(sdMutex);
+-
+-  String resp; resp.reserve(12 * 1024);   // ~128 parts at ~90B each, no realloc churn
+-  resp = "{\"archives\":[";
+-  bool firstGroup = true;
+-  for (auto &g : groups) {
+-    // Alphabetical part order == byte order for zimsplit suffixes.
+-    std::sort(g.parts.begin(), g.parts.end(),
+-              [](const ArchivePart &a, const ArchivePart &b) { return a.path < b.path; });
+-    uint64_t total = 0;
+-    for (auto &p : g.parts) total += p.size;
+-
+-    if (!firstGroup) resp += ",";
+-    firstGroup = false;
+-    resp += "{\"id\":\"" + escapeJsonString(g.id) + "\",\"name\":\"" + escapeJsonString(g.id) + "\"";
+-    resp += ",\"type\":\"" + g.type + "\",\"split\":" + (g.split ? "true" : "false");
+-    resp += ",\"totalSize\":" + String((unsigned long long)total) + ",\"parts\":[";
+-    bool firstPart = true;
+-    for (auto &p : g.parts) {
+-      if (!firstPart) resp += ",";
+-      firstPart = false;
+-      resp += "{\"path\":\"" + escapeJsonString(p.path) + "\",\"size\":" + String((unsigned long long)p.size) + "}";
+-    }
+-    resp += "]}";
+-  }
+-  resp += "]}";
+-
+-  AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
+-  request->send(r);
+-  Serial.printf("[ARCHIVE] /api/archive-list: %d group(s), %u bytes\n", (int)groups.size(), (unsigned)resp.length());
+-}
+-
+-// Cheap directory scan so menu.html can reveal the Games tile only when /Games has
+-// content. same pattern as handleArchiveList, reads no file content.
+-void handleGamesList(AsyncWebServerRequest *request) {
+-  bool sdLocked = false;
+-  if (sdMutex) {
+-    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+-      nomadSendBusy(request, "application/json", "{\"error\":\"SD busy\"}");
+-      return;
+-    }
+-    sdLocked = true;
+-  }
+-
+-  File root = SD_MMC.open("/Games");
+-  if (!root || !root.isDirectory()) {
+-    if (root) root.close();
+-    if (sdLocked) xSemaphoreGive(sdMutex);
+-    AsyncWebServerResponse *r = request->beginResponse(200, "application/json", "{\"games\":[]}");
+-    request->send(r);
+-    return;
+-  }
+-
+-  String resp; resp.reserve(24 * 1024);   // ~256 entries at ~90B each, no realloc churn
+-  resp = "{\"games\":[";
+-  bool first = true;
+-  int fileCount = 0;
+-  File file = root.openNextFile();
+-  while (file && fileCount < 256) {
+-    if (!file.isDirectory()) {
+-      String name = String(file.name());
+-      int slash = name.lastIndexOf('/');
+-      if (slash >= 0) name = name.substring(slash + 1);
+-      // Skip dotfiles and cover art, only ROM files count toward "has content".
+-      String lower = name;
+-      lower.toLowerCase();
+-      if (!name.startsWith(".") && !lower.endsWith(".png") && !lower.endsWith(".jpg") && !lower.endsWith(".jpeg")) {
+-        fileCount++;
+-        if (!first) resp += ",";
+-        first = false;
+-        resp += "{\"name\":\"" + escapeJsonString(name) + "\",\"path\":\"/Games/" + escapeJsonString(name) + "\"";
+-        resp += ",\"size\":" + String((unsigned long long)file.size()) + "}";
+-      }
+-    }
+-    file.close();
+-    file = root.openNextFile();
+-    yield();
+-  }
+-  root.close();
+-  if (sdLocked) xSemaphoreGive(sdMutex);
+-
+-  resp += "]}";
+-  AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
+-  request->send(r);
+-  Serial.printf("[GAMES] /api/games-list: %d file(s), %u bytes\n", fileCount, (unsigned)resp.length());
+-}
+-
+-// Cheap directory scan for menu.html's Maps tile: region subfolders under /Maps that
+-// have a manifest.json. The client fetches each region's details itself.
+-// {"regions":[{"id","manifest"}...]}. *status is 503 if the card stayed busy.
+-String mapsListJson(int *status) {
+-  *status = 200;
+-  if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+-    *status = 503;
+-    return "{\"error\":\"SD busy\"}";
+-  }
+-  File root = SD_MMC.open("/Maps");
+-  if (!root || !root.isDirectory()) {
+-    if (root) root.close();
+-    if (sdMutex) xSemaphoreGive(sdMutex);
+-    return "{\"regions\":[]}";
+-  }
+-  // Every US state is its own pack, plus the base packs and image maps: up to 160.
+-  // ~70 bytes a region, a full card grows past the 6 KB reserve.
+-  String resp; resp.reserve(6 * 1024);
+-  resp = "{\"regions\":[";
+-  bool first = true;
+-  int regionCount = 0;
+-  File entry = root.openNextFile();
+-  while (entry && regionCount < 160) {
+-    if (entry.isDirectory()) {
+-      String name = String(entry.name());
+-      int slash = name.lastIndexOf('/');
+-      if (slash >= 0) name = name.substring(slash + 1);
+-      if (!name.startsWith(".")) {
+-        String manifestPath = "/Maps/" + name + "/manifest.json";
+-        if (SD_MMC.exists(manifestPath)) {
+-          regionCount++;
+-          if (!first) resp += ",";
+-          first = false;
+-          resp += "{\"id\":\"" + escapeJsonString(name) + "\",\"manifest\":\"" + escapeJsonString(manifestPath) + "\"}";
+-        }
+-      }
+-    }
+-    entry.close();
+-    entry = root.openNextFile();
+-    yield();
+-  }
+-  root.close();
+-  if (sdMutex) xSemaphoreGive(sdMutex);
+-  resp += "]}";
+-  Serial.printf("[MAPS] /api/maps-list: %d region(s), %u bytes\n", regionCount, (unsigned)resp.length());
+-  return resp;
+-}
+-
+-// The menu's optional tiles: whether each optional page has anything to show, in one
+-// answer. Each check stops at the first thing it finds, and the answer is kept for 20 s.
+-// (ints, not an enum, the prototypes Arduino generates go above any type declared here)
+-#define MENU_ANY 0
+-#define MENU_ZIM 1
+-#define MENU_MAP 2
+-static bool menuDirHas(const char *dir, int want) {
+-  File d = SD_MMC.open(dir);
+-  if (!d || !d.isDirectory()) { if (d) d.close(); return false; }
+-  bool found = false;
+-  for (File f = d.openNextFile(); f && !found; f = d.openNextFile()) {
+-    String n = String(f.name());
+-    n = n.substring(n.lastIndexOf('/') + 1);
+-    const bool isDir = f.isDirectory();
+-    f.close();
+-    if (n.startsWith(".")) continue;
+-    String low = n;
+-    low.toLowerCase();
+-    if (want == MENU_ANY) found = true;
+-    else if (want == MENU_ZIM) found = !isDir && archiveTypeForExt(low) == "zim";
+-    else found = isDir && SD_MMC.exists(String(dir) + "/" + n + "/manifest.json");
+-  }
+-  d.close();
+-  return found;
+-}
+-
+-static bool menuTranslatePacks() {
+-  File f = SD_MMC.open("/Translate/manifest.json", FILE_READ);
+-  if (!f) return false;
+-  JsonDocument doc;
+-  const bool ok = !deserializeJson(doc, f);
+-  f.close();
+-  if (!ok) return false;
+-  JsonArray list = doc["packs"].is<JsonArray>() ? doc["packs"].as<JsonArray>() : doc["pairs"].as<JsonArray>();
+-  return !list.isNull() && list.size() > 0;
+-}
+-
+-static String g_menuJson;
+-static uint32_t g_menuAt = 0;
+-static SemaphoreHandle_t g_menuLock = nullptr;
+-
+-// Work the answer out again. Runs from loop() every 30 s, so a phone asking gets the kept
+-// one (a fresh look can take over a second, depending on what else the card is doing).
+-static bool menuFeaturesRefresh(uint32_t waitMs) {
+-  if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(waitMs)) != pdTRUE) return false;
+-  // Games shows whenever this firmware answers: Play Together works with no ROMs
+-  const String j = String("{\"archive\":") + (menuDirHas("/Archive", MENU_ZIM) ? "true" : "false") +
+-                   ",\"games\":true" +
+-                   ",\"maps\":" + (menuDirHas("/Maps", MENU_MAP) ? "true" : "false") +
+-                   ",\"translate\":" + (menuTranslatePacks() ? "true" : "false") +
+-                   ",\"cookbook\":" + (menuDirHas("/Cookbook", MENU_ANY) ? "true" : "false") +
+-                   ",\"workshop\":" + (menuDirHas("/Workshop", MENU_ANY) ? "true" : "false") + "}";
+-  if (sdMutex) xSemaphoreGive(sdMutex);
+-  xSemaphoreTake(g_menuLock, portMAX_DELAY);
+-  g_menuJson = j;
+-  g_menuAt = millis();
+-  xSemaphoreGive(g_menuLock);
+-  return true;
+-}
+-
+-void nomadMenuTick() {
+-  if (g_menuAt && millis() - g_menuAt < 30000) return;
+-  static uint32_t tried = 0;
+-  if (millis() - tried < 5000) return;          // card busy: not every loop
+-  tried = millis();
+-  menuFeaturesRefresh(200);
+-}
+ 
++// GET /api/menu: which optional home-screen tiles have content. Travel has none now (2.0.0), but
++// a v1.0.x menu.html still on a card asks, and without an answer it shows the tiles a phone
++// remembers, or (on a 404) looks on the card itself and finds Translate, Cookbook, Workshop.
++// KEEP the route and this constant answer for good: it names removed sections on purpose.
+ void handleMenuFeatures(AsyncWebServerRequest *request) {
+-  if (!g_menuAt && !menuFeaturesRefresh(1500)) {   // only before loop() has had a go
+-    AsyncWebServerResponse *busy = request->beginResponse(503, "application/json", "{\"error\":\"SD busy\"}");
+-    busy->addHeader("Retry-After", "1");
+-    request->send(busy);
+-    return;
+-  }
+-  xSemaphoreTake(g_menuLock, portMAX_DELAY);
+-  const String cached = g_menuJson;
+-  xSemaphoreGive(g_menuLock);
+-  AsyncWebServerResponse *r = request->beginResponse(200, "application/json", cached);
++  AsyncWebServerResponse *r = request->beginResponse(200, "application/json",
++      "{\"archive\":false,\"games\":false,\"maps\":false,\"translate\":false,\"cookbook\":false,\"workshop\":false}");
+   r->addHeader("Cache-Control", "no-store");
+   request->send(r);
+ }
+ 
+-void handleMapsList(AsyncWebServerRequest *request) {
+-  int status = 200;
+-  const String resp = mapsListJson(&status);
+-  AsyncWebServerResponse *r = request->beginResponse(status, "application/json", resp);
+-  request->send(r);
+-}
+-
+-// Multiplayer (HTTP polling) helpers. All assume gameMutex is already held.
+-
+-static void mpGenerateCode(char *out) {  // out must be MP_CODE_LEN bytes
+-  static const char kAlphabet[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";  // no 0/O/1/I
+-  for (int i = 0; i < MP_CODE_LEN - 1; i++) out[i] = kAlphabet[esp_random() % (sizeof(kAlphabet) - 1)];
+-  out[MP_CODE_LEN - 1] = '\0';
+-}
+-
+-static void mpGenerateToken(char *out) {  // out must be MP_TOKEN_LEN bytes
+-  static const char kHex[] = "0123456789abcdef";
+-  for (int i = 0; i < MP_TOKEN_LEN - 1; i++) out[i] = kHex[esp_random() % 16];
+-  out[MP_TOKEN_LEN - 1] = '\0';
+-}
+-
+-// Reclaims any room idle past MP_ROOM_IDLE_MS. Call before allocating/looking up a room.
+-static void mpReapIdleRooms() {
+-  unsigned long now = millis();
+-  for (int i = 0; i < MP_MAX_ROOMS; i++) {
+-    if (mpRooms[i].active && (now - mpRooms[i].lastMs) > MP_ROOM_IDLE_MS) {
+-      Serial.printf("[MP] Reclaiming idle room '%s'\n", mpRooms[i].code);
+-      mpRooms[i].active = false;
+-    }
+-  }
+-}
+-
+-static int mpFindRoomByCode(const char *code) {
+-  for (int i = 0; i < MP_MAX_ROOMS; i++) {
+-    if (mpRooms[i].active && strncmp(mpRooms[i].code, code, MP_CODE_LEN) == 0) return i;
+-  }
+-  return -1;
+-}
+-
+-// Takes a slot index rather than a MpRoom&. Arduino's auto-generated prototypes go
+-// at the top of the translation unit, before the MpRoom struct, so a custom-type
+-// parameter here would fail to compile.
+-static int mpFindSeatByToken(int slot, const char *token) {
+-  MpRoom &room = mpRooms[slot];
+-  for (int seat = 0; seat < 2; seat++) {
+-    if (room.token[seat][0] != '\0' && strncmp(room.token[seat], token, MP_TOKEN_LEN) == 0) return seat;
+-  }
+-  return -1;
+-}
+-
+-// POST /api/mp/create {game} -> {code, token, seat, seq}. Creator always takes seat 0.
+-void handleMpCreate(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+-  StaticJsonDocument<128> doc;
+-  if (deserializeJson(doc, data, len)) { request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}"); return; }
+-  const char *game = doc["game"] | "";
+-  if (!game[0] || strlen(game) >= MP_GAME_LEN) {
+-    request->send(400, "application/json", "{\"error\":\"Invalid game\"}");
+-    return;
+-  }
+-
+-  if (!gameMutex || xSemaphoreTake(gameMutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+-    request->send(503, "application/json", "{\"error\":\"busy\"}");
+-    return;
+-  }
+-
+-  mpReapIdleRooms();
+-  // A phone has one room waiting for a second player at a time (polling keeps rooms alive,
+-  // so one phone could hold all eight): making another ends the one it had. When all are
+-  // taken, the room that has waited longest for a second player goes.
+-  const uint32_t ip = request->client() ? (uint32_t)request->client()->remoteIP() : 0;
+-#if NOMAD_BENCH
+-  const uint32_t ipKey = request->hasParam("benchip") ? (uint32_t)request->getParam("benchip")->value().toInt() : ip;
+-#else
+-  const uint32_t ipKey = ip;
+-#endif
+-  int slot = -1, oldestOpen = -1;
+-  for (int i = 0; i < MP_MAX_ROOMS; i++) {
+-    MpRoom &x = mpRooms[i];
+-    if (x.active && !x.token[1][0] && ipKey && x.hostIp == ipKey) { Serial.printf("[MP] '%s' replaced by its host's new room\n", x.code); x.active = false; }
+-  }
+-  for (int i = 0; i < MP_MAX_ROOMS; i++) {
+-    MpRoom &x = mpRooms[i];
+-    if (!x.active) { if (slot < 0) slot = i; continue; }
+-    if (!x.token[1][0] && (oldestOpen < 0 || (long)(x.lastMs - mpRooms[oldestOpen].lastMs) < 0)) oldestOpen = i;
+-  }
+-  if (slot < 0 && oldestOpen >= 0) {
+-    Serial.printf("[MP] all rooms taken, '%s' (no second player) makes way\n", mpRooms[oldestOpen].code);
+-    mpRooms[oldestOpen].active = false;
+-    slot = oldestOpen;
+-  }
+-  if (slot < 0) {
+-    xSemaphoreGive(gameMutex);
+-    request->send(503, "application/json", "{\"error\":\"No rooms available\"}");
+-    return;
+-  }
+-
+-  MpRoom &room = mpRooms[slot];
+-  memset(&room, 0, sizeof(room));
+-  char code[MP_CODE_LEN];
+-  int guard = 0;
+-  do { mpGenerateCode(code); } while (mpFindRoomByCode(code) >= 0 && ++guard < 20);
+-  memcpy(room.code, code, MP_CODE_LEN);
+-  strncpy(room.game, game, MP_GAME_LEN - 1);
+-  mpGenerateToken(room.token[0]);
+-  room.seq = 0;  // 0 = empty/waiting state, turn = seq % 2, so seat 0 moves first
+-  room.lastMs = millis();
+-  room.hostIp = ipKey;
+-  room.active = true;
+-
+-  char codeOut[MP_CODE_LEN], tokenOut[MP_TOKEN_LEN];
+-  memcpy(codeOut, room.code, MP_CODE_LEN);
+-  memcpy(tokenOut, room.token[0], MP_TOKEN_LEN);
+-  xSemaphoreGive(gameMutex);
+-
+-  String resp = String("{\"code\":\"") + codeOut + "\",\"token\":\"" + tokenOut + "\",\"seat\":0,\"seq\":0}";
+-  AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
+-  request->send(r);
+-  Serial.printf("[MP] Created room '%s' game=%s\n", codeOut, game);
+-}
+-
+-// POST /api/mp/join {code} -> {token, seat}. Only seat 1 can be joined (seat 0 = creator).
+-void handleMpJoin(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+-  StaticJsonDocument<128> doc;
+-  if (deserializeJson(doc, data, len)) { request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}"); return; }
+-  const char *code = doc["code"] | "";
+-  if (!code[0]) { request->send(400, "application/json", "{\"error\":\"Missing code\"}"); return; }
+-
+-  if (!gameMutex || xSemaphoreTake(gameMutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+-    request->send(503, "application/json", "{\"error\":\"busy\"}");
+-    return;
+-  }
+-
+-  mpReapIdleRooms();
+-  int slot = mpFindRoomByCode(code);
+-  if (slot < 0) {
+-    xSemaphoreGive(gameMutex);
+-    request->send(404, "application/json", "{\"error\":\"Room not found\"}");
+-    return;
+-  }
+-  MpRoom &room = mpRooms[slot];
+-  if (room.token[1][0] != '\0') {
+-    xSemaphoreGive(gameMutex);
+-    request->send(409, "application/json", "{\"error\":\"Room full\"}");
+-    return;
+-  }
+-  mpGenerateToken(room.token[1]);
+-  room.lastMs = millis();
+-  char tokenOut[MP_TOKEN_LEN];
+-  memcpy(tokenOut, room.token[1], MP_TOKEN_LEN);
+-  char gameOut[MP_GAME_LEN];
+-  memcpy(gameOut, room.game, MP_GAME_LEN);
+-  xSemaphoreGive(gameMutex);
+-
+-  // Say which game the room is, so a client can refuse a Chess code typed into the
+-  // Tic-Tac-Toe box instead of joining and desyncing.
+-  String resp = String("{\"token\":\"") + tokenOut + "\",\"seat\":1,\"game\":\"" +
+-                escapeJsonString(String(gameOut)) + "\"}";
+-  AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
+-  request->send(r);
+-  Serial.printf("[MP] Seat 1 joined room '%s'\n", code);
+-}
+-
+-// POST /api/mp/move {code, token, move, seq} -> {seq}. `move` is an opaque blob the
+-// client computed, legality is validated client side (chess.js). the server only
+-// enforces turn ownership (seat == seq%2) and that `seq` matches the room's current
+-// seq, then relays and bumps seq.
+-void handleMpMove(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+-  StaticJsonDocument<896> doc;  // MP_STATE_LEN (512) + code/token/seq overhead
+-  if (deserializeJson(doc, data, len)) { request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}"); return; }
+-  const char *code = doc["code"] | "";
+-  const char *token = doc["token"] | "";
+-  const char *move = doc["move"] | "";
+-  uint32_t clientSeq = doc["seq"] | 0xFFFFFFFFu;
+-  if (!code[0] || !token[0]) { request->send(400, "application/json", "{\"error\":\"Missing code/token\"}"); return; }
+-  if (strlen(move) >= MP_STATE_LEN) { request->send(400, "application/json", "{\"error\":\"State too large\"}"); return; }
+-
+-  if (!gameMutex || xSemaphoreTake(gameMutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+-    request->send(503, "application/json", "{\"error\":\"busy\"}");
+-    return;
+-  }
+-
+-  mpReapIdleRooms();
+-  int slot = mpFindRoomByCode(code);
+-  if (slot < 0) {
+-    xSemaphoreGive(gameMutex);
+-    request->send(404, "application/json", "{\"error\":\"Room not found\"}");
+-    return;
+-  }
+-  MpRoom &room = mpRooms[slot];
+-  int seat = mpFindSeatByToken(slot, token);
+-  if (seat < 0) {
+-    xSemaphoreGive(gameMutex);
+-    request->send(403, "application/json", "{\"error\":\"Invalid token\"}");
+-    return;
+-  }
+-  bool reset = doc["reset"] | false;
+-  if (reset) {
+-    // Play again: either seated player may restart with a fresh state. the turn and
+-    // stale-seq checks dont apply since a finished game's parity is arbitrary. rematches
+-    // alternate who moves first, games where rules fix it (chess) pass "first" to pin it.
+-    room.games++;
+-    int firstSeat = doc["first"] | -1;
+-    uint32_t wantParity = (firstSeat == 0 || firstSeat == 1) ? (uint32_t)firstSeat : (room.games % 2);
+-    uint32_t next = room.seq + 1;
+-    if (next % 2 != wantParity) next++;
+-    room.seq = next;
+-    strncpy(room.state, move, MP_STATE_LEN - 1);
+-    room.state[MP_STATE_LEN - 1] = '\0';
+-    room.lastMs = millis();
+-    uint32_t seqOut = room.seq;
+-    xSemaphoreGive(gameMutex);
+-    String resp = String("{\"seq\":") + seqOut + "}";
+-    AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
+-    request->send(r);
+-    return;
+-  }
+-
+-  uint32_t turnSeat = room.seq % 2;
+-  if ((uint32_t)seat != turnSeat) {
+-    xSemaphoreGive(gameMutex);
+-    request->send(409, "application/json", "{\"error\":\"Not your turn\"}");
+-    return;
+-  }
+-  if (clientSeq != room.seq) {
+-    xSemaphoreGive(gameMutex);
+-    request->send(409, "application/json", "{\"error\":\"Stale seq\"}");
+-    return;
+-  }
+-
+-  strncpy(room.state, move, MP_STATE_LEN - 1);
+-  room.state[MP_STATE_LEN - 1] = '\0';
+-  room.seq++;
+-  room.lastMs = millis();
+-  uint32_t seqOut = room.seq;
+-  xSemaphoreGive(gameMutex);
+-
+-  String resp = String("{\"seq\":") + seqOut + "}";
+-  AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
+-  request->send(r);
+-}
+-
+-// GET /api/mp/state?code=&since= -> {seq, changed, joined, state}. Short-poll target (~1s).
+-void handleMpState(AsyncWebServerRequest *request) {
+-  if (!request->hasParam("code")) { request->send(400, "application/json", "{\"error\":\"Missing code\"}"); return; }
+-  String codeStr = request->getParam("code")->value();
+-  uint32_t since = 0;
+-  if (request->hasParam("since")) since = (uint32_t) request->getParam("since")->value().toInt();
+-
+-  if (!gameMutex || xSemaphoreTake(gameMutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+-    request->send(503, "application/json", "{\"error\":\"busy\"}");
+-    return;
+-  }
+-
+-  int slot = mpFindRoomByCode(codeStr.c_str());
+-  if (slot < 0) {
+-    xSemaphoreGive(gameMutex);
+-    request->send(404, "application/json", "{\"error\":\"Room not found\"}");
+-    return;
+-  }
+-  MpRoom &room = mpRooms[slot];
+-  // Polling counts as activity, otherwise a pause longer than MP_ROOM_IDLE_MS between
+-  // moves gets the room reclaimed mid-game.
+-  room.lastMs = millis();
+-  bool changed = room.seq > since;
+-  bool joined = room.token[1][0] != '\0';
+-  uint32_t seqOut = room.seq;
+-  char stateOut[MP_STATE_LEN];
+-  memcpy(stateOut, room.state, MP_STATE_LEN);
+-  xSemaphoreGive(gameMutex);
+-
+-  String resp = String("{\"seq\":") + seqOut + ",\"changed\":" + (changed ? "true" : "false") +
+-                ",\"joined\":" + (joined ? "true" : "false") +
+-                ",\"state\":\"" + escapeJsonString(String(stateOut)) + "\"}";
+-  AsyncWebServerResponse *r = request->beginResponse(200, "application/json", resp);
+-  request->send(r);
+-}
+ 
+ void handleRename(AsyncWebServerRequest *request) {
+     Serial.println("[RENAME] Request received");
+@@ -5833,10 +4954,7 @@ static inline std::pair<int,int> chooseWorkBudget() {
+ void triggerIndexingIfNeeded(const String& filePath) {
+   // Only trigger indexing for media files in known directories
+   if (filePath.startsWith("/Shows/") || filePath.startsWith("/Music/") ||
+-      filePath.startsWith("/Movies/") || filePath.startsWith("/Books/") ||
+-      filePath.startsWith("/Gallery/") || filePath.startsWith("/Files/") ||
+-      filePath.startsWith("/Games/") || filePath.startsWith("/Cookbook/") ||
+-      filePath.startsWith("/Workshop/")) {
++      filePath.startsWith("/Movies/") || filePath.startsWith("/Gallery/")) {
+ 
+     // Extract the parent directory for indexing
+     String parentDir = parentDirFromPath(filePath);
+@@ -5848,7 +4966,7 @@ void triggerIndexingIfNeeded(const String& filePath) {
+ }
+ 
+ void indexWorkerTask(void *param) {
+-  const char *buckets[] = { "/Shows", "/Music", "/Movies", "/Books", "/Gallery", "/Files", "/Games", "/Cookbook", "/Workshop", "/", NULL };
++  const char *buckets[] = { "/Shows", "/Music", "/Movies", "/Gallery", "/", NULL };
+ 
+   bool queuedIndexingMsgActive = false;
+   unsigned long lastQueuedLvglMsg = 0;
+@@ -6084,7 +5202,7 @@ void indexWorkerTask(void *param) {
+     }
+   }
+ }
+-// Helper: is this request for a top-level bucket root? ("/", "/Shows", "/Music", "/Movies", "/Books", "/Gallery", "/Files")
++// Helper: is this request for a top-level bucket root? ("/", "/Shows", "/Music", "/Movies", "/Gallery")
+ static inline bool isBucketRootPath(const String &p) {
+   if (p == "/") return true;
+   if (!p.startsWith("/")) return false;
+@@ -6177,7 +5295,7 @@ void immediateEnqueueTopLevelTask(void *param) {
+ 
+   // Known bucket roots that the indexWorker loop's full-scan path already handles
+   // directly, skip them here to avoid redundantly queuing a duplicate rebuild.
+-  const char* buckets[] = { "Shows", "Music", "Movies", "Books", "Gallery", "Files", "Games", "Cookbook", "Workshop", NULL };
++  const char* buckets[] = { "Shows", "Music", "Movies", "Gallery", NULL };
+ 
+   File entry;
+   while ((entry = root.openNextFile())) {
+@@ -6454,17 +5572,26 @@ String getMimeType(const String &path) {
+ // ETag saves re-reading big files like the menu and master.css on every visit. A match
+ // is one lookup and a 304. Files the device writes carry the fake uptime clock, so the
+ // test is equality. The body is read by NomadPageBody.h.
+-// gzSibling: send filePath + ".gz" as filePath, with Content-Encoding: gzip.
+ #include "NomadPageBody.h"
+ // csp: a Content-Security-Policy for the 200 reply, or nullptr (plan 6.3 §4.4)
+ static void sendSdFile(AsyncWebServerRequest *request, const String &filePath, const String &mime,
+-                       const char *cacheControl, bool gzSibling = false, const char *csp = nullptr) {
++                       const char *cacheControl, const char *csp = nullptr) {
++    // a page of a section this firmware no longer has, left on a card that hasn't had the 2.0.0
++    // interface update: refused before the card is read, whatever the hidden-pages switch says
++    // (NomadGuard.h nomadRetiredPage; KEEP for as long as a v1.0.x card can exist)
++    if (nomadRetiredPage(filePath)) {
++        AsyncWebServerResponse *r = request->beginResponse(302, "text/plain", "");
++        r->addHeader("Location", "/menu");
++        r->addHeader("Cache-Control", "no-store");
++        request->send(r);
++        return;
++    }
+     if (mime == "text/html") {
+         const int page = pageIndexForFile(filePath);
+         if (page >= 0 && (g_hiddenMask & (1u << page))) { sendPageOff(request, page); return; }
+         usageNotePage(page);
+     }
+-    const String cardPath = gzSibling ? filePath + ".gz" : filePath;
++    const String &cardPath = filePath;
+     if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+         nomadSendBusy(request, "text/plain", "SD busy");
+         return;
+@@ -6487,8 +5614,8 @@ static void sendSdFile(AsyncWebServerRequest *request, const String &filePath, c
+         request->send(r);
+         return;
+     }
+-    // a whole-file reply's length is a size_t: a 4 GB file in /Files goes the way films do
+-    if (size >= 0xFFFFFFFFull && !gzSibling) {
++    // a whole-file reply's length is a size_t: a 4 GB file in a folder goes the way films do
++    if (size >= 0xFFFFFFFFull) {
+         request->redirect("/media?file=" + nomadQueryEncode(filePath));
+         return;
+     }
+@@ -6506,36 +5633,24 @@ static void sendSdFile(AsyncWebServerRequest *request, const String &filePath, c
+     response->addHeader("Cache-Control", cacheControl);
+     // no Accept-Ranges here, the library already sends "none" and this reply is always
+     // the whole file
+-    if (gzSibling) response->addHeader("Content-Encoding", "gzip");
+     if (csp) response->addHeader("Content-Security-Policy", csp);
+     usageNoteSent(size);
+     request->send(response);
+ }
+ 
+-// Nomad-Tools' Speed up games keeps a ROM as Game.gba.gz (a GBA ROM is about 40% of its
+-// size gzipped) and deletes Game.gba. The page still asks for Game.gba, so the emulator
+-// gets the same URL, bytes and save-file name.
+-static bool nomadOnlyGzSibling(const String &path) {
+-  if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1000)) != pdTRUE) return false;
+-  const bool gz = !SD_MMC.exists(path) && SD_MMC.exists(path + ".gz");
+-  if (sdMutex) xSemaphoreGive(sdMutex);
+-  return gz;
+-}
+-
+ // How long a browser may keep a card file without asking. Pages, and the scripts and styles
+ // written for them, are asked about every time: the answer is a 304 from the ETag unless the
+ // file changed, so an interface update shows on the next load and a page never runs beside a
+ // script from the version before. Libraries that only change with a release keep 10
+-// minutes; emulator cores and what people put in Gallery and Files keep a day.
++// minutes; what people put in Gallery keeps a day.
+ static const char *nomadCacheFor(const String &path, const String &mime) {
+     if (mime == "text/html") return "no-cache";
+-    if (path.startsWith("/EmulatorJS/") || path.startsWith("/Gallery/") || path.startsWith("/Files/")) return "public, max-age=86400";
++    if (path.startsWith("/Gallery/")) return "public, max-age=86400";
+     const bool code = path.endsWith(".js") || path.endsWith(".css") || path.endsWith(".mjs");
+     if (code) {
+         const bool atRoot = path.lastIndexOf('/') == 0;                       // /nomad-utils.js, /master.css, /admin.js
+         const int nameAt = path.lastIndexOf('/') + 1;
+-        const bool ours = path.startsWith("/assets/") &&
+-                          (path.startsWith("nomad-", nameAt) || path.endsWith("/mp-client.js") || path.endsWith("/zim-frame.js"));
++        const bool ours = path.startsWith("/assets/") && path.startsWith("nomad-", nameAt);
+         if (atRoot || ours) return "no-cache";
+     }
+     return "public, max-age=600";
+@@ -6558,9 +5673,6 @@ void serveProtectedFile(AsyncWebServerRequest *request, const String& filePath)
+ #include "NomadStorageHealth.h"   // the card: who made it, read errors since boot, a quick read check
+ #include "NomadFirmware.h"   // new firmware over the air or from a file, checked, with a way back
+ #include "NomadSupport.h"    // safe mode after repeated crashes, and the support file's build/crash part
+-#include "NomadParty.h"      // watch together: a host, a code, everyone at the same moment, and voting
+-#include "NomadZimServe.h"  // archive pages served from the ZIM by Nomad, for phones without a service worker
+-#include "NomadChat.h"      // the chat page's messages: numbered as they arrive, kept in PSRAM, logged to /.chat
+ #include "NomadCast.h"      // Play on TV: Travel tells a Chromecast to play a film from the card (docs/play-on-tv.md)
+ 
+ // Uploads.
+@@ -6705,26 +5817,7 @@ static bool nomadMakesRootFolder(const String &fullPath) {
+   const int top = fullPath.indexOf('/', 1);
+   if (top <= 0) return false;
+   const String root = fullPath.substring(0, top);
+-  return !isCommunityPath(root) && !SD_MMC.exists(root);
+-}
+-
+-// How many entries the live whiteboard's folder holds, counting no further than stop. Every
+-// entry counts, junk included: what's capped is how much of the card a board can take. Each
+-// File is closed before the next is opened. The caller holds sdMutex.
+-static int nomadWhiteboardLayers(int stop) {
+-  File d = SD_MMC.open("/.whiteboard");
+-  if (!d) return 0;
+-  int n = 0;
+-  if (d.isDirectory()) {
+-    while (n < stop) {
+-      File f = d.openNextFile();
+-      if (!f) break;
+-      n++;
+-      f.close();
+-    }
+-  }
+-  d.close();
+-  return n;
++  return !SD_MMC.exists(root);
+ }
+ 
+ // the upload's full path from dir= (form field or query) and the file's name, or "" with
+@@ -6920,15 +6013,6 @@ Serial.println("SD Card initialized successfully!");
+       }
+     }
+ 
+-    if (!gameMutex) {
+-      gameMutex = xSemaphoreCreateMutex();
+-      if (!gameMutex) {
+-        Serial.println("[WARN] gameMutex creation failed");
+-      } else {
+-        Serial.println("[MP] gameMutex created");
+-      }
+-    }
+-
+     // config writer: keeps settings and admin config writes off async_tcp
+     if (!uiCfgMutex) uiCfgMutex = xSemaphoreCreateMutex();
+     if (!cfgWriteQueue) {
+@@ -7081,7 +6165,6 @@ Serial.println("SD Card initialized successfully!");
+     heap_caps_malloc_extmem_enable(16);
+ #endif
+     // Captive DNS starts once the server is listening (hotspot only, never on a home network)
+-    //OPDS Endpoint (LIVE NOW!)
+     // Path rules for every request, routes and catch-all alike, and the front handler that
+     // refuses foreign Hosts, OPTIONS and writes from elsewhere before any body (NomadGuardWeb.h).
+     // First, so it is asked before every other handler.
+@@ -7094,8 +6177,6 @@ Serial.println("SD Card initialized successfully!");
+     [](AsyncWebServerRequest *request) { return checkAdminConfirmed(request); },
+   });
+     server.addHandler(new NomadLimitHandler());   // next, so it is asked before every route
+-    server.on("/opds/root.xml", HTTP_GET, handleOPDSRoot);
+-    server.on("/opds/books.xml", HTTP_GET, handleOPDSBooks);
+     // DLNA/UPnP MediaServer lives in NomadDLNA.cpp: SSDP discovery, device description
+     // and ContentDirectory Browse fed by the NDJSON indexes.
+     dlnaRegisterRoutes(server);
+@@ -7263,36 +6344,17 @@ Serial.println("SD Card initialized successfully!");
+       webLog("[ADMIN] Index queued for background processing", "info");
+     });
+ 
+-    // static + Archive handlers
+-
+-
+-    // Advanced-content manifest (ZIMs today; ROMs/map tiles later (hopes and prayers)).
+-    server.on("/api/archive-list", HTTP_GET, handleArchiveList);
+-    server.on("/api/games-list", HTTP_GET, handleGamesList);
+-    server.on("/api/maps-list", HTTP_GET, handleMapsList);
+-
+-    // Multiplayer (HTTP polling, see the MpRoom store + handlers above for the design notes).
+-    // each body handler answers; a POST without a JSON body is answered here (NomadGuardWeb.h)
+-    auto mpNoBody = [](AsyncWebServerRequest *request) { nomadAnswerUnanswered(request, "Missing JSON body"); };
+-    server.on("/api/mp/create", HTTP_POST, mpNoBody, NULL, handleMpCreate);
+-    server.on("/api/mp/join", HTTP_POST, mpNoBody, NULL, handleMpJoin);
+-    server.on("/api/mp/move", HTTP_POST, mpNoBody, NULL, handleMpMove);
+-    server.on("/api/mp/state", HTTP_GET, handleMpState);
+    // Serve /assets/* with correct MIME types & headers
+     server.on("/assets/*", HTTP_GET, [](AsyncWebServerRequest *request){
+-      String url = request->url(); // e.g. "/assets/foliate/vendor/pdf.mjs"
++      String url = request->url(); // e.g. "/assets/plyr.min.js"
+       if (url.length() == 0) { request->send(400); return; }
+ 
+       // sendSdFile takes sdMutex with a timeout before touching the card: a bare
+       // exists() waits on the SdFat lock forever, and a background task holding it
+       // parks async_tcp into the watchdog. every page pulls JS and CSS here.
+-      // Same-origin fetches (the PDF.js worker, wasm) need no CORS; none is sent, so no
+-      // other site can read the card (plan 6.5 §4.3). OPTIONS is the front handler's.
++      // No CORS header is sent, so no other site can read the card (plan 6.5 §4.3). OPTIONS is the front handler's.
+       const String assetMime = mimeForPath(url);
+-      // pdf.js's worker gets its data by message and fetches nothing: its own policy says so,
+-      // so a bug in it can't make same-origin requests the admin's sign-in would carry
+-      const bool pdfWorker = url.startsWith("/assets/pdf.worker.");
+-      sendSdFile(request, url, assetMime, nomadCacheFor(url, assetMime), false, pdfWorker ? "default-src 'none'" : nullptr);
++      sendSdFile(request, url, assetMime, nomadCacheFor(url, assetMime));
+     });
+ 
+     // Captive triggers for Apple & Android devices. no-cache: a cached copy
+@@ -7335,26 +6397,13 @@ Serial.println("SD Card initialized successfully!");
+         { "movies",      "/movies.html" },
+         { "music",       "/music.html" },
+         { "playlist",    "/playlist.html" },
+-        { "books",       "/books.html" },
+         { "shows",       "/shows.html" },
+         { "admin",       "/admin.html" },
+-        { "games",       "/games.html" },
+-        { "maps",        "/maps.html" },
+         { "menu",        "/menu.html" },
+         { "gallery",     "/gallery.html" },
+-        { "archive",     "/archive.html" },
+-        { "files",       "/files.html" },
+         { "filebrowser", "/filebrowser.html" },
+-        { "comic",       "/comics.html" },
+-        { "comics",      "/comics.html" },
+-        { "translate",   "/translate.html" },
+-        { "chat",        "/chat.html" },
+-        { "epub",        "/epub.html" },
+-        { "pdf",         "/pdf.html" },
+         { "songs",       "/songs.html" },
+         { "queue",       "/queue.html" },
+-        { "cookbook",    "/cookbook.html" },
+-        { "workshop",    "/workshop.html" },
+         // iframed by admin.html, without a route it fell to onNotFound
+         { "theme-ui",    "/theme-customization-ui.html" },
+       };
+@@ -7385,33 +6434,34 @@ Serial.println("SD Card initialized successfully!");
+             request->send(204);
+             return;
+         }
+-        
+-        // Direct links to big, seeked files go to the ranged handler: books, archives,
+-        // audio and video (DLNA and external players link straight to them), anything
+-        // asked for by byte range, and the map packs (a map reads one .pmtiles or
+-        // roads.bin in many small ranges). Regex routes don't work in this build
+-        // (ASYNCWEBSERVER_REGEX isn't defined), so it's done here.
+-        // a ROM kept gzipped is sent whole, before the Range routing, which would only
+-        // look for the file under its own name
+-        if (url.startsWith("/Games/") && !url.endsWith(".gz") && nomadOnlyGzSibling(url)) {
+-            sendSdFile(request, url, mimeForPath(url), "public, max-age=600", true);
++
++        // An API route this firmware doesn't have (a removed section's, asked for by an old
++        // page still on the card) is a JSON 404, not the home page with a 200: the page's
++        // error path runs at once, and a poller isn't sent index.html off the card each time.
++        // (Routes match case and all, so this does too.) GET /api/menu must stay a route: a
++        // 404 there sends an old menu.html to look on the card for tiles (handleMenuFeatures).
++        if (url.startsWith("/api/")) {
++            AsyncWebServerResponse *r = request->beginResponse(404, "application/json", "{\"error\":\"not found\"}");
++            r->addHeader("Cache-Control", "no-store");
++            request->send(r);
+             return;
+         }
++        
++        // Direct links to big, seeked files go to the ranged handler: audio and video (DLNA,
++        // Play on TV and external players link straight to them) and anything asked for by
++        // byte range. Regex routes don't work in this build (ASYNCWEBSERVER_REGEX isn't
++        // defined), so it's done here.
+ 
+         String routeLower = url;
+         routeLower.toLowerCase();
+-        if (url.startsWith("/Books/") || url.startsWith("/Archive/") ||
+-            isTimedMediaExtension(routeLower) || request->hasHeader("Range") ||
+-            routeLower.endsWith(".pmtiles") || (url.startsWith("/Maps/") && routeLower.endsWith(".bin"))) {
++        if (isTimedMediaExtension(routeLower) || request->hasHeader("Range")) {
+             handleRangeRequest(request);
+             return;
+         }
+ 
+         // Check if it's a file request (has extension or specific paths)
+-        if (url.indexOf('.') > 0 || url.startsWith("/Gallery") || url.startsWith("/Files") ||
+-            url.startsWith("/Movies") || url.startsWith("/Music") || url.startsWith("/Books") ||
+-            url.startsWith("/Shows") || url.startsWith("/Archive") || url.startsWith("/Games") ||
+-            url.startsWith("/Maps")) {
++        if (url.indexOf('.') > 0 || url.startsWith("/Gallery") || url.startsWith("/Movies") ||
++            url.startsWith("/Music") || url.startsWith("/Shows")) {
+ 
+             String filePath = url;
+             if (!filePath.startsWith("/")) filePath = "/" + filePath;
+@@ -7426,16 +6476,16 @@ Serial.println("SD Card initialized successfully!");
+                 filePath += "index.html";
+             }
+ 
+-            // Gallery and Files hold whatever people put there, in any case and in
+-            // formats getMimeType() doesn't list (.avif, .WEBP), so they use the full
+-            // table. Otherwise those reach the browser as text/plain and download.
+-            const bool userBucket = filePath.startsWith("/Gallery/") || filePath.startsWith("/Files/");
++            // Gallery holds whatever people put there, in any case and in formats
++            // getMimeType() doesn't list (.avif, .WEBP), so it uses the full table.
++            // Otherwise those reach the browser as text/plain and download.
++            const bool userBucket = filePath.startsWith("/Gallery/");
+             String mime = userBucket ? mimeForPath(filePath) : getMimeType(filePath);
+-            // HTML or SVG from people's folders (not the interface, the assets or the games
+-            // shelf) opens with no script, on an origin of its own (NomadGuard.h)
++            // HTML or SVG from people's folders (not the interface or the assets)
++            // opens with no script, on an origin of its own (NomadGuard.h)
+             const bool markup = mime.startsWith("text/html") || mime.startsWith("image/svg+xml") || mime.startsWith("application/xhtml+xml") ||
+                                 mime.startsWith("text/xml") || mime.startsWith("application/xml");
+-            sendSdFile(request, filePath, mime, nomadCacheFor(filePath, mime), false,
++            sendSdFile(request, filePath, mime, nomadCacheFor(filePath, mime),
+                        nomadDocNeedsSandbox(filePath, markup) ? "sandbox" : nullptr);
+             return;
+         }
+@@ -7453,7 +6503,7 @@ Serial.println("SD Card initialized successfully!");
+       nomadSendCardFile(request, "/index.html", "text/html", "no-cache");
+     }
+ });
+-    // /Gallery and /Files are served from onNotFound, don't use serveStatic for them:
++    // /Gallery is served from onNotFound, don't use serveStatic for it:
+     // it skips sdMutex, the busy 503 and the OOM guard.
+ // what a page needs before it sends anything: is the file already there, how much of it
+ // is, and will it fit. Answers only where this visitor could upload.
+@@ -7762,23 +6812,8 @@ server.on("/save", HTTP_POST, [](AsyncWebServerRequest *request){
+     return request->send(401, "text/plain", "Unauthorized");
+   }
+   if (!signedIn) {
+-    // All the guard lets a visitor /save is a whiteboard layer or a recipe (plan 6.2 §4.3),
+-    // each with its own size cap.
+-    const String c = canonicalPath(path);
+-    if ((int)content.length() > nomadVisitorSaveMax(c)) return request->send(413, "text/plain", "Too large");
+-    // The config writer's queue also carries settings saves: a visitor never takes its last slots.
+-    if (cfgWriteQueue && uxQueueSpacesAvailable(cfgWriteQueue) < 3)
+-      return nomadBusyReply(request, "text/plain", "Busy, try again");
+-    // One card look: a new root folder is the admin's, and a layer not on the card yet has
+-    // to fit on a board that holds at most NOMAD_WB_MAX_LAYERS files.
+-    if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(NOMAD_NET_CARD_WAIT_MS)) != pdTRUE)
+-      return nomadSendBusy(request, "text/plain", "SD busy");
+-    const bool newRoot = nomadMakesRootFolder(path);
+-    const bool boardFull = !newRoot && nomadIsWhiteboardLayer(c) && !SD_MMC.exists(path) &&
+-                           nomadWhiteboardLayers(NOMAD_WB_MAX_LAYERS) >= NOMAD_WB_MAX_LAYERS;
+-    if (sdMutex) xSemaphoreGive(sdMutex);
+-    if (newRoot) return request->send(401, "text/plain", "Admin login required to make a new folder there");
+-    if (boardFull) return request->send(507, "application/json", "{\"error\":\"Board full\"}");
++    // visitors /save nothing: the Games whiteboard and Cookbook recipes were the only visitor saves
++    return request->send(401, "text/plain", "Admin login required");
+   }
+   // The write happens later, on the writer task, after this request was answered: a full
+   // card has to be said here. Settings files are let through to the space kept for them.
+@@ -7800,7 +6835,6 @@ server.on("/save", HTTP_POST, [](AsyncWebServerRequest *request){
+ 
+ // GET is open (pages need it to know what to hide), POST is admin only.
+ // State lives in RAM so reads never touch the card.
+-g_menuLock = xSemaphoreCreateMutex();   // before loop() or a phone can reach it
+ server.on("/api/menu", HTTP_GET, handleMenuFeatures);
+ server.on("/api/ui-config", HTTP_GET, [](AsyncWebServerRequest *request){
+   String copy = "{}";
+@@ -7808,6 +6842,7 @@ server.on("/api/ui-config", HTTP_GET, [](AsyncWebServerRequest *request){
+     copy = g_uiConfigJson;
+     if (uiCfgMutex) xSemaphoreGive(uiCfgMutex);
+   }
++  copy = uiConfigForPages(copy);
+   AsyncWebServerResponse *r = request->beginResponse(200, "application/json", copy);
+   r->addHeader("Cache-Control", "no-cache, no-store");
+   request->send(r);
+@@ -8298,11 +7333,11 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
+     // Determine the correct index filename
+     String indexFile;
+     if (indexPath == "/" || (indexPath.startsWith("/") && indexPath.indexOf('/', 1) < 0)) {
+-      // Bucket root path (e.g., "/", "/Books", "/Movies")
++      // Bucket root path (e.g., "/", "/Gallery", "/Movies")
+       String bucket = indexPath == "/" ? "root" : indexPath.substring(1);
+       indexFile = bucket + ".index.ndjson";
+     } else {
+-      // Nested path (e.g., "/Books/SeriesName")
++      // Nested path (e.g., "/Shows/SeriesName")
+       String enc = encodeIndexName(indexPath);
+       indexFile = enc + ".nested.ndjson";
+     }
+@@ -8517,10 +7552,6 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
+       buildBucketIndex("/Music", true);
+     } else if(p.startsWith("/Shows/")){
+       buildBucketIndex("/Shows", true);
+-    } else if(p == "/Books"){
+-      buildBucketIndex("/Books", true);
+-    } else if(p.startsWith("/Books/")){
+-      buildBucketIndex("/Books", true);
+     } else {
+       // For other top-level buckets, rebuild that bucket
+       buildBucketIndex(p, true);
+@@ -8618,8 +7649,6 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
+     }
+   });
+ 
+-  // GET /api/books -> List all CBZ/CBR files in /Books directory recursively
+-
+   // POST /api/tasks?action=restart -> restart background tasks
+   server.on("/api/tasks", HTTP_POST, [](AsyncWebServerRequest *request){
+     if (!checkAdminAuth(request)) { request->send(401, "application/json", "{\"error\":\"Unauthorized\"}"); return; }
+@@ -8788,23 +7817,8 @@ server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request){
+   nomadStorageHealthRegister(server);
+   nomadFirmwareRegister(server);
+   nomadSupportRegister(server);
+-  nomadPartyRegister(server);
+   nomadUsageRegister(server);
+-#ifndef NOMAD_NO_ZIMSERVE
+-  if (!g_safeDeep) nomadZimRegister(server);   // safe mode level 2: no archive arena
+-#endif
+-  nomadChatRegister(server);
+   nomadCastRegister(server);   // Play on TV: /api/cast/*, off until the admin turns it on
+-  // the chat page's own time, once a visit; anyone may send it, NomadClock.h decides
+-  server.on("/api/clock", HTTP_POST, [](AsyncWebServerRequest *request) {
+-    const String t = nomadParamValue(request, "t");
+-    const uint32_t ip = request->client() ? (uint32_t)request->client()->remoteIP() : 0;
+-    if (t.length() && nomadClockFromPhone(ip, (int64_t)strtoll(t.c_str(), nullptr, 10))) {
+-      webLogf("info", "Clock set from %s: %s", kClockSource[g_clockQ], nomadClockIso(nomadNowMs()).c_str());
+-      nomadClockSave();
+-    }
+-    request->send(204);
+-  });
+   server.on("/api/clock", HTTP_GET, [](AsyncWebServerRequest *request) {
+     const int64_t now = nomadNowMs();
+     char b[112];
+@@ -9181,8 +8195,6 @@ void loop() {
+ 
+     LOOP_AT(13); dlnaTick();  // periodic SSDP alive announcements, cheap no-op when off
+     LOOP_AT(14); nomadReapTasks();  // free background tasks that have finished (their stacks are in PSRAM)
+-    LOOP_AT(15); nomadChatTick();   // new chat messages onto the card, once a second
+-    LOOP_AT(16); nomadMenuTick();   // the menu's optional tiles, looked at again every 30 s
+ 
+     LOOP_AT(17);
+     delay(10);
+diff --git a/firmware/JcorpNomadProject/NomadClock.h b/firmware/JcorpNomadProject/NomadClock.h
+index 65ce19c..51d09be 100644
+--- a/firmware/JcorpNomadProject/NomadClock.h
++++ b/firmware/JcorpNomadProject/NomadClock.h
+@@ -1,6 +1,6 @@
+-// NomadClock.h - the time of day for the chat page, with no clock chip and no internet. Phones
+-// know the time: the chat page sends its phone's once a visit, and each message carries one.
+-// Only chat uses it; file dates and the rest keep the fixed date.
++// NomadClock.h - the time of day, with no clock chip and no internet. Phones know the time: the
++// admin page sends its phone's with each sign-in (NomadAuth.h), and sign-ins use it for their
++// 30-day and 14-day limits; file dates and the rest keep the fixed date.
+ //
+ // After Meshtastic's src/gps/RTC.cpp (ranked sources, a sanity window around the build date, a
+ // wait before a phone may correct drift again) and Debian's fake-hwclock (save the time
+@@ -10,8 +10,8 @@
+ // agreeing within 2 minutes (may move it either way, and again after 6 hours).
+ // The system clock is left alone.
+ //
+-//   POST /api/clock?t=<ms since 1970>   a page's own time (anyone; answered 204)
+ //   GET  /api/clock                     {"now":ms,"iso":"...","source":"phones"}
++// (POST /api/clock, a page's own time, went with the chat page in 2.0.0.)
+ #pragma once
+ #ifndef ARDUINO_STUB   // tools/clocktest builds this on a PC
+ #include <Arduino.h>
+diff --git a/firmware/JcorpNomadProject/NomadGuard.h b/firmware/JcorpNomadProject/NomadGuard.h
+index c7a17f3..d352525 100644
+--- a/firmware/JcorpNomadProject/NomadGuard.h
++++ b/firmware/JcorpNomadProject/NomadGuard.h
+@@ -162,21 +162,15 @@ static inline bool hasShortNameAlias(const String &p) {
+ static inline bool isInterfacePath(const String &p) {
+   const String c = canonicalPath(p);
+   if (c == "/assets" || c.startsWith("/assets/")) return true;
++  // Games is gone (2.0.0) but /EmulatorJS stays an interface path for good: it is what lets a
++  // signed interface list name, and so delete, the old emulator files on cards that have them.
+   if (c == "/emulatorjs" || c.startsWith("/emulatorjs/")) return true;
+   if (c.length() < 2 || c.indexOf('/', 1) >= 0) return false;   // not at the root
+   // a root entry with an extension is a file the interface ships. Root folders
+-  // (Movies, Files, ...) have none. Dotfiles are the community caches below.
++  // (Movies, Gallery, ...) have none, nor do dotfiles (settings and caches, not interface).
+   return c.charAt(1) != '.' && c.indexOf('.', 1) > 0;
+ }
+ 
+-// The one root folder a visitor's page makes for itself: the live whiteboard on the Games
+-// page keeps its layers there. Chat is written by the firmware (/api/chat), and the
+-// menu's old search cache is the interface's, so neither is a visitor's any more.
+-static inline bool isCommunityPath(const String &p) {
+-  const String c = canonicalPath(p);
+-  return c == "/.whiteboard" || c.startsWith("/.whiteboard/");
+-}
+-
+ // File types a browser will run when this device serves them. The card is the web
+ // origin, so a guest who could leave one here could run script as every later visitor,
+ // including an admin whose session token sits in sessionStorage on that origin.
+@@ -294,21 +288,15 @@ enum NomadWriteVerdict : uint8_t {
+ // pages; everything else on the card is a signed-in admin's.
+ enum NomadWriteVerb : uint8_t { NV_CREATE = 0, NV_SAVE, NV_DELETE, NV_RENAME, NV_MKDIR };
+ 
+-// The visitor caps on /save: a whiteboard layer, a recipe, and how many layers a board holds.
+-static const int NOMAD_WB_LAYER_MAX = 32 * 1024, NOMAD_WB_MAX_LAYERS = 32, NOMAD_RECIPE_MAX = 64 * 1024;
+-
+ // The page a visitor write belongs to, from canonicalPath() output, so every spelling SdFat
+-// would open (//Files, /FILES, "/Files.", "/ Files") lands on one page and one switch.
++// would open (//Gallery, /GALLERY, "/Gallery.", "/ Gallery") lands on one page and one switch.
+ // nullptr: not a page visitors are offered anything on.
+ static inline const char *nomadVisitorPage(const String &c) {
+   if (c.startsWith("/gallery/")) return "gallery";
+-  if (c.startsWith("/files/")) return "files";
+-  if (c.startsWith("/cookbook/")) return "cookbook";
+-  if (c == "/.whiteboard" || c.startsWith("/.whiteboard/")) return "games";
+   return nullptr;
+ }
+ 
+-// "/." anywhere: a dot folder or dotfile (/Gallery/.previews, /Files/.DS_Store), which pages
++// "/." anywhere: a dot folder or dotfile (/Gallery/.previews, /Gallery/.DS_Store), which pages
+ // and tools keep their own data in.
+ static inline bool nomadHasDotComponent(const String &c) {
+   const int n = c.length();
+@@ -328,50 +316,15 @@ static inline bool nomadVisitorNameOk(const String &c) {
+   return true;
+ }
+ 
+-// The extension of the last component, lower case already (canonical), "" if none.
+-static inline String nomadExtOf(const String &c) {
+-  const int slash = c.lastIndexOf('/'), dot = c.lastIndexOf('.');
+-  if (dot <= slash + 1) return String("");
+-  return c.substring(dot + 1);
+-}
+-
+-// A recipe file the Cookbook page reads and writes (cookbook.html RECIPE_RE).
+-static inline bool nomadIsRecipe(const String &c) {
+-  const String e = nomadExtOf(c);
+-  return e == "md" || e == "markdown" || e == "txt" || e == "json" || e == "cook";
+-}
+-
+-// One live-whiteboard layer: /.whiteboard/wb_<id>.json, <id> 1 to 16 of a-z 0-9 _ -.
+-static inline bool nomadIsWhiteboardLayer(const String &c) {
+-  if (!c.startsWith("/.whiteboard/wb_")) return false;
+-  const int n = c.length(), start = 16;   // strlen("/.whiteboard/wb_")
+-  if (n < start + 6) return false;
+-  if (!(c.substring(n - 5) == ".json")) return false;
+-  const int idLen = n - 5 - start;
+-  if (idLen < 1 || idLen > 16) return false;
+-  for (int i = start; i < n - 5; ++i) {
+-    const char ch = c.charAt(i);
+-    if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) return false;
+-  }
+-  return true;
+-}
+-
+-// The most a visitor's /save may hold at this path (0: visitors can't /save it).
+-static inline int nomadVisitorSaveMax(const String &c) {
+-  if (nomadIsWhiteboardLayer(c)) return NOMAD_WB_LAYER_MAX;
+-  if (c.startsWith("/cookbook/") && nomadIsRecipe(c)) return NOMAD_RECIPE_MAX;
+-  return 0;
+-}
+-
+ // The write rule (plan 6.2 §4.1), in four classes:
+ //   never            the card root and /config, for anyone, through any file route.
+ //   interface        system dotfiles, 8.3 look-alikes, the interface's own files, anything a
+ //                    browser would run, and root entries: an admin only (unchanged).
+-//   visitor-offered  Gallery and Files (add only), Cookbook recipes (add, save, delete), the
+-//                    live whiteboard's layers: anyone, while the admin's switch for that page
+-//                    is on, if the verb and the name are ones visitors are offered.
+-//   everything else  media folders, Archive (and its .nomad-zim index), Translate, Maps,
+-//                    Workshop, every dot folder: a signed-in admin only.
++//   visitor-offered  Gallery (add only): anyone, while the admin's switch for it is on, if
++//                    the verb and the name are ones visitors are offered.
++//   everything else  the other media folders, folders left by sections this build no longer
++//                    has (Files, Books, Archive, Maps, ...), every dot folder: a signed-in
++//                    admin only.
+ // admin is checkAdminAuth(). signedIn is "an admin password is set and this request carries
+ // its session"; with the 6.1 rule (no password, nobody is admin) the two are the same, and
+ // NW_SET_PASSWORD stays for a caller that ever passes admin without signedIn. visitorOn is
+@@ -383,50 +336,71 @@ static inline NomadWriteVerdict nomadWriteVerdict(const String &raw, NomadWriteV
+   if (c == "/") return NW_NEVER;
+   if (nomadReadBlocked(raw)) return NW_NEVER;
+   const bool adminOnly = isSystemPath(raw) || hasShortNameAlias(raw) || isInterfacePath(raw) || isActiveContent(raw) ||
+-                         (isRootEntry(raw) && !(c == "/.whiteboard"));   // /Games, /Movies, new root folders
++                         isRootEntry(raw);   // /Movies, /.whiteboard, new root folders
+   if (adminOnly) return admin ? NW_OK : NW_ADMIN;
+   if (signedIn) return NW_OK;
+   const NomadWriteVerdict refuse = admin ? NW_SET_PASSWORD : NW_ADMIN;
+   const char *page = nomadVisitorPage(c);
+   if (!page) return refuse;
+-  bool verbOk, nameOk;
+-  if (!strcmp(page, "games")) {                    // the folder is made once, layers saved and cleared
+-    verbOk = (c == "/.whiteboard") ? verb == NV_MKDIR : (verb == NV_SAVE || verb == NV_DELETE);
+-    nameOk = verb == NV_MKDIR || nomadIsWhiteboardLayer(c);
+-  } else if (!strcmp(page, "cookbook")) {          // recipes: write, edit and remove
+-    verbOk = verb == NV_CREATE || verb == NV_SAVE || verb == NV_DELETE;
+-    nameOk = nomadVisitorNameOk(c) && nomadIsRecipe(c);
+-  } else {                                         // gallery, files: add only
+-    verbOk = verb == NV_CREATE;
+-    nameOk = nomadVisitorNameOk(c);
+-  }
+-  if (!verbOk) return refuse;
++  // gallery: add only
++  const bool nameOk = nomadVisitorNameOk(c);
++  if (verb != NV_CREATE) return refuse;
+   if (!visitorOn) return NW_GUESTS_OFF;
+   return nameOk ? NW_OK : NW_TYPE;
+ }
+ 
+ // A page or picture that can carry script, served from where people keep files rather than
+-// from the interface or the games shelf (plan 6.3 §4.4): the browser shows it on an origin of
+-// its own with no script (CSP sandbox), so it can't read Nomad's storage or act as the admin.
+-// Only the exact spellings the interface links to count as trusted; an odd spelling ("//Games",
+-// "/games") is sandboxed, never trusted. markup: the reply's type is HTML, XHTML, SVG or XML.
++// from the interface (plan 6.3 §4.4): the browser shows it on an origin of its own with no
++// script (CSP sandbox), so it can't read Nomad's storage or act as the admin. Only the exact
++// spelling the interface links to counts as trusted; an odd spelling ("//assets", "/ASSETS")
++// is sandboxed, never trusted. markup: the reply's type is HTML, XHTML, SVG or XML.
+ // No allocation.
+ static inline bool nomadDocNeedsSandbox(const String &path, bool markup) {
+   if (!markup) return false;
+   if (path.length() > 1 && path.indexOf('/', 1) < 0) return false;            // a root file: the interface
+-  return !(path.startsWith("/assets/") || path.startsWith("/EmulatorJS/") || path.startsWith("/Games/"));
++  return !path.startsWith("/assets/");
++}
++
++// Pages of the sections this firmware no longer has (2.0.0: Maps, Archive, Chat, Watch Together,
++// Games, Books, Files, Translate, Cookbook, Workshop). A card that has not had the 2.0.0
++// interface update still holds them, and once they left the page table the hidden-pages switch
++// no longer applied: every v1.0.x card hides seven of these by default, and without this check
++// they would be served as trusted root pages, script and all. They are refused before the card
++// is read. KEEP FOR GOOD, as long as a v1.0.x card can exist: this list names removed sections
++// on purpose (the removal greps must allow it; tools/guardtest checks it).
++// Watch Together is an owner decision: if it stays, take "/watch.html" out of this list.
++// What removed sections kept on the card about the people who used them: Chat's history
++// (/.chat/log.jsonl: names and messages, which any visitor could read) and the Games whiteboard.
++// Nothing in this firmware reads them; only a signed-in admin may (to look, or delete them in
++// the file browser). KEEP for as long as a v1.0.x card can exist.
++static inline bool nomadRetiredState(const String &raw) {
++  const String c = canonicalPath(raw);
++  return c == "/.chat" || c.startsWith("/.chat/") || c == "/.whiteboard" || c.startsWith("/.whiteboard/");
++}
++
++static inline bool nomadRetiredPage(const String &raw) {
++  static const char *const kRetired[] = {
++    "/archive.html", "/books.html", "/chat.html", "/comics.html", "/cookbook.html", "/docview.html",
++    "/epub.html", "/files.html", "/games.html", "/maps-basic.html", "/maps.html", "/pdf.html",
++    "/translate.html", "/watch.html", "/workshop.html", "/zim-sw.js" };
++  const String c = canonicalPath(raw);
++  for (const char *r : kRetired) if (c == r) return true;
++  // the sample games under /Games (.html, and the .htm/.xhtml forms a browser also runs)
++  if (c.startsWith("/games/") &&
++      (c.endsWith(".html") || c.endsWith(".htm") || c.endsWith(".xhtml") || c.endsWith(".html.gz"))) return true;
++  return false;
+ }
+ 
+ // A write a signed-in admin may make, but only with the password typed in the last few minutes
+ // (plan 6.3 §4.5): what the pages load code from or a browser would run (the interface,
+-// .html/.js/.svg anywhere, /Games included), anything that might be an 8.3 alias of one, and
++// .html/.js/.svg anywhere), anything that might be an 8.3 alias of one, and
+ // the card's root layout. The theme and the UI config (/.system-*) stay prompt-free, as do
+ // media and documents.
+ static inline bool nomadWriteNeedsConfirm(const String &raw) {
+   if (!isCleanWritePath(raw) || isSystemPath(raw) || nomadReadBlocked(raw)) return false;
+   const String c = canonicalPath(raw);
+   if (c == "/") return false;
+-  return hasShortNameAlias(raw) || isInterfacePath(raw) || isActiveContent(raw) || (isRootEntry(raw) && !(c == "/.whiteboard"));
++  return hasShortNameAlias(raw) || isInterfacePath(raw) || isActiveContent(raw) || isRootEntry(raw);
+ }
+ 
+ static inline int nomadWriteStatus(NomadWriteVerdict v) {
+@@ -469,65 +443,6 @@ static inline bool nomadUiUploadsOff(bool fromFile, int version, bool hasKey, bo
+ // ESPAsyncWebServer's AsyncCallbackWebHandler::canHandle accepts a route itself or
+ // anything under it (url.startsWith(route + "/")), so a guard keyed on a route has to
+ // match the same set: POST /delete/x reaches the /delete handler.
+-// ---------------------------------------------------------------------------------
+-// ZIM archive parts.
+-//
+-// /Archive/.nomad-zim/manifest.json names the files that make up each archive, and the
+-// archive server opens them on its own task, where no request URL names them and the rules
+-// above never see them. The manifest is just a file on the card (edited on a PC, in USB
+-// mode, or through a write route), so without this a manifest listing
+-// "/config/settings.json" as a "part" would have the hotspot password, the home WiFi
+-// password and the admin key served out under /zimview/. The card tools only ever write
+-// "/Archive/<name>.zim" or the split parts "/Archive/<name>.zimaa" ... ".zimzz", so that is
+-// all a manifest may name: one archive's files directly under /Archive, nothing else.
+-static const int NOMAD_ZIM_MAX_PARTS = 64;   // 26*26 are possible; real split archives use a handful
+-
+-// One part's name: the stem, and the suffix -1 for name.zim or 0..675 for name.zimaa..zimzz.
+-// Decided on the folded path SdFat would open, so "/ARCHIVE/X.ZIMAA" and "/Archive//x.zimaa"
+-// count, while "/Archive/sub/x.zim", "X~1.ZIM" and anything under /config don't.
+-static inline bool nomadZimPartName(const String &raw, String &stem, int &suffix) {
+-  if (raw.length() == 0 || raw.charAt(0) != '/') return false;
+-  if (!isCleanWritePath(raw) || nomadReadBlocked(raw) || hasShortNameAlias(raw)) return false;
+-  const String c = canonicalPath(raw);
+-  if (!c.startsWith("/archive/")) return false;
+-  const String name = c.substring(9);
+-  const int n = name.length();
+-  if (n < 5 || name.indexOf('/') >= 0 || name.charAt(0) == '.') return false;
+-  if (name.substring(n - 4) == ".zim") {
+-    stem = name.substring(0, n - 4);
+-    suffix = -1;
+-  } else if (n > 6 && name.substring(n - 6, n - 2) == ".zim") {
+-    const char a = name.charAt(n - 2), b = name.charAt(n - 1);
+-    if (a < 'a' || a > 'z' || b < 'a' || b > 'z') return false;
+-    stem = name.substring(0, n - 6);
+-    suffix = (a - 'a') * 26 + (b - 'a');
+-  } else {
+-    return false;
+-  }
+-  return stem.length() > 0;
+-}
+-
+-// The whole list: one .zim on its own, or one archive's split parts (same stem) in strictly
+-// rising order, 1..NOMAD_ZIM_MAX_PARTS of them. Feed every path to nomadZimPartAdd, then ask
+-// nomadZimPartsOk. Any bad name, a second stem, a repeat, a step backwards, or a .zim mixed
+-// with split parts spoils the whole list: the archive is then treated as damaged.
+-struct NomadZimPartCheck {
+-  String stem;
+-  int first = -2, last = -2, n = 0;
+-  bool ok = true;
+-};
+-static inline void nomadZimPartAdd(NomadZimPartCheck &k, const String &raw) {
+-  if (!k.ok) return;
+-  if (++k.n > NOMAD_ZIM_MAX_PARTS) { k.ok = false; return; }
+-  String stem;
+-  int suffix = -2;
+-  if (!nomadZimPartName(raw, stem, suffix)) { k.ok = false; return; }
+-  if (k.n == 1) { k.stem = stem; k.first = k.last = suffix; return; }
+-  if (suffix < 0 || k.first < 0 || !(stem == k.stem) || suffix <= k.last) { k.ok = false; return; }
+-  k.last = suffix;
+-}
+-static inline bool nomadZimPartsOk(const NomadZimPartCheck &k) { return k.ok && k.n >= 1; }
+-
+ static inline bool nomadRouteMatches(const String &url, const char *route) {
+   if (url == route) return true;
+   const int n = (int)strlen(route);
+diff --git a/firmware/JcorpNomadProject/NomadGuardWeb.h b/firmware/JcorpNomadProject/NomadGuardWeb.h
+index ef2bcdc..387dc77 100644
+--- a/firmware/JcorpNomadProject/NomadGuardWeb.h
++++ b/firmware/JcorpNomadProject/NomadGuardWeb.h
+@@ -144,9 +144,8 @@ class NomadFrontHandler : public AsyncWebHandler {
+  public:
+   bool canHandle(AsyncWebServerRequest *r) const override {
+     if (nomadHostRefused(r)) { g_nomadHostRefused++; nomadNoteBadHost(r->host()); return true; }
+-    // no preflight is granted, except an archive page's to its own archive (D11): /zimview/
+-    // has its own OPTIONS route, which never allows credentials
+-    if (r->method() == HTTP_OPTIONS) return !r->url().startsWith("/zimview/");
++    // no preflight is granted (Play on TV adds its one exception in handleRequest)
++    if (r->method() == HTTP_OPTIONS) return true;
+     if (nomadCrossSiteWrite(r)) { g_nomadCrossRefused++; return true; }
+     return false;
+   }
+@@ -188,12 +187,16 @@ static inline void nomadGuardMiddleware(AsyncWebServerRequest *request, ArMiddle
+   // 1. /config never leaves the device through a file route, in any spelling, as the
+   //    URL itself or as any parameter a handler will open.
+   if (nomadReadBlocked(request->url())) { nomadGuardSend(request, 404, "Not found"); return; }
++  bool retired = nomadRetiredState(request->url());
+   const size_t n = request->params();
+   for (size_t i = 0; i < n; ++i) {
+     const AsyncWebParameter *p = request->getParam(i);
+     if (!p || p->isFile() || !nomadIsPathParam(p->name())) continue;
+     if (nomadReadBlocked(p->value())) { nomadGuardSend(request, 404, "Not found"); return; }
++    retired = retired || nomadRetiredState(p->value());
+   }
++  // 1b. a removed section's records of its users (old Chat history): an admin's only
++  if (retired && !nomadGuardIsAdmin(request)) { nomadGuardSend(request, 404, "Not found"); return; }
+ 
+   // 2. No writes on another site's behalf.
+   if (nomadCrossSiteWrite(request)) {
+diff --git a/firmware/JcorpNomadProject/NomadHealth.h b/firmware/JcorpNomadProject/NomadHealth.h
+index 8f6dd13..e4c82bc 100644
+--- a/firmware/JcorpNomadProject/NomadHealth.h
++++ b/firmware/JcorpNomadProject/NomadHealth.h
+@@ -339,7 +339,7 @@ static void vhRun(bool fresh) {
+   VhList videos;
+   String bucketNote;
+   if (videos.init(8192, 1024 * 1024)) {
+-    const char *buckets[] = { "Movies", "Shows", "Files", "Gallery" };
++    const char *buckets[] = { "Movies", "Shows", "Gallery" };
+     for (const char *b : buckets) {
+       int lines = 0, found = 0;
+       String path = String(INDEX_DIR) + "/" + b + ".index.ndjson";
+diff --git a/firmware/JcorpNomadProject/NomadStatus.cpp b/firmware/JcorpNomadProject/NomadStatus.cpp
+index e85de58..465ef66 100644
+--- a/firmware/JcorpNomadProject/NomadStatus.cpp
++++ b/firmware/JcorpNomadProject/NomadStatus.cpp
+@@ -23,15 +23,7 @@ LV_IMG_DECLARE(nomad_icon_check);
+ LV_IMG_DECLARE(nomad_icon_k_movies);
+ LV_IMG_DECLARE(nomad_icon_k_shows);
+ LV_IMG_DECLARE(nomad_icon_k_music);
+-LV_IMG_DECLARE(nomad_icon_k_books);
+ LV_IMG_DECLARE(nomad_icon_k_gallery);
+-LV_IMG_DECLARE(nomad_icon_k_games);
+-LV_IMG_DECLARE(nomad_icon_k_maps);
+-LV_IMG_DECLARE(nomad_icon_k_archive);
+-LV_IMG_DECLARE(nomad_icon_k_cookbook);
+-LV_IMG_DECLARE(nomad_icon_k_workshop);
+-LV_IMG_DECLARE(nomad_icon_k_translate);
+-LV_IMG_DECLARE(nomad_icon_k_files);
+ LV_IMG_DECLARE(nomad_icon_k_other);
+ LV_IMG_DECLARE(nomad_logo_status);   // the logo (brand/travel-mark.svg), drawn at LOGO_W x LOGO_H
+ 
+@@ -61,30 +53,19 @@ static const int ICON_TOP = 26;          // every icon page puts its icon here,
+ struct KindInfo { const char *name; const lv_img_dsc_t *icon; };
+ static const KindInfo kKinds[SK_COUNT] = {
+   { "Movies", &nomad_icon_k_movies },   { "Shows", &nomad_icon_k_shows },
+-  { "Music", &nomad_icon_k_music },     { "Books", &nomad_icon_k_books },
+-  { "Gallery", &nomad_icon_k_gallery }, { "Games", &nomad_icon_k_games },
+-  { "Maps", &nomad_icon_k_maps },       { "Archive", &nomad_icon_k_archive },
+-  { "Cookbook", &nomad_icon_k_cookbook }, { "Workshop", &nomad_icon_k_workshop },
+-  { "Translate", &nomad_icon_k_translate },
+-  { "Files", &nomad_icon_k_files },     { "Other", &nomad_icon_k_other },
++  { "Music", &nomad_icon_k_music },     { "Gallery", &nomad_icon_k_gallery },
++  { "Other", &nomad_icon_k_other },
+ };
+-// One colour per kind, the same on every card. Shows, Movies, Music and Books take the colours of
+-// the apps that fetch them (Sonarr, Radarr, Lidarr, Readarr: their logos), the rest one hue each.
++// One colour per kind, the same on every card. Shows, Movies and Music take the colours of the
++// apps that fetch them (Sonarr, Radarr, Lidarr: their logos), Gallery a hue of its own.
+ static const uint32_t s_kindColor[SK_COUNT] = {
+   0xffc230,   // Movies   Radarr yellow
+   0x00ccff,   // Shows    Sonarr blue
+   0x009252,   // Music    Lidarr green
+-  0x8e2222,   // Books    Readarr red
+   0xe83e8c,   // Gallery  pink
+-  0x9b6dff,   // Games    purple
+-  0x20c997,   // Maps     teal
+-  0xfd7e14,   // Archive  orange
+-  0xc08457,   // Cookbook tan
+-  0xa9e34b,   // Workshop lime
+-  0x748ffc,   // Translate indigo
+-  C_MUTED,    // Files    slate
+   C_SECONDARY // Other    grey
+ };
++static_assert(STATUS_SEGS == SK_COUNT, "one ring piece and one legend row for every kind");
+ 
+ // icon layout
+ static lv_obj_t *s_root, *s_body, *s_curtain, *s_icon, *s_logo, *s_col, *s_title, *s_detail, *s_big, *s_foot;
+@@ -173,9 +154,7 @@ extern "C" uint8_t statusKindForFolder(const char *top) {
+   if (!top) return SK_OTHER;
+   while (*top == '/') ++top;
+   static const struct { const char *folder; uint8_t kind; } map[] = {
+-    { "Movies", SK_MOVIES }, { "Shows", SK_SHOWS }, { "Music", SK_MUSIC }, { "Books", SK_BOOKS },
+-    { "Gallery", SK_GALLERY }, { "Games", SK_GAMES }, { "EmulatorJS", SK_GAMES }, { "Maps", SK_MAPS },
+-    { "Archive", SK_ARCHIVE }, { "Cookbook", SK_COOKBOOK }, { "Workshop", SK_WORKSHOP }, { "Translate", SK_TRANSLATE }, { "Files", SK_FILES },
++    { "Movies", SK_MOVIES }, { "Shows", SK_SHOWS }, { "Music", SK_MUSIC }, { "Gallery", SK_GALLERY },
+   };
+   for (const auto &e : map)
+     if (!strcasecmp(top, e.folder)) return e.kind;
+diff --git a/firmware/JcorpNomadProject/NomadStatus.h b/firmware/JcorpNomadProject/NomadStatus.h
+index 738ed42..da2afe8 100644
+--- a/firmware/JcorpNomadProject/NomadStatus.h
++++ b/firmware/JcorpNomadProject/NomadStatus.h
+@@ -28,10 +28,9 @@ enum : uint8_t {
+ };
+ // kinds of media on the card, by top folder
+ enum StatusKind : uint8_t {
+-  SK_MOVIES = 0, SK_SHOWS, SK_MUSIC, SK_BOOKS, SK_GALLERY, SK_GAMES, SK_MAPS, SK_ARCHIVE,
+-  SK_COOKBOOK, SK_WORKSHOP, SK_TRANSLATE, SK_FILES, SK_OTHER, SK_COUNT
++  SK_MOVIES = 0, SK_SHOWS, SK_MUSIC, SK_GALLERY, SK_OTHER, SK_COUNT
+ };
+-#define STATUS_SEGS 13   // one piece for every kind, so a big kind is never folded into Other
++#define STATUS_SEGS 5    // one piece for every kind (== SK_COUNT); every other top folder is Other
+ 
+ struct StatusSeg {
+   uint8_t kind;         // StatusKind
+diff --git a/firmware/JcorpNomadProject/NomadSupport.h b/firmware/JcorpNomadProject/NomadSupport.h
+index b2edb04..e4b187d 100644
+--- a/firmware/JcorpNomadProject/NomadSupport.h
++++ b/firmware/JcorpNomadProject/NomadSupport.h
+@@ -34,7 +34,7 @@ static const uint32_t SAFE_MAGIC = 0x5AFE0DE5;
+ static const uint32_t SAFE_AFTER = 3;
+ static const uint32_t SAFE_WINDOW_MS = 5UL * 60 * 1000;
+ // Level 2: five crashes in a row and the start keeps to the basics: hotspot only, no TV
+-// support, no archives, no chat history, no storage breakdown, no index work. The hotspot
++// support, no storage breakdown, no index work. The hotspot
+ // name, its password and the admin password still come from the card, so the owner can get in.
+ static const uint32_t SAFE_DEEP_AFTER = 5;
+ // Crashes a little more than five minutes apart never reach SAFE_AFTER (the counter clears at
+@@ -76,7 +76,8 @@ RTC_NOINIT_ATTR static char g_runHeldBy[2][16];
+ static uint32_t g_prevLoopAt = 0;
+ static char g_prevHeldBy[2][16] = { "", "" };
+ static const char *const kLoopSteps[] = { "", "firmware", "safe mode", "usage", "bench", "flash mode", "button",
+-  "power", "wifi", "screen", "scan", "card", "streams", "dlna", "tasks", "chat", "menu", "idle" };
++  "power", "wifi", "screen", "scan", "card", "streams", "dlna", "tasks", "-", "-", "idle" };   // 15 was chat, 16 the menu scan (2.0.0): the numbers stay, a
++                     // restart after a hang is reported by the firmware it falls back to, by number
+ #define LOOP_AT(n) (g_runLoopAt = (n))
+ static volatile uint32_t g_beatLoop = 0, g_beatUi = 0;
+ static volatile bool g_beatUiOn = false;
+diff --git a/firmware/JcorpNomadProject/NomadUiManifest.h b/firmware/JcorpNomadProject/NomadUiManifest.h
+index 5060b42..01ad13f 100644
+--- a/firmware/JcorpNomadProject/NomadUiManifest.h
++++ b/firmware/JcorpNomadProject/NomadUiManifest.h
+@@ -33,8 +33,10 @@
+ #include "NomadGuard.h"
+ 
+ static const size_t NOMAD_UI_MANIFEST_MAX = 384 * 1024;   // about 3,500 files of headroom
+-static const uint16_t NOMAD_UPDATE_MAX_FILES = 2048;      // the template has about 900
+-static const uint16_t NOMAD_UI_MAX_REMOVES = 512;
++static const uint16_t NOMAD_UPDATE_MAX_FILES = 2048;      // the template has about 40 (2.0.0)
++// 512 up to 1.0.1, which calls a list with more "malformed": 2.0.0's list removes 886
++// (tools/ui-manifest.py MAX_REMOVES must match)
++static const uint16_t NOMAD_UI_MAX_REMOVES = 2048;
+ static const uint32_t NOMAD_UI_FILE_MAX = 64UL << 20;
+ static const size_t NOMAD_UI_LINE_MAX = 512;
+ 
+diff --git a/firmware/JcorpNomadProject/NomadUpdate.h b/firmware/JcorpNomadProject/NomadUpdate.h
+index 100902f..7670ac5 100644
+--- a/firmware/JcorpNomadProject/NomadUpdate.h
++++ b/firmware/JcorpNomadProject/NomadUpdate.h
+@@ -341,13 +341,17 @@ static void nomadUpdCheck() {
+   }
+   heap_caps_free(buf);
+   for (uint16_t j = 0; j < g_upd.hdr.nRemoves; j++) {
++    // a card too busy to answer in 5 s: counted as there, so the commit tries it (a remove of a
++    // file that isn't there counts as done)
+     if (nomadUpdLockLong()) { g_upd.dels[j].present = SD_MMC.exists(nomadUpdDelPath(j)) ? 1 : 0; nomadUpdUnlock(); }
++    else g_upd.dels[j].present = 1;
++    if ((j & 15) == 15) vTaskDelay(1);   // 2.0.0's list has 886: let the other tasks at the card
+   }
+   // 7. what's changed, as indexes into the list the phone parsed too
+   String r = "{\"state\":\"ready\",\"build\":" + String(g_upd.hdr.build) + ",\"version\":\"" + escapeJsonString(g_upd.hdr.version) +
+              "\",\"date\":\"" + String(g_upd.hdr.date) + "\",\"channel\":\"" + String(nomadUpdateChannel()) +
+              "\",\"files\":" + String(g_upd.hdr.nFiles) + ",\"signer\":\"" + escapeJsonString(NOMAD_FW_KEYS[signer].name) + "\"";
+-  r.reserve(r.length() + 6 * g_upd.hdr.nFiles + 64);
++  r.reserve(r.length() + 6 * (g_upd.hdr.nFiles + g_upd.hdr.nRemoves) + 64);
+   for (int pass = 0; pass < 2; pass++) {
+     r += pass ? ",\"added\":[" : ",\"changed\":[";
+     bool first = true;
+@@ -424,8 +428,13 @@ static void nomadUpdCommit() {
+       else failed += (failed.length() ? "\",\"" : "") + escapeJsonString(p);
+       SD_MMC.remove(p + NOMAD_OLD_SUFFIX);
+       nomadUpdUnlock();
++    } else {
++      // never silently skipped: a remove that didn't happen keeps the build from being recorded,
++      // so the next check offers it again
++      failed += (failed.length() ? "\",\"" : "") + escapeJsonString(nomadUpdDelPath(k));
+     }
+     g_upd.done++;
++    if ((k & 15) == 15) vTaskDelay(1);   // as the swaps do: up to 2,048 removes in one go
+   }
+   // 5. done: the journal goes
+   if (nomadUpdLockLong()) { SD_MMC.remove(NOMAD_UPDATE_JOURNAL); nomadUpdUnlock(); }
+diff --git a/firmware/JcorpNomadProject/NomadUpdateConfig.h b/firmware/JcorpNomadProject/NomadUpdateConfig.h
+index 210f487..5db8c61 100644
+--- a/firmware/JcorpNomadProject/NomadUpdateConfig.h
++++ b/firmware/JcorpNomadProject/NomadUpdateConfig.h
+@@ -22,7 +22,7 @@
+ // said 5.0.1, after upstream's 5.0; a unit still on one of those takes 1.0.0 over USB only
+ // (over the air it takes only a newer version, and those builds had no keys anyway).
+ #ifndef NOMAD_FW_VERSION
+-#define NOMAD_FW_VERSION "1.0.1"
++#define NOMAD_FW_VERSION "2.0.0"
+ #endif
+ 
+ // named in messages and the admin panel
+diff --git a/firmware/JcorpNomadProject/NomadUsage.h b/firmware/JcorpNomadProject/NomadUsage.h
+index 5264f13..56d7d38 100644
+--- a/firmware/JcorpNomadProject/NomadUsage.h
++++ b/firmware/JcorpNomadProject/NomadUsage.h
+@@ -49,6 +49,17 @@ static int usageResetKind() {
+   }
+ }
+ static UsageTop *g_useTop = nullptr;     // all time, in PSRAM
++// Before v2, /config/usage.json kept the page counts by place, in this order (the menu's then,
++// as 1.0.0 and 1.0.1 shipped it). They are read back by name, so a menu with fewer pages keeps
++// each count with its own page. KEEP this list as it is, removed sections and all: it is how a
++// file written by 1.0.x is read. v2 writes "pages" as an object, which 1.0.x reads as no counts
++// (it restarts them; it never files one under the wrong page).
++static const char *const kUsagePagesV1[] = { "movies", "shows", "music", "books", "gallery", "files", "games",
++                                             "maps", "archive", "translate", "cookbook", "workshop", "chat" };
++static int usagePageIndex(const char *key) {
++  for (int i = 0; i < USAGE_PAGES; i++) if (key && !strcmp(key, kMenuPages[i])) return i;
++  return -1;
++}
+ static volatile bool g_useDirty = false;
+ static uint32_t g_useSampleMs = 0, g_useSavedMs = 0;
+ static portMUX_TYPE g_useMux = portMUX_INITIALIZER_UNLOCKED;
+@@ -91,7 +102,7 @@ static String usageJson(bool forFile) {
+   portENTER_CRITICAL(&g_useMux); now = g_useNow; before = g_useBefore; portEXIT_CRITICAL(&g_useMux);
+   now.peak = max(now.peak, (uint32_t)getConnectedUserCount());   // between samples, right now counts too
+   JsonDocument d;
+-  d["v"] = 1;
++  d["v"] = forFile ? 2 : 1;   // the file: v2 keeps the page counts by name
+   const uint64_t sent = now.staticBytes + usageMediaBytes();
+   if (forFile) {
+     // the file holds the all-time totals, this start included
+@@ -101,8 +112,8 @@ static String usageJson(bool forFile) {
+     d["peak"] = max(before.peak, now.peak);
+     d["plays"] = before.plays + now.plays;
+     d["bytes"] = before.staticBytes + sent;
+-    JsonArray pg = d["pages"].to<JsonArray>();
+-    for (int i = 0; i < USAGE_PAGES; i++) pg.add(before.pages[i] + now.pages[i]);
++    JsonObject pg = d["pages"].to<JsonObject>();
++    for (int i = 0; i < USAGE_PAGES; i++) pg[kMenuPages[i]] = before.pages[i] + now.pages[i];
+   } else {
+     JsonObject n = d["now"].to<JsonObject>();
+     n["up"] = millis() / 1000; n["peak"] = now.peak; n["plays"] = now.plays; n["bytes"] = sent;
+@@ -145,8 +156,19 @@ static void nomadUsageLoad() {
+       g_useBefore.peak = d["peak"] | 0;
+       g_useBefore.plays = d["plays"] | 0;
+       g_useBefore.staticBytes = d["bytes"] | (uint64_t)0;
+-      JsonArray pg = d["pages"];
+-      for (int i = 0; i < USAGE_PAGES && i < (int)pg.size(); i++) g_useBefore.pages[i] = pg[i] | 0;
++      if (d["pages"].is<JsonObject>()) {           // v2: by name
++        for (JsonPair kv : d["pages"].as<JsonObject>()) {
++          const int i = usagePageIndex(kv.key().c_str());
++          if (i >= 0) g_useBefore.pages[i] = kv.value() | 0;
++        }
++      } else {                                     // v1: by place, in kUsagePagesV1's order
++        JsonArray pg = d["pages"];
++        const int n = sizeof(kUsagePagesV1) / sizeof(kUsagePagesV1[0]);
++        for (int k = 0; k < n && k < (int)pg.size(); k++) {
++          const int i = usagePageIndex(kUsagePagesV1[k]);
++          if (i >= 0) g_useBefore.pages[i] = pg[k] | 0;
++        }
++      }
+       JsonArray top = d["top"];
+       for (int i = 0; i < USAGE_TOP && i < (int)top.size() && g_useTop; i++) {
+         strlcpy(g_useTop[i].path, top[i][0] | "", sizeof(g_useTop[i].path));
+diff --git a/firmware/JcorpNomadProject/nomad_status_icons.c b/firmware/JcorpNomadProject/nomad_status_icons.c
+index a927879..6435e2d 100644
+--- a/firmware/JcorpNomadProject/nomad_status_icons.c
++++ b/firmware/JcorpNomadProject/nomad_status_icons.c
+@@ -1819,114 +1819,6 @@ const lv_img_dsc_t nomad_icon_folder = {
+     .header = {.cf = LV_IMG_CF_ALPHA_8BIT, .always_zero = 0, .reserved = 0, .w = 112, .h = 112},
+     .data_size = 12544, .data = nomad_icon_folder_map};
+ 
+-static LV_ATTRIBUTE_LARGE_CONST const uint8_t nomad_icon_k_archive_map[] = {
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06,
+-    0x56, 0xa7, 0xda, 0xf4, 0xf4, 0xda, 0xa7, 0x55, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x52, 0xdc, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xdc, 0x51, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x56,
+-    0xb9, 0xff, 0x8b, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xdb, 0x04, 0x01, 0x77, 0xfe, 0x8c,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x52, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xf9, 0xaa, 0xaa, 0x90, 0x1e, 0x00, 0x00, 0x00, 0x7d, 0xff, 0x52, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x06, 0xdc, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xec, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xc4, 0xdc, 0x06, 0x00, 0x00, 0x00, 0x00, 0x56, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xeb, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0xff, 0x55, 0x00, 0x00, 0x00, 0x00, 0xa7, 0xff, 0xff, 0xff, 0xff, 0xf2,
+-    0xcc, 0xcb, 0x77, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xdf, 0xa6, 0x00, 0x00, 0x00, 0x00, 0xdb, 0xaf, 0xc0, 0xff, 0xff, 0xbf, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xa4, 0xd9, 0x00, 0x00, 0x00, 0x00, 0xf4, 0x86, 0x0a, 0xbd, 0xff, 0xbf, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x89, 0xf3, 0x00, 0x00, 0x00, 0x00, 0xf3, 0x8a, 0x00, 0x0b, 0xc0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xdf, 0x08, 0x00, 0x00, 0x00, 0x00,
+-    0x8b, 0xf2, 0x00, 0x00, 0x00, 0x00, 0xdb, 0xa3, 0x00, 0x00, 0x0b, 0xc0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x2d, 0x00, 0x00, 0x00, 0x00, 0xa5, 0xd9, 0x00, 0x00,
+-    0x00, 0x00, 0xa7, 0xe0, 0x00, 0x00, 0x00, 0x0a, 0xbd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x2d, 0x00, 0x00, 0x00, 0x01, 0xe4, 0xa4, 0x00, 0x00, 0x00, 0x00, 0x56, 0xff,
+-    0x3f, 0x00, 0x00, 0x00, 0x29, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x2d, 0x00, 0x00, 0x00, 0x44, 0xff, 0x55, 0x00, 0x00, 0x00, 0x00, 0x06, 0xdc, 0xc3, 0x02, 0x00, 0x00,
+-    0x19, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc7, 0xb3, 0x4b, 0x03, 0xc7, 0xdb, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x51, 0xff, 0x80, 0x00, 0x00, 0x00, 0xb4, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xfb, 0xa4, 0xff, 0x50, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8b, 0xff, 0x7a, 0x01, 0x00, 0x05, 0x60, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0x8b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x8b, 0xff, 0xbc, 0x35, 0x00, 0x13, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8b, 0x03,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x52, 0xdc, 0xff, 0xd4, 0xa5, 0xff, 0xff, 0xff, 0xff, 0xff, 0xdb, 0x51, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x55, 0xa6, 0xd8, 0xf4, 0xf4, 0xd8, 0xa5, 0x55, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-};
+-const lv_img_dsc_t nomad_icon_k_archive = {
+-    .header = {.cf = LV_IMG_CF_ALPHA_8BIT, .always_zero = 0, .reserved = 0, .w = 24, .h = 24},
+-    .data_size = 576, .data = nomad_icon_k_archive_map};
+-
+-static LV_ATTRIBUTE_LARGE_CONST const uint8_t nomad_icon_k_books_map[] = {
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x4b, 0xa0, 0xd3, 0xec, 0xfa, 0xe8, 0xbc, 0x7b, 0x1f, 0x00, 0x00, 0x1a, 0x76, 0xb9,
+-    0xe8, 0xfa, 0xec, 0xd3, 0x9f, 0x49, 0x05, 0x00, 0x00, 0xbe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfb, 0x96, 0x88, 0xf9, 0xff, 0xd6, 0x9d, 0x88, 0x92, 0xb0,
+-    0xf1, 0xff, 0xbb, 0x00, 0x00, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xab, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x9e, 0xfe, 0x00,
+-    0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xcd, 0x00, 0x00, 0x09, 0x29, 0x3b, 0x2e, 0x08, 0x00, 0x80, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xcc, 0x00, 0xac, 0xf4, 0xd8, 0xc5, 0xd6, 0xd8, 0x00, 0x80, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xcc, 0x00, 0x3b, 0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xcc, 0x00, 0x06, 0x3f, 0x69, 0x77, 0x6f, 0x3a, 0x00, 0x80, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xcc, 0x00, 0xdd, 0xd2,
+-    0x98, 0x88, 0x94, 0xa6, 0x00, 0x80, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xcc, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x80, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xcc, 0x00, 0x37, 0x82, 0xaa, 0xbb, 0xae, 0x77, 0x00, 0x80, 0xff, 0x00,
+-    0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xcc, 0x00, 0xb7, 0x8d, 0x57, 0x44, 0x55, 0x69, 0x00, 0x80, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xcc, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xcc, 0x00, 0x03, 0x3b, 0x69, 0x77, 0x72, 0x5e, 0x2e, 0x82, 0xff, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xdb, 0x84, 0xe3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe, 0xfd, 0x00, 0x00, 0x96, 0xd1, 0x88, 0x41, 0x1c, 0x0d, 0x22, 0x56, 0xa6, 0xf7, 0xff, 0xff, 0xf9, 0xab, 0x58,
+-    0x22, 0x0d, 0x1a, 0x3e, 0x88, 0xd8, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1c, 0x93, 0x9c, 0x23, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-};
+-const lv_img_dsc_t nomad_icon_k_books = {
+-    .header = {.cf = LV_IMG_CF_ALPHA_8BIT, .always_zero = 0, .reserved = 0, .w = 24, .h = 24},
+-    .data_size = 576, .data = nomad_icon_k_books_map};
+-
+-static LV_ATTRIBUTE_LARGE_CONST const uint8_t nomad_icon_k_cookbook_map[] = {
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xd3, 0x5a, 0x00, 0xb5,
+-    0x78, 0x00, 0x96, 0x97, 0x00, 0x00, 0x00, 0x00, 0x6e, 0xe4, 0xc8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x80, 0x00, 0xdf, 0x9f, 0x00, 0xbf, 0xbf,
+-    0x00, 0x00, 0x00, 0x64, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x80, 0x00, 0xdf, 0x9f, 0x00, 0xbf, 0xbf, 0x00, 0x00, 0x0c, 0xea,
+-    0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x80, 0x00, 0xdf, 0x9f, 0x00, 0xbf, 0xbf, 0x00, 0x00, 0x3c, 0xff, 0xff, 0xff, 0xff, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x80, 0x00, 0xdf, 0x9f, 0x00, 0xbf, 0xbf, 0x00, 0x00, 0x5d, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0xff, 0x80, 0x00, 0xdf, 0x9f, 0x00, 0xbf, 0xbf, 0x00, 0x00, 0x60, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0xff, 0x80, 0x00, 0xdf, 0x9f, 0x00, 0xbf, 0xbf, 0x00, 0x00, 0x60, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xea, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xa8, 0x00, 0x00, 0x60, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xa6, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x66,
+-    0x00, 0x00, 0x60, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1e, 0xe2, 0xff, 0xff, 0xff, 0xff, 0xbc, 0x03, 0x00, 0x00, 0x60, 0xff,
+-    0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x8e, 0xf8, 0xe5, 0x73, 0x05, 0x00, 0x00, 0x00, 0x60, 0xff, 0xff, 0xff, 0xff, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xdf, 0x9f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3e, 0xf8, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xdf, 0x9f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0xdf, 0x9f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xdf,
+-    0x9f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xdf, 0x9f, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xdf, 0x9f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x80, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xdf, 0x9f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xff, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xdf, 0x9f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xb6, 0x77, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a, 0xd3, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-};
+-const lv_img_dsc_t nomad_icon_k_cookbook = {
+-    .header = {.cf = LV_IMG_CF_ALPHA_8BIT, .always_zero = 0, .reserved = 0, .w = 24, .h = 24},
+-    .data_size = 576, .data = nomad_icon_k_cookbook_map};
+-
+-static LV_ATTRIBUTE_LARGE_CONST const uint8_t nomad_icon_k_files_map[] = {
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x81, 0xf9, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xcf, 0x23, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xe2, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77,
+-    0x74, 0x20, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xd7, 0x00, 0x00,
+-    0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00,
+-    0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x80, 0xf9, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xf9, 0x7d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-};
+-const lv_img_dsc_t nomad_icon_k_files = {
+-    .header = {.cf = LV_IMG_CF_ALPHA_8BIT, .always_zero = 0, .reserved = 0, .w = 24, .h = 24},
+-    .data_size = 576, .data = nomad_icon_k_files_map};
+-
+ static LV_ATTRIBUTE_LARGE_CONST const uint8_t nomad_icon_k_gallery_map[] = {
+     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x82, 0xf9, 0xff,
+@@ -1954,60 +1846,6 @@ const lv_img_dsc_t nomad_icon_k_gallery = {
+     .header = {.cf = LV_IMG_CF_ALPHA_8BIT, .always_zero = 0, .reserved = 0, .w = 24, .h = 24},
+     .data_size = 576, .data = nomad_icon_k_gallery_map};
+ 
+-static LV_ATTRIBUTE_LARGE_CONST const uint8_t nomad_icon_k_games_map[] = {
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3a, 0xc4, 0xf7, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xf8, 0xc6, 0x3d,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x39, 0xf8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfb, 0x3f, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0xc2, 0xff, 0xff, 0xff, 0xfd, 0xf7, 0xff, 0xff, 0xff, 0xff, 0xff, 0xf9, 0xd1, 0xff, 0xff, 0xff, 0xff, 0xc8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0b, 0xfd,
+-    0xff, 0xff, 0xff, 0x8d, 0x4d, 0xff, 0xff, 0xff, 0xff, 0xff, 0x78, 0x00, 0xb9, 0xff, 0xff, 0xff, 0xfe, 0x10, 0x00, 0x00, 0x00, 0x00, 0x2e, 0xff, 0xff, 0xf9, 0xbf, 0x5e,
+-    0x2f, 0xbb, 0xec, 0xff, 0xff, 0xff, 0xc0, 0x52, 0xe6, 0xff, 0xff, 0xff, 0xff, 0x34, 0x00, 0x00, 0x00, 0x00, 0x53, 0xff, 0xff, 0xc0, 0x03, 0x00, 0x00, 0x00, 0x83, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x57, 0x00, 0x00, 0x00, 0x00, 0x78, 0xff, 0xff, 0xff, 0xff, 0x80, 0x40, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xb5, 0x0e, 0xb6, 0xff, 0xff, 0x7b, 0x00, 0x00, 0x00, 0x00, 0x9c, 0xff, 0xff, 0xff, 0xff, 0xab, 0x74, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xb6, 0x0f, 0xb6, 0xff,
+-    0xff, 0x9f, 0x00, 0x00, 0x00, 0x00, 0xc1, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc2, 0x00, 0x00,
+-    0x00, 0x00, 0xe6, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xe6, 0x00, 0x00, 0x00, 0x0b, 0xfe, 0xff,
+-    0xff, 0xff, 0xff, 0xf2, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xf2, 0xff, 0xff, 0xff, 0xff, 0xfe, 0x0c, 0x00, 0x00, 0x2c, 0xff, 0xff, 0xff, 0xff, 0xf2, 0x3a,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3a, 0xf2, 0xff, 0xff, 0xff, 0xff, 0x2c, 0x00, 0x00, 0x26, 0xff, 0xff, 0xff, 0xf2, 0x3a, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x3a, 0xf2, 0xff, 0xff, 0xff, 0x24, 0x00, 0x00, 0x00, 0x91, 0xf1, 0xcf, 0x36, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x36, 0xcf, 0xf1, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-};
+-const lv_img_dsc_t nomad_icon_k_games = {
+-    .header = {.cf = LV_IMG_CF_ALPHA_8BIT, .always_zero = 0, .reserved = 0, .w = 24, .h = 24},
+-    .data_size = 576, .data = nomad_icon_k_games_map};
+-
+-static LV_ATTRIBUTE_LARGE_CONST const uint8_t nomad_icon_k_maps_map[] = {
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x91, 0xd7, 0xb9, 0x60, 0x0f,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0x62, 0x7d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x83, 0xdd, 0xff, 0xff, 0xff, 0xf7, 0xff, 0xf7, 0xad, 0x54, 0x09, 0x00,
+-    0x2e, 0x94, 0xf0, 0xff, 0xfe, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe7, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x2c, 0x81, 0xd7, 0xff, 0xf1, 0xd0, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x00, 0x00, 0x00, 0x2e, 0xbd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x00, 0x00, 0x00, 0x00, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x00, 0x00, 0x00, 0x00, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0x8c, 0x00, 0x00, 0x00, 0x00, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x00, 0x00,
+-    0x00, 0x00, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x00, 0x00, 0x00, 0x00, 0x8c, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x00, 0x00, 0x00, 0x00, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x00, 0x00, 0x00, 0x00, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x00, 0x00, 0x00, 0x00, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x00, 0x00, 0x00, 0x00, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xff, 0x8c, 0x00, 0x00, 0x00, 0x00, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc0, 0x34, 0x00,
+-    0x00, 0x00, 0x8c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xca, 0xed, 0xff, 0xdd, 0x87, 0x32, 0x8c, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xed, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfe, 0xff, 0xed, 0x90, 0x2a, 0x00, 0x06, 0x4d, 0xa7, 0xf5, 0xff, 0xf9, 0xff, 0xff, 0xff, 0xdb, 0x80,
+-    0x1f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x73, 0x5c, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0d, 0x5d, 0xb7, 0xd8, 0x92, 0x38, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-};
+-const lv_img_dsc_t nomad_icon_k_maps = {
+-    .header = {.cf = LV_IMG_CF_ALPHA_8BIT, .always_zero = 0, .reserved = 0, .w = 24, .h = 24},
+-    .data_size = 576, .data = nomad_icon_k_maps_map};
+-
+ static LV_ATTRIBUTE_LARGE_CONST const uint8_t nomad_icon_k_movies_map[] = {
+     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+@@ -2116,60 +1954,6 @@ const lv_img_dsc_t nomad_icon_k_shows = {
+     .header = {.cf = LV_IMG_CF_ALPHA_8BIT, .always_zero = 0, .reserved = 0, .w = 24, .h = 24},
+     .data_size = 576, .data = nomad_icon_k_shows_map};
+ 
+-static LV_ATTRIBUTE_LARGE_CONST const uint8_t nomad_icon_k_translate_map[] = {
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x97, 0x97, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xbf, 0xbf, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xd4, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+-    0xd4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5c, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0xbf, 0xff, 0x93, 0x88, 0x5c, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xb7, 0xdf, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x26, 0x77, 0x28, 0x00, 0x00, 0x00, 0x00, 0x1f, 0xfa, 0x8a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x0f, 0xf4, 0xb6, 0x00, 0x00, 0x00, 0x00, 0x96, 0xfa, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x82, 0xff, 0x3f,
+-    0x00, 0x00, 0x2f, 0xfa, 0x9b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0b, 0xdb, 0xe6, 0x1c, 0x07, 0xcc, 0xeb,
+-    0x14, 0x00, 0x00, 0x00, 0x96, 0xfe, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0xf7, 0xcb, 0xa4, 0xfe, 0x55, 0x00, 0x00, 0x00, 0x17,
+-    0xfa, 0xe7, 0xf8, 0x13, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x56, 0xff, 0xff, 0x82, 0x00, 0x00, 0x00, 0x00, 0x75, 0xfc, 0x41, 0xfe, 0x6e,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x92, 0xff, 0xff, 0xb6, 0x07, 0x00, 0x00, 0x00, 0xd6, 0xb7, 0x00, 0xc4, 0xd2, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x92, 0xff, 0x8d, 0x65, 0xfe, 0xae, 0x05, 0x00, 0x3b, 0xff, 0x56, 0x00, 0x63, 0xff, 0x33, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x01, 0x93, 0xff, 0x8a, 0x00, 0x00, 0x73, 0xff, 0x85, 0x00, 0x9d, 0xed, 0x07, 0x00, 0x0d, 0xf4, 0x96, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x92, 0xff, 0x8b, 0x00,
+-    0x00, 0x00, 0x00, 0x73, 0x53, 0x0c, 0xf2, 0x93, 0x00, 0x00, 0x00, 0xa1, 0xf0, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0xff, 0x87, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x02, 0x62, 0xff, 0x82, 0x55, 0x55, 0x55, 0x8a, 0xff, 0x5c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4d, 0x6d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc5, 0xff, 0xff,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0xbe, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x29, 0xff, 0x76, 0x11, 0x11, 0x11, 0x11, 0x11,
+-    0x81, 0xfe, 0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8b, 0xf9, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x19, 0xfb, 0x83, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xa3, 0x97, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xa2, 0x9c, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-};
+-const lv_img_dsc_t nomad_icon_k_translate = {
+-    .header = {.cf = LV_IMG_CF_ALPHA_8BIT, .always_zero = 0, .reserved = 0, .w = 24, .h = 24},
+-    .data_size = 576, .data = nomad_icon_k_translate_map};
+-
+-static LV_ATTRIBUTE_LARGE_CONST const uint8_t nomad_icon_k_workshop_map[] = {
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x9c, 0x3b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1d, 0xb2, 0x17, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x02, 0x9d, 0xff, 0x53, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1d, 0xdb, 0xff, 0xd8, 0x19, 0x00, 0x00, 0x00, 0x00, 0x01,
+-    0x97, 0xff, 0xff, 0x67, 0xcf, 0x5e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xbf, 0xff, 0xff, 0xff, 0xd5, 0x17, 0x00, 0x00, 0x00, 0x19, 0xa7, 0xaa, 0xbe, 0xf5,
+-    0xff, 0xfc, 0x5c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x23, 0xe2, 0xff, 0xff, 0xff, 0x96, 0x00, 0x00, 0x00, 0x00, 0x00, 0x14, 0xd1, 0xff, 0xff, 0xff, 0xfc, 0x5c,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x23, 0xe2, 0xff, 0xff, 0xae, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f, 0xdf, 0xff, 0xff, 0xff, 0xff, 0xfc, 0x5c, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x23, 0xa7, 0xc1, 0xff, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0xf2, 0xff, 0xff, 0xff, 0xff, 0xfc, 0x3b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x01, 0x97, 0xff, 0x80, 0x00, 0x00, 0x00, 0x00, 0x8b, 0xff, 0xf2, 0xff, 0xf2, 0xf2, 0xff, 0xa5, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+-    0x97, 0xff, 0x80, 0x00, 0x00, 0x8b, 0xff, 0x92, 0x1d, 0xce, 0x3a, 0x3a, 0xf2, 0xa9, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x97, 0xff, 0x80,
+-    0x8b, 0xff, 0x92, 0x01, 0x00, 0x01, 0x00, 0x00, 0x3a, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x94, 0xff, 0xff, 0x98, 0x01, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8c, 0xff, 0x92, 0x01, 0x4c, 0x85, 0x03, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xa4, 0xff, 0xff, 0xff, 0x98, 0x01, 0x52, 0xfa, 0xff, 0xa8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0xa8, 0xff, 0xff, 0xff, 0xff, 0x06, 0x4d, 0xfa, 0xff, 0xff, 0xff, 0xa3, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x04, 0xa8, 0xff, 0xff, 0xff, 0xff, 0xff, 0x06, 0x8e, 0xff, 0xff, 0xff, 0xff, 0xff, 0xa3, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0xa8, 0xff, 0xff, 0xff,
+-    0xff, 0xff, 0xa8, 0x01, 0x05, 0xae, 0xff, 0xff, 0xff, 0xff, 0xff, 0xa3, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xa4, 0xff, 0xff, 0xff, 0xff, 0xff, 0xaa, 0x04, 0x00,
+-    0x00, 0x05, 0xae, 0xff, 0xff, 0xff, 0xff, 0xff, 0xa8, 0x04, 0x00, 0x00, 0x00, 0x00, 0xa4, 0xff, 0xff, 0xff, 0xff, 0xff, 0xa8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x05, 0xae,
+-    0xff, 0xff, 0xff, 0xff, 0xff, 0x9e, 0x00, 0x00, 0x00, 0x00, 0xd4, 0xff, 0xff, 0xff, 0xff, 0xa8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0xae, 0xff, 0xff, 0xff,
+-    0xff, 0xca, 0x00, 0x00, 0x00, 0x00, 0x17, 0xd5, 0xff, 0xff, 0xaa, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xa7, 0xff, 0xff, 0xd1, 0x14, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x1a, 0xd4, 0xa4, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0xa9, 0xcd, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-};
+-const lv_img_dsc_t nomad_icon_k_workshop = {
+-    .header = {.cf = LV_IMG_CF_ALPHA_8BIT, .always_zero = 0, .reserved = 0, .w = 24, .h = 24},
+-    .data_size = 576, .data = nomad_icon_k_workshop_map};
+-
+ static LV_ATTRIBUTE_LARGE_CONST const uint8_t nomad_icon_power_map[] = {
+     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+diff --git a/tools/guardtest/guardtest.cpp b/tools/guardtest/guardtest.cpp
+index ec8b065..d8ae430 100644
+--- a/tools/guardtest/guardtest.cpp
++++ b/tools/guardtest/guardtest.cpp
+@@ -38,14 +38,6 @@ static bool pageIs(const char *raw, const char *want) {
+   return want ? (got && !strcmp(got, want)) : got == nullptr;
+ }
+ 
+-// the whole manifest list for one archive, as getArc() checks it
+-static bool zimParts(std::initializer_list<String> paths) {
+-  NomadZimPartCheck k;
+-  for (const String &p : paths) nomadZimPartAdd(k, p);
+-  return nomadZimPartsOk(k);
+-}
+-static bool zimPart(const String &p) { return zimParts({p}); }
+-
+ 
+ int main() {
+   // --- folding matches what SdFat opens
+@@ -143,8 +135,8 @@ int main() {
+   T(guest("/Files/. . /x") == NW_BAD_PATH);
+   T(guest("/Files\\x.txt") == NW_BAD_PATH);
+   T(guest("/Files/a\nb.txt") == NW_BAD_PATH);
+-  T(guest("/Files/notes..txt") == NW_OK);                  // dots inside a name are fine
+-  T(guest("/Files/.hidden") == NW_TYPE);                   // dotfiles are where pages keep their own data
++  T(guest("/Gallery/notes..txt") == NW_OK);                  // dots inside a name are fine
++  T(guest("/Gallery/.hidden") == NW_TYPE);                   // dotfiles are where pages keep their own data
+ 
+   // --- what only an admin may change
+   T(guest("/.system-theme.json") == NW_ADMIN);
+@@ -170,14 +162,14 @@ int main() {
+   T(guest("/Gallery/x.html.gz") == NW_ADMIN);              // served as text/html, gzip-encoded
+   T(guest("/Files/x.svg.br") == NW_ADMIN);
+   T(guest("/Files/x.js.gz.gz") == NW_ADMIN);
+-  T(guest("/Files/backup.tar.gz") == NW_OK);
+-  T(guest("/Files/notes.txt.gz") == NW_OK);
++  T(guest("/Gallery/backup.tar.gz") == NW_OK);
++  T(guest("/Gallery/notes.txt.gz") == NW_OK);
+   T(admin("/index.html") == NW_OK);
+   T(admin("/.system-theme.json") == NW_OK);
+   T(admin("/Files/page.html") == NW_OK);
+ 
+   // --- what a visitor may add while the page's switch is on (plan 6.2 §4.1)
+-  T(guest("/Files/notes.txt") == NW_OK);
++  T(guest("/Files/notes.txt") == NW_ADMIN);                 // Files is no longer a visitor page
+   T(guest("/Gallery/IMG_0001.jpg") == NW_OK);
+   T(guest("/Gallery/Some Album/x.jpg") == NW_OK);          // inside a visitor page is fine
+   T(guest("/Movies/Film (2001).mp4") == NW_ADMIN);         // media folders are the admin's
+@@ -186,21 +178,23 @@ int main() {
+   T(guest("/Workshop") == NW_ADMIN);
+   T(guest("/New Folder") == NW_ADMIN);
+   T(guest("/notes.txt") == NW_ADMIN);
+-  T(guest("/Files/My~Notes.txt") == NW_OK);                // '~' alone is not an alias
+-  T(guest("/Files/~1.txt") == NW_OK);                      // nothing before the '~'
+-  T(guest("/Files/LONGNAME~1.TXT") == NW_OK);              // nine characters: not 8.3
+-  T(guest("/Cookbook/Soup.md") == NW_OK);
++  T(guest("/Gallery/My~Notes.txt") == NW_OK);                // '~' alone is not an alias
++  T(guest("/Gallery/~1.txt") == NW_OK);                      // nothing before the '~'
++  T(guest("/Gallery/LONGNAME~1.TXT") == NW_OK);              // nine characters: not 8.3
++  T(guest("/Cookbook/Soup.md") == NW_ADMIN);               // nor Cookbook
+   T(guest("/.search-index.json", NV_SAVE) == NW_ADMIN);    // the interface's, not a visitor's
+   T(guest("/.chat/room.json", NV_SAVE) == NW_ADMIN);       // chat goes through /api/chat
+-  T(guest("/.whiteboard/layer-1.json", NV_SAVE) == NW_TYPE);   // not a layer name the board uses
++  T(guest("/.whiteboard/layer-1.json", NV_SAVE) == NW_ADMIN);   // nor the whiteboard
++  T(guest("/.whiteboard/wb_ab12cd.json", NV_SAVE) == NW_ADMIN);
++  T(guest("/.whiteboard", NV_MKDIR) == NW_ADMIN);   // not a layer name the board uses
+ 
+   // --- and with the admin's switch for that page off
+-  T(guestOff("/Files/notes.txt") == NW_GUESTS_OFF);
++  T(guestOff("/Gallery/notes.txt") == NW_GUESTS_OFF);
+   T(guestOff("/Movies/Some Show") == NW_ADMIN);
+-  T(guestOff("/Cookbook/Soup.md") == NW_GUESTS_OFF);
++  T(guestOff("/Cookbook/Soup.md") == NW_ADMIN);
+   T(guestOff("/.chat/room.json", NV_SAVE) == NW_ADMIN);
+-  T(guestOff("/.whiteboard/layer-1.json", NV_SAVE) == NW_GUESTS_OFF);
+-  T(guestOff("/.whiteboard/wb_ab12.json", NV_SAVE) == NW_GUESTS_OFF);   // Games hidden
++  T(guestOff("/.whiteboard/layer-1.json", NV_SAVE) == NW_ADMIN);
++  T(guestOff("/.whiteboard/wb_ab12.json", NV_SAVE) == NW_ADMIN);
+   T(guestOff("/.search-index.json", NV_SAVE) == NW_ADMIN);
+ 
+   // --- trusted metadata: files the firmware, pages or card tools act on are never a visitor's
+@@ -227,58 +221,24 @@ int main() {
+     T(guest("/Gallery/IMG_0001.jpg", v) == NW_ADMIN);
+     T(guest("/Files/notes.txt", v) == NW_ADMIN);
+   }
+-  T(guest("/Files/a<b>.txt") == NW_TYPE);
+-  T(guest("/Files/what?.txt") == NW_TYPE);
+-  T(guest("/Files/a:b.txt") == NW_TYPE);
+-  T(guest("/Files/50% off.pdf") == NW_OK);
+-  T(guest("/Files/Bob's notes.txt") == NW_OK);
++  T(guest("/Gallery/a<b>.txt") == NW_TYPE);
++  T(guest("/Gallery/what?.txt") == NW_TYPE);
++  T(guest("/Gallery/a:b.txt") == NW_TYPE);
++  T(guest("/Gallery/50% off.jpg") == NW_OK);
++  T(guest("/Gallery/Bob's photo.jpg") == NW_OK);
+ 
+   // --- every spelling SdFat opens is one page and one switch
+-  T(pageIs("//Files/x", "files"));
+-  T(pageIs("/FILES/x", "files"));
+-  T(pageIs("/Files./x", "files"));
++  T(pageIs("//Gallery/x", "gallery"));
++  T(pageIs("/GALLERY/x", "gallery"));
++  T(pageIs("/Gallery./x", "gallery"));
+   T(pageIs("/ Gallery/x", "gallery"));
+-  T(pageIs("/Cookbook/Soups/x.md", "cookbook"));
+-  T(pageIs("/.WhiteBoard/wb_a.json", "games"));
++  T(pageIs("/Files/x", nullptr));                         // sections this build no longer has
++  T(pageIs("/Cookbook/Soups/x.md", nullptr));
++  T(pageIs("/.WhiteBoard/wb_a.json", nullptr));
+   T(pageIs("/Filesx/y", nullptr));
+   T(pageIs("/Files", nullptr));                            // the folder itself is the root's layout
+   T(pageIs("/Movies/x", nullptr));
+ 
+-  // --- Cookbook: recipes may be written, edited and removed
+-  T(guest("/Cookbook/Soup.md", NV_DELETE) == NW_OK);
+-  T(guest("/Cookbook/Soups/Leek.cook", NV_SAVE) == NW_OK);
+-  T(guest("/Cookbook/Pie.json", NV_SAVE) == NW_OK);
+-  T(guest("/Cookbook/Pie.MARKDOWN", NV_SAVE) == NW_OK);
+-  T(guest("/Cookbook/Pie.txt") == NW_OK);
+-  T(guest("/Cookbook/pie.jpg") == NW_TYPE);
+-  T(guest("/Cookbook/pie", NV_SAVE) == NW_TYPE);          // no extension
+-  T(guest("/Cookbook/pie.html", NV_SAVE) == NW_ADMIN);    // active content, anywhere
+-  T(guest("/Cookbook/Soup.md", NV_RENAME) == NW_ADMIN);
+-  T(guest("/Cookbook/Soups", NV_MKDIR) == NW_ADMIN);
+-  T(guestOff("/Cookbook/Soup.md", NV_SAVE) == NW_GUESTS_OFF);
+-
+-  // --- the live whiteboard: its folder once, then layers saved and cleared
+-  T(guest("/.whiteboard", NV_MKDIR) == NW_OK);
+-  T(guest("/.whiteboard/wb_ab12cd.json", NV_SAVE) == NW_OK);
+-  T(guest("/.whiteboard/WB_AB12CD.JSON", NV_DELETE) == NW_OK);   // any case
+-  T(guest("/.whiteboard/wb_a-b_c.json", NV_SAVE) == NW_OK);
+-  T(guest("/.whiteboard/wb_ab12cd.json") == NW_ADMIN);            // CREATE: not an upload target
+-  T(guest("/.whiteboard/wb_ab12cd.json", NV_RENAME) == NW_ADMIN);
+-  T(guest("/.whiteboard/sub", NV_MKDIR) == NW_ADMIN);
+-  T(guest("/.whiteboard", NV_DELETE) == NW_ADMIN);
+-  T(guest("/.whiteboard", NV_SAVE) == NW_ADMIN);
+-  T(guest("/.whiteboard/wb_.json", NV_SAVE) == NW_TYPE);
+-  T(guest("/.whiteboard/wb_abcdefghijklmnopq.json", NV_SAVE) == NW_TYPE);   // 17 characters
+-  T(guest("/.whiteboard/wb_abcdefghijklmnop.json", NV_SAVE) == NW_OK);      // 16
+-  T(guest("/.whiteboard/wb_a.b.json", NV_SAVE) == NW_TYPE);
+-  T(guest("/.whiteboard/x/wb_a.json", NV_SAVE) == NW_TYPE);
+-  T(guest("/.whiteboard/wb_a.txt", NV_SAVE) == NW_TYPE);
+-  T(guest("/.whiteboard/wb_x.json.html", NV_SAVE) == NW_ADMIN);
+-  T(guestOff("/.whiteboard", NV_MKDIR) == NW_GUESTS_OFF);
+-  T(nomadVisitorSaveMax("/.whiteboard/wb_a.json") == 32768);
+-  T(nomadVisitorSaveMax("/cookbook/soup.md") == 65536);
+-  T(nomadVisitorSaveMax("/files/notes.txt") == 0);
+-  T(nomadVisitorSaveMax("/cookbook/soup.jpg") == 0);
+ 
+   // --- a signed-in admin may change everything but the root and /config
+   T(admin("/Movies/Film (2001).mp4", NV_DELETE) == NW_OK);
+@@ -291,8 +251,8 @@ int main() {
+   // --- an owner with no password set (admin, not signed in)
+   T(open_("/.system-theme.json", NV_SAVE) == NW_OK);       // the interface class keeps its rule
+   T(open_("/index.html", NV_SAVE) == NW_OK);
+-  T(open_("/Files/notes.txt", NV_CREATE) == NW_OK);
+-  T(open_("/Files/notes.txt", NV_CREATE, false) == NW_GUESTS_OFF);
++  T(open_("/Gallery/notes.txt", NV_CREATE) == NW_OK);
++  T(open_("/Gallery/notes.txt", NV_CREATE, false) == NW_GUESTS_OFF);
+   T(open_("/Movies/x.mp4", NV_DELETE) == NW_SET_PASSWORD);
+   T(open_("/Archive/.nomad-zim/manifest.json", NV_SAVE) == NW_SET_PASSWORD);
+   T(open_("/Files/notes.txt", NV_DELETE) == NW_SET_PASSWORD);
+@@ -318,10 +278,41 @@ int main() {
+   T(nomadDocNeedsSandbox("//Games/x.html", true));          // an odd spelling is never trusted
+   T(nomadDocNeedsSandbox("/games/x.html", true));
+   T(nomadDocNeedsSandbox("/Workshop/Readme.html", true));
+-  T(!nomadDocNeedsSandbox("/Games/2048.html", true));       // the games shelf runs as the interface
++  T(nomadDocNeedsSandbox("/Games/2048.html", true));        // no games shelf any more: an old card's pages are sandboxed
+   T(!nomadDocNeedsSandbox("/maps-basic.html", true));       // a root file: the interface
+   T(!nomadDocNeedsSandbox("/assets/x.html", true));
+-  T(!nomadDocNeedsSandbox("/EmulatorJS/index.html", true));
++
++  // --- pages of removed sections (2.0.0) are refused, whatever the card holds. This list is a
++  // shim for v1.0.x cards and must stay: a page here coming back as "served" is the bug where
++  // every default card's hidden Games, Maps, Archive, Translate, Cookbook, Workshop and Chat
++  // become reachable by address after the firmware update.
++  for (const char *p : { "/archive.html", "/books.html", "/chat.html", "/comics.html", "/cookbook.html",
++                         "/docview.html", "/epub.html", "/files.html", "/games.html", "/maps-basic.html",
++                         "/maps.html", "/pdf.html", "/translate.html", "/watch.html", "/workshop.html", "/zim-sw.js" })
++    T(nomadRetiredPage(p));
++  T(nomadRetiredState("/.chat/log.jsonl"));                // old Chat history: an admin's only
++  T(nomadRetiredState("/.CHAT./log.jsonl"));
++  T(nomadRetiredState("//.chat"));
++  T(nomadRetiredState("/.whiteboard/l1.json"));
++  T(!nomadRetiredState("/.chatter/x"));
++  T(!nomadRetiredState("/.system-ui.json"));
++  T(!nomadRetiredState("/Gallery/.chat"));
++  T(nomadRetiredPage("/MAPS.HTML"));                       // SdFat opens these the same file
++  T(nomadRetiredPage("//maps.html"));
++  T(nomadRetiredPage("/maps.html."));
++  T(nomadRetiredPage("/maps.html "));
++  T(nomadRetiredPage("/Games/2048.html"));                 // the sample games an old card still holds
++  T(nomadRetiredPage("/games/sub/x.HTM"));
++  T(nomadRetiredPage("/GAMES./x.html"));
++  T(nomadRetiredPage("/Games/x.html.gz"));
++  T(!nomadRetiredPage("/Games/readme.txt"));               // not a page: the file browser may still open it
++  T(!nomadRetiredPage("/Games/cover.png"));
++  for (const char *p : { "/menu.html", "/movies.html", "/shows.html", "/music.html", "/songs.html", "/playlist.html",
++                         "/queue.html", "/gallery.html", "/admin.html", "/filebrowser.html", "/index.html",
++                         "/appleindex.html", "/theme-customization-ui.html", "/Gallery/maps.html", "/Movies/books.html",
++                         "/assets/nomad-cast.js", "/" })
++    T(!nomadRetiredPage(p));
++  T(nomadDocNeedsSandbox("/EmulatorJS/index.html", true));
+   T(!nomadDocNeedsSandbox("/Files/a.html", false));         // not markup: nothing to sandbox
+   T(!nomadDocNeedsSandbox("/Gallery/x.jpg", false));
+ 
+@@ -339,7 +330,7 @@ int main() {
+   T(!nomadWriteNeedsConfirm("/Files/a.pdf"));
+   T(!nomadWriteNeedsConfirm("/Movies/Film.mp4"));
+   T(!nomadWriteNeedsConfirm("/.chat/x"));
+-  T(!nomadWriteNeedsConfirm("/.whiteboard"));
++  T(nomadWriteNeedsConfirm("/.whiteboard"));                // a root entry like any other
+   T(!nomadWriteNeedsConfirm("/config/settings.json"));    // never writable at all: nothing to confirm
+   T(!nomadWriteNeedsConfirm("/"));
+   T(!nomadWriteNeedsConfirm("/Files/../admin.js"));       // refused as malformed first
+@@ -442,59 +433,6 @@ int main() {
+   T(!nomadSecretEquals("", "a"));
+   T(nomadSecretEquals("", ""));
+ 
+-  // --- ZIM manifest parts: one archive's files directly under /Archive, nothing else.
+-  // The chain this closes: a manifest naming /config/settings.json as a "part" had
+-  // /zimview/ serve the hotspot, WiFi and admin secrets.
+-  T(zimPart("/Archive/wikipedia_en_all.zim"));
+-  T(zimParts({"/Archive/big.zimaa", "/Archive/big.ZIMAB", "/ARCHIVE/BIG.ZimAc"}));   // case folds
+-  T(zimPart("/Archive/big.zimaa"));                       // a lone first part
+-  T(zimPart("/Archive//x.zim"));                          // SdFat opens /Archive/x.zim
+-  T(zimParts({"/Archive/x.zimaa", "/Archive/x.zimac"}));  // a gap is the file's problem, not a risk
+-  T(!zimParts({"/Archive/crafted.zim", "/config/settings.json"}));   // the chain
+-  T(!zimPart("/config/settings.json"));
+-  T(!zimPart("/CONFIG/settings.zim"));
+-  T(!zimPart("/Archive/../config/settings.zim"));
+-  T(!zimPart("/Archive/sub/x.zim"));                      // a subfolder
+-  T(!zimPart("/Archive/.nomad-zim/x.zim"));
+-  T(!zimPart("/Archive/.zim"));
+-  T(!zimPart("/Archive/x.json"));
+-  T(!zimPart("/Archive/x.zimbabwe"));
+-  T(!zimPart("/Archive/x.zim1"));
+-  T(!zimPart("/Archive/ab.zim1"));
+-  T(!zimPart("/Archive/X~1.ZIM"));                        // an 8.3 alias could be anything
+-  T(!zimPart("Archive/x.zim"));                           // no leading slash
+-  T(!zimPart("/Files/x.zim"));
+-  T(!zimPart("/.system-index/x.zim"));
+-  T(!zimPart("/Archive"));
+-  T(!zimPart(""));
+-  T(!zimPart(String("/Archive/x.zim\0/../config/settings.json", 39)));   // an embedded NUL
+-  T(!zimPart("/Archive/x.zim\\..\\config"));         // backslashes
+-  T(!zimPart("/Archive/%2e%2e/config/settings.zim"));     // decoded forms are checked too
+-  T(!zimParts({"/Archive/x.zimab", "/Archive/x.zimaa"}));   // out of order
+-  T(!zimParts({"/Archive/x.zimaa", "/Archive/x.zimaa"}));   // the same part twice
+-  T(!zimParts({"/Archive/x.zimaa", "/Archive/y.zimab"}));   // two stems
+-  T(!zimParts({"/Archive/x.zim", "/Archive/x.zimaa"}));     // .zim mixed with parts
+-  T(!zimParts({"/Archive/x.zimaa", "/Archive/x.zim"}));
+-  T(!zimParts({"/Archive/x.zim", "/Archive/y.zim"}));       // two archives
+-  T(!zimParts({}));                                         // empty
+-  {
+-    NomadZimPartCheck k;
+-    char name[32];
+-    for (int i = 0; i < 64; i++) {
+-      snprintf(name, sizeof(name), "/Archive/x.zim%c%c", 'a' + i / 26, 'a' + i % 26);
+-      nomadZimPartAdd(k, name);
+-    }
+-    T(nomadZimPartsOk(k));                                  // 64 parts: the limit
+-    nomadZimPartAdd(k, "/Archive/x.zimcm");
+-    T(!nomadZimPartsOk(k));                                 // 65: too many
+-  }
+-  {
+-    String stem;
+-    int suffix = 0;
+-    T(nomadZimPartName("/Archive/W.zimzz", stem, suffix) && stem == "w" && suffix == 675);
+-    T(nomadZimPartName("/Archive/W.zim", stem, suffix) && stem == "w" && suffix == -1);
+-  }
+-
+   printf("%d passed, %d failed\n", g_pass, g_fail);
+   return g_fail ? 1 : 0;
+ }
+diff --git a/tools/guardtest/host_string.h b/tools/guardtest/host_string.h
+index dffff8d..a3e93df 100644
+--- a/tools/guardtest/host_string.h
++++ b/tools/guardtest/host_string.h
+@@ -18,6 +18,9 @@ class String {
+   String &operator+=(const char *c) { s_ += c; return *this; }
+   String &operator+=(const String &o) { s_ += o.s_; return *this; }
+   bool startsWith(const char *p) const { return s_.compare(0, strlen(p), p) == 0; }
++  bool endsWith(const char *p) const {
++    const size_t n = strlen(p); return s_.size() >= n && s_.compare(s_.size() - n, n, p) == 0;
++  }
+   int indexOf(char c, int from = 0) const {
+     size_t r = s_.find(c, from); return r == std::string::npos ? -1 : (int)r;
+   }
+diff --git a/tools/screen/preview/preview.cpp b/tools/screen/preview/preview.cpp
+index b3402f9..e2ffbd5 100644
+--- a/tools/screen/preview/preview.cpp
++++ b/tools/screen/preview/preview.cpp
+@@ -70,20 +70,21 @@ int main(int argc, char **argv) {
+     strcpy(m.big, "12,345,678");
+     statusShowNow(&m); run(400); lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL); save("04-indexing-folder");
+   }
+-  // the scan: three kinds found so far, then a card with many
++  // the scan: three kinds found so far, then a card with every kind (one more than the legend's
++  // four rows, so the list has slid up a row), then an old card whose Books, Maps and Archive
++  // folders are counted as Other
+   {
+     statusMake(&m, SI_CARD, ST_WORK, "Scanning card", "", -1, 0, "");
+     m.capMb = 953800; m.segN = 3;
+     m.seg[0] = { SK_MOVIES, 209900 }; m.seg[1] = { SK_SHOWS, 120800 }; m.seg[2] = { SK_MUSIC, 31200 };
+     statusShowNow(&m); run(400); lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL); save("05-scan-3");
+     statusShow(&m); run(100);
+-    m.segN = 5; m.seg[3] = { SK_ARCHIVE, 98000 }; m.seg[4] = { SK_MAPS, 15500 };
++    m.segN = 4; m.seg[3] = { SK_OTHER, 900 };
+     statusShow(&m); run(100);
+-    m.seg[2] = { SK_MUSIC, 55300 }; m.seg[3] = { SK_ARCHIVE, 98000 }; m.seg[4] = { SK_MAPS, 15500 };
+-    m.seg[5] = { SK_BOOKS, 4100 }; m.seg[6] = { SK_GAMES, 2600 }; m.seg[7] = { SK_GALLERY, 9900 };
+-    m.segN = 12; m.seg[8] = { SK_TRANSLATE, 3900 }; m.seg[9] = { SK_WORKSHOP, 2500 };
+-    m.seg[10] = { SK_FILES, 60 }; m.seg[11] = { SK_COOKBOOK, 6 };
+-    statusShowNow(&m); run(400); lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL); save("06-scan-8");
++    m.seg[2] = { SK_MUSIC, 55300 }; m.seg[4] = { SK_GALLERY, 9900 }; m.segN = 5;
++    statusShowNow(&m); run(400); lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL); save("06-scan-all");
++    m.seg[3] = { SK_OTHER, 900 + 98000 + 15500 + 4100 };   // + /Archive, /Maps, /Books
++    statusShowNow(&m); run(400); lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL); save("06b-scan-old-card");
+   }
+   shot("07-no-card", SI_CARD, ST_WARN, "No SD card", "Put the card back in", -1, 0, "");
+   shot("08-not-readable", SI_CARD, ST_BAD, "Card not readable", "Format it exFAT or FAT32", -1, 0, "");
+diff --git a/tools/ui-manifest.py b/tools/ui-manifest.py
+index ba6172b..c9cf674 100644
+--- a/tools/ui-manifest.py
++++ b/tools/ui-manifest.py
+@@ -37,7 +37,17 @@ import nomadfw  # noqa: E402  (the shared signer, key headers and trust check)
+ 
+ ToolError = nomadfw.ToolError
+ MAX_FILES = 2048          # NOMAD_UPDATE_MAX_FILES
+-MAX_REMOVES = 512         # NOMAD_UI_MAX_REMOVES
++MAX_REMOVES = 2048        # NOMAD_UI_MAX_REMOVES (512 up to firmware 1.0.1)
++LEGACY_MAX_REMOVES, RAISED_IN = 512, "2.0.0"   # firmware up to 1.0.1 calls a longer list "malformed"
++
++
++def vercmp(a, b):
++    """The four-number rule NomadUiManifest.h nomadUiVerCmp and fwCompare use."""
++    def nums(v):
++        p = [int(x) if x.isdigit() else 0 for x in v.split(".")[:4]]
++        return p + [0] * (4 - len(p))
++    x, y = nums(a), nums(b)
++    return (x > y) - (x < y)
+ FILE_MAX = 64 << 20       # NOMAD_UI_FILE_MAX
+ MANIFEST_MAX = 384 * 1024
+ LINE_MAX = 512
+@@ -289,6 +299,9 @@ def cmd_build(a):
+             raise ToolError("removal %s: %s" % (p, why))
+     if len(files) > MAX_FILES or len(removes) > MAX_REMOVES:
+         raise ToolError("%d files and %d removals: over Travel's limits" % (len(files), len(removes)))
++    if len(removes) > LEGACY_MAX_REMOVES and vercmp(a.min_firmware, RAISED_IN) < 0:
++        raise ToolError("%d removals need --min-firmware %s or later (older firmware calls the list malformed)"
++                        % (len(removes), RAISED_IN))
+     body = render(fields, files, removes)
+     parse(body)                                             # the same rules Nomad applies
+     os.makedirs(a.out, exist_ok=True)
+diff --git a/tools/uitest/make_vectors.py b/tools/uitest/make_vectors.py
+index eaecb77..7fb814b 100644
+--- a/tools/uitest/make_vectors.py
++++ b/tools/uitest/make_vectors.py
+@@ -32,8 +32,8 @@ def sha(s):
+     return hashlib.sha256(s.encode()).hexdigest()
+ 
+ 
+-FILES = [(5, sha("hello"), "/admin.js"), (0, EMPTY, "/assets/maps/fonts/Noto Sans Medium/0-255.pbf"),
+-         (12, sha("x" * 12), "/assets/zim-frame.js"), (7, sha("abcdefg"), "/index.html")]
++FILES = [(5, sha("hello"), "/admin.js"), (0, EMPTY, "/assets/fonts test/Noto Sans Medium/0-255.pbf"),
++         (12, sha("x" * 12), "/assets/frame.js"), (7, sha("abcdefg"), "/index.html")]
+ 
+ 
+ def body(channels="stable experimental", build="2026112601", version="5.1", date="2026-11-26", minfw="5.0.1",
+@@ -123,6 +123,12 @@ case("build u32 max", signed(body(build="4294967295")), "ok")
+ case("no files", signed(body(files=[])), "format")
+ case("2049 files", signed(body(files=[(0, EMPTY, "/assets/f%05d.js" % i) for i in range(2049)])), "format")
+ case("2048 files", signed(body(files=[(0, EMPTY, "/assets/f%05d.js" % i) for i in range(2048)])), "ok")
++# removes: 512 up to firmware 1.0.1, 2048 since 2.0.0 (its list removes 886)
++case("513 removes", signed(body(removes=["/assets/d%05d.js" % i for i in range(513)])), "ok")
++case("886 removes", signed(body(removes=["/assets/d%05d.js" % i for i in range(886)])), "ok")
++case("2048 removes", signed(body(removes=["/assets/d%05d.js" % i for i in range(2048)])), "ok")
++case("2049 removes", signed(body(removes=["/assets/d%05d.js" % i for i in range(2049)])), "format")
++case("a removal under /EmulatorJS", signed(body(removes=("/EmulatorJS/data/loader.js",))), "ok")
+ case("five channels", signed(body(channels="a b c d e")), "format")
+ case("a bad channel name", signed(body(channels="Stable")), "format")
+ case("a bad date", signed(body(date="26-11-2026")), "format")
+diff --git a/tools/uitest/uitest.cpp b/tools/uitest/uitest.cpp
+index b7f8877..ab735f1 100644
+--- a/tools/uitest/uitest.cpp
++++ b/tools/uitest/uitest.cpp
+@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
+     check(run(m, k, "stable", "5.1", "s3-usba", 0, false, &h, &f) == "ok", "good parses");
+     check(h.build == 2026112601u && !strcmp(h.version, "5.1") && !strcmp(h.date, "2026-11-26") && h.allBoards &&
+           h.nChannels == 2 && !strcmp(h.base, "../ui/5.1/") && h.nFiles == 4, "the header's fields");
+-    check(f.size() == 4 && !strcmp((const char *)m.data() + f[1].path, "/assets/maps/fonts/Noto Sans Medium/0-255.pbf") &&
++    check(f.size() == 4 && !strcmp((const char *)m.data() + f[1].path, "/assets/fonts test/Noto Sans Medium/0-255.pbf") &&
+           f[1].size == 0 && f[0].size == 5, "paths with spaces, NUL-ended in place");
+   }
+ 

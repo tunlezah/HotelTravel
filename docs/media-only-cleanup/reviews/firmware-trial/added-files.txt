@@ -1,0 +1,11 @@
+# Files added to the repository by the end state: none.
+# New host tests written for the implementer to adopt (not in the scratch tree, here only):
+docs/media-only-cleanup/reviews/firmware-trial/new-tests/usagetest/run.sh
+docs/media-only-cleanup/reviews/firmware-trial/new-tests/usagetest/extract.py
+docs/media-only-cleanup/reviews/firmware-trial/new-tests/usagetest/usagetest.cpp
+docs/media-only-cleanup/reviews/firmware-trial/new-tests/oldcardtest/run.sh
+docs/media-only-cleanup/reviews/firmware-trial/new-tests/oldcardtest/extract.py
+docs/media-only-cleanup/reviews/firmware-trial/new-tests/oldcardtest/uicfg.cpp
+docs/media-only-cleanup/reviews/firmware-trial/new-tests/oldcardtest/old_menu_test.mjs
+# Suggested homes when adopted: tools/usagetest/ and tools/pagetest/old_menu_test.mjs (guide 14 s9 check 7),
+# each added to the suites loop in .github/workflows/firmware.yml.

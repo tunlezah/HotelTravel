@@ -1,0 +1,54 @@
+Firmware end state (media-only cleanup): build and suite results
+=================================================================
+
+Tree:      scratch clone /tmp/claude-0/-home-user-travel/0e8f1b1d-e67c-5d5a-a860-4bf3e8a5e6de/scratchpad/fw-engineer/final
+           branch fw-final, 4 commits on baseline ecaa43cd209c3cfedd163482529b4a0f952d3acd:
+             cd944c0  trial C base (sceptic D: guides 11 + 12 + 13 applied together)
+             7c5b787  settled decisions on top of trial C
+             5aaa1fc  onNotFound 404 form, tests
+             694e116  update lock-miss reported, old chat state admin-only     <- measured
+Toolchain: ~/.cache/nomad-toolchain (arduino-cli 1.5.1, esp32 core 3.3.3, IDF v5.5.1), as pinned
+Version:   NOMAD_FW_VERSION "2.0.0" (set in the trial; guide 14 puts this in the release commit)
+
+Build command (dev mode, committed tree, from inside the clone):
+  tools/build.sh --board all --out <scratch>/fw-engineer/final-dist --build-dir <scratch>/fw-engineer/bld-final2
+  (the build dir had been used for commit 5aaa1fc; sceptic D measured +16 B for an incremental
+   dev build over an older object cache: the byte figures can be 16 B above a --reproducible build)
+
+                      sketch       app image   globals   slot use   vs baseline sketch   vs baseline globals
+  baseline s3-usba    2,355,275    2,355,520   142,864   74.9 %
+  baseline s3-usbc    2,355,275        -       142,864   74.9 %     (built here: fw-engineer/baseline-usbc-dist)
+  end state s3-usba   2,185,627    2,185,872   137,664   69.5 %     -169,648             -5,200
+  end state s3-usbc   2,185,627    2,185,872   137,664   69.5 %     -169,648             -5,200
+  (sceptic D trial C, s3-usba only: 2,183,647; the settled decisions add 1,980 B)
+  Interim, commit 5aaa1fc, both boards: 2,185,187.
+
+  nomadfw.py info on both .bin: magic ok, digest ok, stamp version=2.0.0 commit=694e116fe8a8
+  RTC_NOINIT variables (g_safeMagic .. g_hotspotOnce): identical addresses in baseline and both end-state ELFs.
+
+Host suites, end state (commit 694e116), NOMAD_REQUIRE_BROWSER=1
+                                         baseline (guide 14 s8.4)        end state
+  tools/guardtest/run.sh                 384 / 0                          369 / 0   (guide 13 diff: 319; +43 retired-page, +7 retired-state cases)
+  tools/fwtest/run.sh                    329 / 0                          329 / 0
+  python3 -I tools/test_nomadfw.py       18 OK                            18 OK
+  tools/build/test-plan.sh               28 / 0                           28 / 0
+  tools/authtest/run.sh                  30 / 0                           30 / 0
+  tools/setuptest/run.sh                 39 + 16 + 11 / 0                 39 + 16 + 11 / 0
+  tools/uitest/run.sh                    79 / 0 (72 manifests)            84 / 0 (77 manifests: 513, 886, 2048, 2049 removes, /EmulatorJS remove)
+                                         golden 919 files                 golden 919 files (template not trimmed in this firmware-only tree)
+  tools/updatecfg/check.sh               all checks passed                all checks passed (map-pack block still present: map_packs.py not deleted here)
+  tools/casttest/run.sh                  81,413 + 20 msgs + 16            81,413 + 20 msgs + 16
+  tools/webtest/run.sh                   55 / 0 + empty-handler grep      55 / 0 + empty-handler grep
+  tools/release/run.sh                   36 + 11 OK                       36 + 11 OK (with MAX_REMOVES 2048 + legacy guard)
+  tools/zimtest                          107 + mutate                     deleted
+  new-tests/usagetest/run.sh             -                                10 / 0
+  new-tests/oldcardtest/run.sh           -                                11 / 0 (control without shims shows Books,Chat,Cookbook,Files,Workshop)
+  tools/screen/preview/build.sh          20 cards                         21 cards (LVGL=~/.cache/nomad-toolchain/data/internal/lvgl_8.3.10_*/lvgl)
+  Not run: pagetest and card-tools (not firmware; their edits belong to guides 01-08, 10, 15), shellcheck (not installed).
+
+Generated file: firmware/JcorpNomadProject/nomad_status_icons.c regenerated with Inkscape 1.2.2 + Pillow 13.0.0
+  after deleting the 8 k-*.svg: git diff --numstat ecaa43c = "0 216" (deletions only), 5 k-icons left.
+
+Commands for the new tests:
+  bash docs/media-only-cleanup/reviews/firmware-trial/new-tests/usagetest/run.sh <repo-with-change>
+  NODE_PATH=/opt/node-tools/node_modules bash .../new-tests/oldcardtest/run.sh <repo-with-change>
