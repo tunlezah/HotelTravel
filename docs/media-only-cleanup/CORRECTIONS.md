@@ -13,8 +13,12 @@ Short names used below: "guide 11 §3.3 E-P4" is a section of `sections/11-*.md`
 `reviews/sceptic-*.md` files; "brief #n" is decision n in `reviews/00-firmware-engineer-brief.md`.
 `.ino` is `firmware/JcorpNomadProject/JcorpNomadProject.ino`. "S7" is settled answer 7 below.
 
-`reviews/firmware-engineer.md` was still a 7-line stub ("IN PROGRESS, verdict pending") when this
-file was written. Where it later disagrees with anything here on a firmware point, it wins.
+`reviews/firmware-engineer.md` ("FE" below) arrived while this file was being written and is
+folded in. Its verdict: **SAFE WITH THE CHANGES BELOW**. It built the complete firmware end state
+for both boards (2,185,627-byte sketch each, 169,648 bytes under the baseline) with every firmware
+host suite passing; its patch is `reviews/firmware-trial/modified-files.patch` (a reference, not
+to be applied blindly; its chat-delete and Watch-Together-kept parts are sketches). Where FE and a
+sceptic differ on a firmware point, FE wins, and this file says so.
 
 
 ## 1. Verdicts
@@ -50,6 +54,11 @@ All sixteen guides together compile: sceptic D applied guides 11, 12 and 13 at o
 and built a 2,183,647-byte sketch with every firmware host suite passing (D Item 5b). The FAIL
 verdicts are about behaviour on cards in the field, test suites and ordering, not syntax.
 
+The firmware engineer (FE) then built the firmware end state with every settled decision and
+judged it **SAFE WITH THE CHANGES BELOW**: s3-usba and s3-usbc both 2,185,627 bytes, 137,664 bytes
+of globals; its own corrections table (FE §3, C1-C19) agrees with sections 2 and 4 here and adds
+two items (FE C9, C10, folded into S7 and S13).
+
 ## 2. Settled answers
 
 S1 to S12 are the firmware engineer's brief decisions #1 to #12, with what the reviews add. S13
@@ -59,21 +68,25 @@ so and gives the decision and the reasoning from the code.
 ### Firmware
 
 **S1. The firmware refuses the removed page files itself, whatever the card holds.** (brief #1)
-- Keep a small table in the firmware of the removed root pages: `/archive.html`, `/books.html`,
-  `/chat.html`, `/comics.html`, `/cookbook.html`, `/docview.html`, `/epub.html`, `/files.html`,
-  `/games.html`, `/maps.html`, `/maps-basic.html`, `/pdf.html`, `/translate.html`, `/watch.html`,
-  `/workshop.html` (15; 14 if Watch Together is kept, decision D1), plus every `/games/*.html`
-  including `/Games/Watch Together.html`. Compare after lower-casing, as `pageIndexForFile`
-  already does (`.ino:2525`), because SdFat opens names without regard to case.
-- Answer them with a redirect to `/menu` (sceptic D's design). Put the check at the top of
-  `sendSdFile`, where the hidden-page check is now (`.ino:6462-6464`), so it runs before the card
-  is opened and before the ETag/304 path. Sceptic D's sketch:
-  `if (mime == "text/html" && nomadRemovedPage(filePath)) { request->redirect("/menu"); return; }`.
-- Also redirect the short names that `kPageRoutes` stops routing (`/books`, `/games`, ...: 13
-  entries per D Item 3) to `/menu` (E Job 1 asks for this; today they fall to `index.html`).
+- Use FE's built design (FE §2 item 1): `nomadRetiredPage()` in `NomadGuard.h` lists the removed
+  root pages `/archive.html`, `/books.html`, `/chat.html`, `/comics.html`, `/cookbook.html`,
+  `/docview.html`, `/epub.html`, `/files.html`, `/games.html`, `/maps.html`, `/maps-basic.html`,
+  `/pdf.html`, `/translate.html`, `/watch.html`, `/workshop.html` (15; 14 if Watch Together is
+  kept, decision D1), plus `/zim-sw.js`, plus every `/Games/**` file ending `.html`, `.htm`,
+  `.xhtml` or `.html.gz` (including `/Games/Watch Together.html`). It folds the path with
+  `canonicalPath`, so `/MAPS.HTML`, `//maps.html` and `/maps.html.` are caught (SdFat opens names
+  case-blind).
+- It is called **first** in `sendSdFile`, before the hidden-page check (`.ino:6462-6464`) and
+  before the card is touched, so also before the ETag/304 path. The answer is `302 Location: /menu`
+  with `Cache-Control: no-store`. Every page and file route reaches the card through `sendSdFile`;
+  the other path, `handleRangeRequest` (`/media`, Range), serves `.html` as
+  `application/octet-stream` with `nosniff`, which no browser renders, and the admin file browser
+  keeps working through it (FE §2 item 2).
+- Short names (`/books`, `/games`, ...) that `kPageRoutes` stops routing fall to `index.html` in
+  FE's end state. E Job 1 asked for them to redirect too; that is optional and harmless either way.
 - Same commit as the `pageIndexForFile` and `kPageRoutes` edits (guide 11 §3.3 E-P1/E-P4, guide
-  12 E10). Add a host test (webtest or guardtest style) that fails if the table loses an entry.
-  The table stays as long as a 1.0.x card can exist (section 7).
+  12 E10). FE's 43 guardtest cases (every retired page, the odd spellings, and every kept page must
+  not match) go in the same commit. The table stays as long as a 1.0.x card can exist (section 7).
 - Why: today these pages answer 403 "turned off" on every default card, because the template's
   `.system-ui.json` hides games, maps, archive, translate, cookbook, workshop and chat, and
   `sendSdFile` asks `pageIndexForFile` (`.ino:6462-6464`). Once the table shrinks, the request
@@ -84,8 +97,8 @@ so and gives the decision and the reasoning from the code.
   unit that never runs the interface update stays in it.
 - Reviews differ on the answer: D says redirect to `/menu`; A (02 fix 1) says 404 or redirect;
   E says "answer with the home page". Decision: redirect to `/menu`; all three accept it.
-- `zim-sw.js` (a root file, not HTML) is not on the table: its only registrar is `archive.html`
-  (A, B5), which is refused, so serving it does nothing.
+- `zim-sw.js` is on FE's table. Its only registrar is `archive.html` (A, B5), so leaving it off
+  would also be harmless; FE's version is the one built.
 - This also closes sceptic B's 304 finding for `/Games/*.html` (B check 3, "E-304"): the refusal
   runs before the ETag test, so a browser holding a cached, unsandboxed copy is redirected. If the
   owner prefers to serve `/Games/*.html` sandboxed instead of refusing them, the ETag must change
@@ -190,12 +203,19 @@ of the 13-name order.** (brief #3)
   is the one that was built, and a `/Files` case that answers `NW_ADMIN` is exactly the check that a
   leftover folder stays closed to visitors. Guide 06 §10 proof 3 and 5 then need these lines as
   named exceptions (section 7).
-- Expected count: 319 passed for guide 13's diff alone (D, B); add the regression cases and record
-  the new number. Do not expect 366, 367, 368 or 385 (those are the guides' piecewise variants).
+- Expected count: 319 passed for guide 13's diff alone (D, B); FE's end state has **369** (319 +
+  43 retired-page cases (S1) + 7 retired-state cases (S13)). Adding the 04/06/08 regression cases
+  above raises it; record the final number. Do not expect 366, 367, 368 or 385 (those are the
+  guides' piecewise variants).
 - `/emulatorjs` stays in `isInterfacePath()` (`NomadGuard.h:165`) and in `ui-manifest.py:78` for
   ever: without it the 2.0.0 list cannot remove `/EmulatorJS/**` and the device refuses the list
   (`path`). Guide 16's expectation that "the Games guide removes `EmulatorJS/`" from the updatable
   set is wrong (B check 2).
+- Also take FE's new read rule (FE §2 item 14): `nomadRetiredState()` in `NomadGuard.h` covers
+  `/.chat/**` and `/.whiteboard/**`, and a step 1b in `nomadGuardMiddleware` (`NomadGuardWeb.h`)
+  answers 404 to a non-admin for those paths, named in the URL or in any path parameter. That
+  covers `onNotFound`, `/media?file=` and `/listfiles?dir=`. The admin can still look and delete.
+  Seven guardtest cases. It can go in this commit or with S1.
 - Policy result, proved by brute force (B 1d): a visitor gets `NW_OK` only for a `CREATE` under
   `/gallery/` with the uploads switch on; 0 violations in 17,980 combinations.
 - Overrides: guide 04 §4.2 items 1-11, §8; guide 06 §4.4, §8.2; guide 08 A4.5, A8, A4.6 (the
@@ -211,10 +231,13 @@ of the 13-name order.** (brief #3)
   `--min-firmware` 2.0.0 or later); `tools/ui-removed.txt` generated (section 6); new uitest
   vectors. One commit (guide 14 §8.3: `tools/release/run.sh` fails otherwise). It is the last
   content commit, after every interface deletion.
-- `NomadUpdate.h` (guide 14 §4.4): the `vTaskDelay` in the remove loop is harmless and not needed
-  (no task watchdog watches that task or core; E Job 1). Add what E found: a card-lock timeout in
-  the remove loop (`NomadUpdate.h:421`) and in the presence check (`:344`) must count as a failed
-  remove, not be skipped silently.
+- `NomadUpdate.h` (guide 14 §4.4): a lock timeout must not be skipped silently (E Misses 4; FE
+  C9 and §2 item 10, built): a lock miss in the presence check (`NomadUpdate.h:344`) counts the file
+  as present, and a lock miss in the commit's remove loop (`:421`) goes into `failed`, so the build
+  is not recorded and the next check retries. `r.reserve` (`:350`) counts removes. FE also yields
+  (`vTaskDelay(1)` every 16) in both the check's `exists()` pass and the remove loop. E showed no
+  task watchdog watches that task or core, so the yields are courtesy to other tasks, not a
+  watchdog fix; FE's version is the built one.
 - Order in the field: firmware first, then the interface, both from the old card's admin page.
   A 1.0.x unit is not stuck (E Job 1, run in Chromium against the 1.0.1 admin page: 15 passed).
 - Overrides: guide 01 §7 option A and its firmware sweep and `--retired-dir` tool option (do not
@@ -242,6 +265,9 @@ it serves the UI config.** (brief #9)
   `books`, `files`, `games`, `maps`, `archive`, `translate`, `cookbook`, `workshop`, `chat` that the
   copy's `hiddenPages` lacks, then send it. Do it on the served copy, not in `uiConfigBuild`, so
   the stored file and the admin's view are untouched and nothing depends on the admin's save path.
+  FE built it as `uiConfigForPages()` (FE §2 item 5) and found one more case: on a 200 ms mutex
+  timeout the handler serves `"{}"`, which would un-hide Books, Files and Chat; the function covers
+  that fallback too. `"watch"` is not added (the 1.0.1 menu has no Watch tile).
 - Never filter `hiddenPages` by `pageBit()`: that would un-hide Chat, Books and Files on old home
   pages.
 - Why: an old `menu.html` shows Books and Files (not in `TILE_KEYS`, `menu.html:1413`) and Chat (in
@@ -250,7 +276,8 @@ it serves the UI config.** (brief #9)
   `isPageHidden`, so this hides all nine. The new `menu.html` and `admin.js` look up only their four
   keys, so the extra names cost nothing. The admin's backup restore (`admin.js:2351`) and the new
   `savePerms` (`admin.js:1715-1718`) can write whatever they like to the file: the served copy gets
-  the nine names back at every read. Tested by E in Chromium: with the nine keys in `hiddenPages`, the old home page shows exactly
+  the nine names back at every read. FE's `oldcardtest` (11/0, v1.0.1 `menu.html` in Chromium, 5
+  configs x 2 phone states) shows exactly four tiles. Tested by E in Chromium: with the nine keys in `hiddenPages`, the old home page shows exactly
   Movies, Shows, Music, Gallery whatever `/api/menu` answers, with the tile cache cold or warm.
 - Overrides: guide 10 §4.10 (table, last row), §5 (`uiConfigBuild` row), §7 last row, §11 step 4;
   guide 14 §2.6, §4.5 ("old home pages then hide all six tiles"), §7.1, §9 check 7 (rewrite: expect
@@ -283,8 +310,9 @@ place carries a comment saying why it must stay. The list is section 7.
 - `sendSdFile`'s `gzSibling` parameter goes, with the `false,` arguments at `.ino:7295` and `:7438`
   (guide 04 §4.1 step 8). Overrides guide 12's "comment only, 6490" row. Evidence: D Item 2.
 - `POST /api/clock` (`.ino:8798-8807`) is deleted (guide 03 A4.7 step 4, guide 12 E16).
-  `NomadClock.h` stays. Its comment (`:1-3`) takes guide 03 A4.8's text; do not use guide 13 §4.6's
-  "any page may POST /api/clock". Also reword `.ino:45` (`// the time of day, taken from the phones
+  `NomadClock.h` stays and so does the clock's GET route. Its header comment takes FE's rewritten
+  text ("sign-in sets the clock; the GET is kept"; guide 03 A4.8 agrees in substance); do not use
+  guide 13 §4.6's "any page may POST /api/clock". Also reword `.ino:45` (`// the time of day, taken from the phones
   that visit`): only admin sign-in feeds the clock now. Overrides guide 13 §4.6. Evidence: D Item 3
   finding 2, Item 8; B check 9; B guide 03 Misses.
 - The `/Archive` branches of the `/media` handler and of `handleRangeRequest` (guide 02 F5,
@@ -293,18 +321,27 @@ place carries a comment saying why it must stay. The list is section 7.
 
 ### Old cards and the release
 
-**S13. Old chat logs: if they are deleted, the delete runs only after the new firmware is kept.**
-- Guide 03 A4.7 step 9's block (delete `/.chat/*` at boot) must not run while `g_fwProving` is true
-  (`NomadFirmware.h:412-415`). Gate it on `!g_fwProving`, or run it once from `loop()` after
-  `fwKeep()` and then under `sdMutex`. Otherwise a unit that rolls back to 1.0.x (which has Chat)
-  has already lost its history. Log the number of files actually removed, not tried.
-- Whether to delete at all is owner decision D2 (recommended yes: `/.chat/log.jsonl` is every
-  visitor's chat lines, readable by anyone, and no signed update can remove it).
-- Overrides guide 03 A4.7 step 9. Evidence: B check 4, B guide 03 Errors; E Job 1 "leftovers".
+**S13. Old chat and whiteboard data: visitors can no longer read it; if it is deleted, only after
+the new firmware is kept.**
+- The read side is settled by FE (§2 item 14, built): `/.chat/**` and `/.whiteboard/**` answer 404 to
+  anyone not signed in as the admin, through every route (URL, `/media?file=`, `/listfiles?dir=`).
+  This holds whichever way the owner decides on deletion and is rollback-safe. Sceptics B and E
+  had found that `/.chat/log.jsonl` (every visitor's chat lines) was readable by anyone; this
+  closes it without deleting anything.
+- Deleting is owner decision D2. If yes: guide 03 A4.7 step 9's walk must not run while
+  `g_fwProving` is true (`NomadFirmware.h:412-415`), or a unit that rolls back to 1.0.x (which has
+  Chat) has already lost its history. FE's design (a sketch, not built): run it in `setup()` only
+  `if (!g_fwProving)`, and queue the same job from `fwKeep()` on the DeleteWorker (not on
+  `async_tcp`), with an NVS flag so it runs once. Sceptic B's alternative (once from `loop()` after
+  `fwKeep()`, under `sdMutex`) is equivalent in intent; FE's wins. Log the number of files actually
+  removed, not tried.
+- Overrides guide 03 A4.7 step 9; guide 04 §7 row 4 (whiteboard left readable); guides 12 and 13
+  ("dead data that stays"). Evidence: FE §2 item 14, §4 "Owner decisions"; B check 4, B guide 03
+  Errors; E Job 1 "leftovers".
 
 **S14. Leftover folders stay readable; the release notes must say so.**
 - Nothing in this cleanup makes `/Books`, `/Files`, `/Games`, `/Maps`, `/Archive`, `/Cookbook`,
-  `/Workshop`, `/Translate`, `/.chat` or `/.whiteboard` private. Their files stay downloadable by
+  `/Workshop` or `/Translate` private (`/.chat` and `/.whiteboard` are closed to visitors by S13). Their files stay downloadable by
   URL (`.ino:7411`, `/media`) and listable through `/listfiles` (no sign-in, `.ino:3947-4019`) and
   `/api/index` (which serves an existing stale `<Name>.index.ndjson` before the skip test,
   `.ino:8318-8353`). Replace any wording that says they "no longer appear anywhere" with "still on
@@ -475,7 +512,10 @@ section 4 under that guide.
 | `NomadChat.h`, `NomadParty.h`, `NomadZimCore.h`, `NomadZimServe.h`, `src/xz/`, `src/zstd/`, `tools/zimtest/`, `.ino:6561-6563`, `8791`, `8793-8796`, `9184` | guide 13 §3 (trial A) | 02 and 03 delete the same; apply once. If Watch Together is kept, keep `NomadParty.h`, `.ino:6561`, `8791` |
 | `.ino:2470-2479` `kMenuPages`, `kMenuPageNames`; `.ino:2523-2538` `pageIndexForFile`; `watchOff` (`.ino:2462`, `:2578-2579`) | guide 11 §3.3 (E-P1 to E-P4), plus S1 in the same commit | each section guide's one-entry edit (01 §4.2, 02 F4, 03 A4.7, 04 §4.1 step 13, 05 §4.1, 06 §4.5 item 4, 07 §4.9 step 2, 08 A4.6/B4.4): ignore |
 | `.ino:7334-7373` `kPageRoutes` | guide 12 E10, plus S1 | section guides' route lines: ignore |
-| Removed-page refusal table and short-name redirects (new) | S1 | nobody else wrote it |
+| Removed-page refusal: `nomadRetiredPage()` in `NomadGuard.h`, called first in `sendSdFile` (new) | S1, as FE built it (FE §2 item 1), with its 43 guardtest cases | nobody else wrote it |
+| Retired-state read refusal: `nomadRetiredState()` in `NomadGuard.h`, step 1b in `nomadGuardMiddleware` (`NomadGuardWeb.h`) (new) | S13, as FE built it (FE §2 item 14), with 7 guardtest cases | — |
+| Indexer skip helper `isRetiredTopFolder()` (new, case-blind) | S5, as FE built it (FE §2 item 8) | — |
+| `uiConfigForPages()` in `GET /api/ui-config` (new) | S9, as FE built it (FE §2 item 5) | — |
 | `GET /api/ui-config` `hiddenPages` additions (`.ino:7805-7814`, new) | S9 | ignore guide 10's "filter `hiddenPages`" request |
 | `/api/menu`: `.ino:4264-4345`, `:7803-7804`, `:9185` | S2 (D 6a); handler text from guide 11 §3.4 E-H1 | ignore guide 12's REMOVE (row 7803-7804, §4, §6.8, §10), the key deletions in 01, 02, 04, 07, 08, guide 10's "remove the route", and guide 14 §4.5's handler wording |
 | `onNotFound` (`.ino:7376-7455`) | guide 12 E11, plus guide 14 §4.5's JSON 404 placed as S2 says, plus S1's short-name redirects | 01 §4.2 step 11 (`/Maps` prefix), 02 F5, 04's `.gz` branch (`.ino:7394-7399`), 05 (`/Books` prefixes) are inside E11: apply once |
@@ -638,9 +678,10 @@ MINOR
 ### 03 Chat and Watch Together (review: B)
 
 MAJOR
-1. A4.7 step 9 (boot delete of `/.chat`): gate it on the firmware having been kept (S13), and log
-   the number actually removed. Whether it runs at all is owner decision D2. (B check 4, guide 03
-   Errors.)
+1. A4.7 step 9 (boot delete of `/.chat`): gate it on the firmware having been kept (S13, FE's
+   design), and log the number actually removed. Whether it runs at all is owner decision D2. Add
+   FE's read refusal for `/.chat/**` and `/.whiteboard/**` whichever way D2 goes. (B check 4, guide 03
+   Errors; FE C10.)
 2. A4.7 step 4, A12 Q1 (`POST /api/clock`): delete, as written. Guide 13 is overruled (S12).
 3. A4.7 step 5, A5, A7 (Usage: "Chat is last", "accept misattribution"): ignore; S3.
 
@@ -1003,8 +1044,9 @@ MAJOR
    cache warm. (E Misses 2, Errors 3.)
 2. §2.7 step 7, §7.1: leftovers are not "no longer appear anywhere"; S14. Treat the `/.chat` delete as
    S13/D2. (E Misses 3.)
-3. §4.4: count a card-lock timeout as a failed remove in the remove loop (`NomadUpdate.h:421`, no
-   `else` today) and in the presence check (`:344`); drop the watchdog wording (S7). (E Misses 4.)
+3. §4.4: a card-lock timeout must not be skipped silently, in the remove loop (`NomadUpdate.h:421`,
+   no `else` today) or in the presence check (`:344`); yield in the check's `exists()` pass as well
+   as the remove loop; drop the watchdog wording. FE built it (S7). (E Misses 4; FE C9.)
 4. §2.6, §9: add the forward rule and its pagetest (S15). (E Misses 5.)
 5. §2.4 option F, §7.4, §2.7 step 7: hotspot-only units cannot take the interface over the air
    (S16). (E Misses 6.)
@@ -1101,8 +1143,8 @@ MAJOR
 6. §8.3 (`todo.md` §11): add four loose ends: hotspot-only units cannot take the interface over the
    air (`admin.js:1936-1937`); "Connected Users" and the Usage page's "phones" read 0 on the router
    (`.ino:3071-3077`, `:5780-5784`, feeding `NomadUsage.h:92`, `:109`, `:168` and
-   `NomadSupport.h:341`); `/.chat`, `/.whiteboard` and a leftover `/Files` stay readable and no update
-   can remove them; the README photos and screenshots item (`todo.md:118-120`) as a real §4.5 edit.
+   `NomadSupport.h:341`); a leftover `/Files` (and the other old folders) stays readable and no update
+   can remove it, while `/.chat` and `/.whiteboard` are closed to visitors by S13 but stay on the card; the README photos and screenshots item (`todo.md:118-120`) as a real §4.5 edit.
    (C3 §2.)
 7. [W-keep] variants: `NomadParty.h:2` says "Ported from Gallion's party.js (Voyager)"; if Watch
    Together is kept, a Voyager row is needed (licence UNVERIFIED). (C3 §2.)
@@ -1171,7 +1213,7 @@ Merged from the guides' orders of work and E 2.4, and corrected by D, A, A2, B, 
 | G12 Cache-buster | `nomad-utils.js?v=55` to `?v=56` and `nomad-icons.js?v=1` to `?v=2` in every kept page, with the first edit to those files | A page loads beside an older script | guide 10 §4.9 |
 | G13 Notices | each `THIRD-PARTY-NOTICES.md`/`LICENSING.md` row in the commit that deletes its file (`src/xz`, `src/zstd` rows with G3; the fzstd row only once both the template copy and the zip copy are gone) | A notice for a file not shipped, or the reverse | guide 16 §13; C3 W3 |
 | G14 Archive stream rules | guide 02 F5 (`.ino:3619-3622`, `:3680-3692`) with or after G1 | Film streams lose their protection while the phone-side ZIM reader can still run | A guide 02 Unsafe edits 2 |
-| G15 Chat delete | guide 03 A4.7 step 9, gated as S13 (if D2 is yes) | Deleting before the firmware is kept loses history on a rollback | B check 4 |
+| G15 Chat delete | guide 03 A4.7 step 9, gated as S13 (if D2 is yes): `setup()` only when `!g_fwProving`, plus the job queued from `fwKeep()` on the DeleteWorker with an NVS once-flag | Deleting before the firmware is kept loses history on a rollback | B check 4; FE §4 |
 
 Groups that are really one: G6, G7 and G8 are one commit (firmware indexer, PC indexer, zip).
 G1 and G2 touch neighbouring code and are both in commit 5 below. Neither G1 nor G2 should be
@@ -1188,11 +1230,11 @@ released build reaches units; "unit" below says what the release changes because
 |---|---|---|---|---|
 | 1 | Usage counts by name | guide 13 §4.3 (S3), optional "no save while proving" | Diff applies to the baseline (D 6b); D's usagetest; not built alone by a reviewer: build it | `/config/usage.json` written as an object; a rollback restarts page counts |
 | 2 | Remove Chat, Watch Together and the ZIM server | G3 (guide 13 trial A); `THIRD-PARTY-NOTICES.md` rows for `src/xz`, `src/zstd` | Trial A: 2,224,111-byte sketch, built and reproduced (D Item 5) | Routes `/api/chat*`, `/api/party/*`, `/api/zimserve`, `/zimview/` gone; 4.5 MiB more free PSRAM; no "zim"/"unzip" tasks |
-| 3 | Visitor write rules | G4 | Guide 13 trial B; guardtest 319 plus the regression cases | Visitor writes anywhere but a Gallery add answer 401 |
+| 3 | Visitor write rules | G4, plus FE's `nomadRetiredState()` read refusal and its 7 guardtest cases (S13) | Guide 13 trial B; guardtest 319 plus the regression cases (+7) | Visitor writes anywhere but a Gallery add answer 401; visitors get 404 for `/.chat/**` and `/.whiteboard/**` |
 | 4 | Card tools and the indexer | G6 + G7 + G8 | A2 W1 variant `treefw` (green with `.ino:5851` changed); check-zip 26 entries | Removed folders are no longer walked by the indexer; PC tools refuse retired folders |
-| 5 | The rest of the `.ino` | G1 + G2 + G5 + G14, and the remaining guide 11 and 12 edits (OPDS, maps, games lists, `POST /api/clock`, `gzSibling`, MIME, `pdf.worker.` branch, comments), with the refusal test | Trial C (all of 11, 12, 13): 2,183,647-byte sketch, every firmware suite passing (D Item 5b) | Removed pages redirect to `/menu`; `/api/menu` constant; unknown `/api/*` JSON 404; `/api/ui-config` lists the nine removed keys as hidden |
+| 5 | The rest of the `.ino` | G1 + G2 + G5 + G14, and the remaining guide 11 and 12 edits (OPDS, maps, games lists, `POST /api/clock`, `gzSibling`, MIME, `pdf.worker.` branch, comments), with FE's `nomadRetiredPage()` and its 43 guardtest cases, `uiConfigForPages()`, `isRetiredTopFolder()` if not already in commit 4 | Trial C (all of 11, 12, 13): 2,183,647-byte sketch (D Item 5b); FE's end state with every settled decision: 2,185,627 bytes both boards, all firmware suites passing | Removed pages redirect to `/menu`; `/api/menu` constant; unknown `/api/*` JSON 404; `/api/ui-config` lists the nine removed keys as hidden |
 | 6 | Status screen | G9 | C's and C2's preview build (21 cards) | Ring and legend show five kinds; old folders count as Other |
-| 7 | Update robustness | `NomadUpdate.h` lock-timeout-as-failure (S7), optional `reserve`/yield | — | A remove that could not get the card is reported, not silently skipped |
+| 7 | Update robustness | `NomadUpdate.h` lock miss counted (S7), `reserve` counting removes, yields in both loops (FE §2 items 9-10) | FE: uitest 84/0, release suite passing | A remove that could not get the card is reported, not silently skipped |
 | 8 | The web interface | delete the 15 pages, `zim-sw.js`, `placeholder.jpg`, the 24 top-level assets, `assets/maps/`, `assets/leaflet/`, `EmulatorJS/`, the sample folders `Maps`, `Archive`, `Games`, `Books`, `Files`, `Cookbook`, `Workshop`; guide 10's edits (with S27, C2's minor fixes); G11 tests; G12; G13 rows; `unzipit.min.js` | C2's `t10` run: pagetest exit 0 (visitor_writes 7 with guide 10's edit, 12 with guide 06's retarget), setuptest 39/16/11; C's browser load of every kept page: no error, no 404 | Nothing until the admin runs the interface update; then the new pages |
 | 9 | Guards against return | rename the three fixtures (S23); add `tools/removedtest/` (guide 14 §9 check 6, with section 7 as its allowlist), `old_menu_test.mjs` (check 7 as rewritten by S9), the 1.0.1 admin-page test (S15); add `removedtest` to `firmware.yml:82` | — | — |
 | 10 | The limit and the remove list | G10, generated as section 6 says | Guide 14 §8.3 (release suite green only with all three); E's 888-remove list builds (48,719 bytes unsigned) | A 2.0.0 unit accepts lists with up to 2048 removes; the interface update deletes 887 old files |
@@ -1219,7 +1261,7 @@ buttons and the admin row.
 had and the 2.0.0 template no longer ships. The 887 are 17 root files (the 15 removed pages,
 `zim-sw.js`, `placeholder.jpg`), 24 top-level files under `/assets/`, 9 under `/assets/leaflet/`,
 792 under `/assets/maps/` and 45 under `/EmulatorJS/` (E 2.3; C G-3 reaches 888 the same way). The
-guides' other numbers describe other sets: guide 14's 885/886 leave out `placeholder.jpg` and
+guides' other numbers describe other sets (FE's "886 lines" repeats guide 14's model): guide 14's 885/886 leave out `placeholder.jpg` and
 `jquery.min.js`; guide 10's 887 is the file count without the existing line; the section guides'
 own lists add up to 86 and miss the 801 map and leaflet files. If Watch Together is kept, subtract
 one (`/watch.html`); if `jquery.min.js` is kept (D9), subtract one.
@@ -1277,7 +1319,7 @@ fixed by adding the exception, never by deleting the entry.
 
 | Where | What | Why deleting it breaks something |
 |---|---|---|
-| `.ino`, new: S1's refusal table (in or near `sendSdFile`) | the 15 removed page names and `/games/*.html`; the short names (`/books`, `/games`, ...) | Old cards keep these files until the interface update, for ever on cards that never take it. Without the table they are served as trusted root pages and five sections work again |
+| `NomadGuard.h` `nomadRetiredPage()` (`kRetired[]`), new, called from `sendSdFile` | the 15 removed page names, `/zim-sw.js` and `/games/` (plus the short names if the optional redirect is added) | Old cards keep these files until the interface update, for ever on cards that never take it. Without the table they are served as trusted root pages and five sections work again |
 | `.ino`, `handleMenuFeatures` (replaced, `:4332-4345`) | the six keys `archive`, `games`, `maps`, `translate`, `cookbook`, `workshop`, all `false` | Old `menu.html` turns a missing key into `null` and keeps the phone's cached tile (`menu.html:1474`, `:1507-1511`) |
 | `.ino`, `GET /api/ui-config` (`:7805-7814`), new | the nine keys `books files games maps archive translate cookbook workshop chat` added to `hiddenPages` | Old `menu.html` shows Books, Files and Chat otherwise (`menu.html:1392-1398`) |
 | `.ino:874-878` `shouldSkipIndexingPath` | `/Archive` (kept) and `/Books`, `/Files`, `/Games`, `/Cookbook`, `/Workshop`, `/Maps`, `/Translate` | The indexer would walk leftover folders at depth 10 on every full index (S5) |
@@ -1291,7 +1333,10 @@ fixed by adding the exception, never by deleting the entry.
 | `tools/uitest/golden.py:37` | `("assets", "emulatorjs")` | Counts 0 when the folder is absent; part of the same invariant |
 | `tools/uitest/make_vectors.py` (new vector) | "a removal under /EmulatorJS" | Pins the invariant (guide 14 §9 check 4) |
 | `tools/guardtest/guardtest.cpp` | `/EmulatorJS/...` and `/assets/epub.min.js` cases (`:155`, `:160-163`, `:324`, `:336`); guide 13's `/Files` fixtures; the regression cases on `/Files`, `/Cookbook`, `/.whiteboard`, `/.chat` (S6) | They prove that leftover folders and old interface paths stay admin-only (guide 14 §9 check 8) |
-| guardtest (per the firmware engineer's interim build: 43 retired-page cases) or webtest | the removed page names | The test that stops S1's table being tidied away |
+| `NomadGuard.h` `nomadRetiredState()`, `NomadGuardWeb.h` step 1b (new) | `/.chat`, `/.whiteboard` | Old cards keep visitors' chat lines and drawings; without it anyone can read them (S13) |
+| `.ino` `isRetiredTopFolder()` (`kRetired[]`, new) and `uiConfigForPages()` (`kRetiredPageKeys[]`, new) | the seven skipped folders; the nine hidden keys | S5, S9 (FE's names for the code above) |
+| `tools/guardtest/guardtest.cpp`: FE's 43 retired-page and 7 retired-state cases | the removed page names, `/.chat`, `/.whiteboard` | The tests that stop S1 and S13 being tidied away |
+| `tools/uitest/make_vectors.py`: FE's remove vector `/EmulatorJS/data/loader.js` | EmulatorJS | Pins the `/emulatorjs` invariant |
 | `tools/ui-removed.txt` | 888 removed paths | It is the remove list (section 6) |
 | `tools/removedtest/removed.txt` and `run.sh` (new) | every removed name, as forbidden terms | It is the forbidding list |
 | `tools/pagetest/old_menu_test.mjs` and the 1.0.1 admin-page test (new), with vendored v1.0.1 `menu.html`, `admin.html`, `admin.js`, `nomad-utils.js` | everything those old files name | They test that old pages behave against the new firmware (S9, S15) |
@@ -1300,7 +1345,7 @@ fixed by adding the exception, never by deleting the entry.
 | `tools/card-tools/build_index.py:33-34` `SKIP_FOLDERS` | `"Archive"` | Changing it changes the root index on old cards (S10) |
 | `tools/card-tools/README.md` | the two retired-folder sentences | User-facing explanation |
 | `SD_Card_Template/menu.html` (new pre-paint script) | `nomadMenuTiles.v1`, `nomadMenuMore.v1` removal; `nomad-xlate`, `nomad_xlate_*` cleanup (S27) | They clear old phone storage |
-| `SD_Card_Template/assets/nomad-files.js:58`, `:59`, `:61` | `pdf|epub` in `MEDIA`, `cook` in `TEXT`, the `book` icon | The admin file browser opens leftover documents and edits leftover recipes |
+| `SD_Card_Template/assets/nomad-files.js:58`, `:59`, `:61` | `pdf` and `epub` in `MEDIA`, `cook` in `TEXT`, the `book` icon | The admin file browser opens leftover documents and edits leftover recipes |
 | `SD_Card_Template/nomad-utils.js` `NomadProgress._all()` purge (guide 10 §4.2 step 5) | `epub`, `pdf`, `comic`, `audio` row kinds | It removes old progress rows from phones |
 | `nomad:watch:v1` (resume store, `movies.html`, `shows.html`, `nomad-utils.js`) | the word `watch` | Not Watch Together: it is the resume store. Deleting it breaks resume and Continue (guide 03 B12 risk 2) |
 | `THIRD-PARTY-NOTICES.md` "Components in earlier releases" paragraph | EmulatorJS cores, 7-Zip, the v1.0.1 notices | S30 |
@@ -1335,8 +1380,8 @@ decision D4 closes `/listfiles`, any folder below can be listed with `/listfiles
 | `/Files` (people's documents, phone backups) | No | Served by URL; not indexed; visitor writes refused (401); stale `Files.index.ndjson` served | Yes: **not private** | Say plainly that `/Files` is readable by anyone on the network (S14) |
 | `/Cookbook`, `/Workshop` | No | Same as `/Files`; old search results link to the landing page until the interface update | Yes | Same |
 | `/Translate` packs (about 115 MB per direction) | No | Served by URL; not indexed | Yes | Delete `/Translate` in the admin file browser (it deletes non-empty folders) |
-| `/.chat/log.jsonl`, `chat_*.json` | No (dot path) | Deleted once after the firmware is kept, if D2 is yes (S13); otherwise served by URL, `/media` and `/listfiles` | Yes unless deleted: other people's words | Either "old chat history was deleted" or "old chat history is still on the card and readable; delete `/.chat`" |
-| `/.whiteboard/wb_*.json` | No | Same choice (D2); visitor writes refused | Yes unless deleted | Same |
+| `/.chat/log.jsonl`, `chat_*.json` | No (dot path) | 404 to anyone not signed in as the admin, by URL, `/media` and `/listfiles` (S13, FE); deleted once after the firmware is kept if D2 is yes | **No** (admin only) | Either "old chat history was deleted" or "old chat history is still on the card, visible only to the admin; delete `/.chat` in the file browser" |
+| `/.whiteboard/wb_*.json` | No | Same: 404 to visitors; visitor writes refused; deletion per D2 | **No** (admin only) | Same |
 | `/.system-index/Books.index.ndjson`, `Files.`, `Games.`, `Cookbook.`, `Workshop.` | No | Not rebuilt (folders skipped); `/api/index` still serves them | Their listings, yes | — |
 | `/.system-ui.json` naming old pages (`hiddenPages`, `dlOff`, `ulOff`, `watchOff`) | No (dotfile) | Unknown `dlOff`/`ulOff` names dropped in RAM and at the next admin save; served config always adds the nine removed keys to `hiddenPages` (S9) | — | An admin who had turned downloads off for Books or Files finds the switch gone (D Item 7) |
 | `/config/usage.json` (13-slot array) | No | Read by name through the frozen v1 order; rewritten as an object (S3) | No (`/config`) | Page counts carry over; a rollback to 1.0.x restarts them |
@@ -1351,6 +1396,14 @@ decision D4 closes `/listfiles`, any folder below can be listed with `/listfiles
 On a hotspot-only unit the interface update cannot run over the air, so its card keeps every old
 interface file until someone updates it by hand (S16). On a unit that never runs the interface
 update the same is true, and S1 and S9 are what keep the removed sections closed.
+
+The release notes must also say (FE §4, "the new design"): do not touch the power for two minutes
+after a firmware update (a router reboot or power cut in the first 60-120 s rolls the update back);
+after a rollback to 1.0.1, Usage page counts start again from zero. FE also lists, for `todo.md` and
+not for this release: DLNA in WiFi Mode needs `dlnaSta`, which is off by default, so a TV on the
+router's network will not see Travel until it is turned on; holding the button during the 90 s
+router wait turns WiFi Mode auto-reconnect off for good; safe mode level 2 forces the hotspot, so a
+crash-looping unit disappears from the router's network.
 
 ## 9. Decisions for the owner
 
@@ -1372,12 +1425,15 @@ the settled answers already close are at the end, so they are not asked again.
 ### 9.2 Decide before the release is tagged
 
 **D2. Delete visitors' old content from cards at start-up?** `/.chat/log.jsonl` (other people's
-words, readable by anyone) and `/.whiteboard/wb_*.json` (drawings). Options: delete both once after
-the firmware is kept (S13); delete neither and say so in the release notes; delete chat only.
-Cost of deleting: about ten lines of firmware for a removed feature, run once. Cost of not deleting:
-private text stays public on every old card, and no update can remove it. Guide 03 assumes delete
-(chat); guide 04 assumes release notes (whiteboard); E and B treat chat as required. Recommendation:
-delete both, gated on `!g_fwProving`.
+words) and `/.whiteboard/wb_*.json` (drawings). FE's built read refusal (S13) already makes both
+admin-only, so this is about whether the data should exist at all, not about exposure. Options:
+keep (zero code beyond the read refusal; the admin can delete `/.chat` in the file browser; about
+0.3 KB of flash, already in FE's numbers); or delete once after the firmware is kept (FE's sketch in
+S13; about 0.5 KB of flash; never in the 60-120 s trial window). Guide 03 assumed delete (chat);
+guide 04 assumed release notes (whiteboard); E and B, writing before the read refusal existed,
+treated chat deletion as required. Recommendation: delete both, as FE sketches it, and say so in the
+release notes; if the owner prefers not to add deletion code, keep them and say "visible only to
+the admin".
 
 **D3. Release number.** 2.0.0 (working number) or 1.1.0. It appears in `NOMAD_FW_VERSION`, the tool
 guard (`RAISED_IN`), `docs/building-and-verifying.md:101-104`, the dated notes and README. Guides
@@ -1389,8 +1445,9 @@ for anyone (`.ino:3947-4019`, no `checkAdminAuth`). After the cleanup its only c
 admin page (`admin.js:216`, `:1760`, `:1807`, `assets/nomad-files.js:140`). Cost: one
 `checkAdminAuth` in `handleListFiles` and `adminFetch` in the three `admin.js` calls, landing after
 the pages that call it unauthenticated are gone (commits 5 and 8). It does not close direct file URLs.
-No guide owns it (B check 6). Recommendation: do it in this release; it is the cheapest privacy fix
-in the job.
+No guide owns it (B check 6). FE's read refusal (S13) already covers `/listfiles?dir=/.chat` and
+`/.whiteboard`, but not the other old folders. Recommendation: do it in this release; it is the
+cheapest remaining privacy fix in the job.
 
 **D5. Gallery upload type rule.** Visitors may add any file a browser does not run (`.zip`, `.exe`,
 `.pdf`, `.md`) to Gallery (B 1d). Options: allow only the photo and clip types Gallery shows
@@ -1467,7 +1524,7 @@ v1.0.1 now (`todo.md:52-55`). Recommendation (guide 14): leave it empty until th
 | D26 | Release notes point owners at deleting sample content | `/Maps/dc`, the sample `.zim`, `/Games` | 14 §12 Q5 | Yes |
 | D27 | `.mjs` (and `.wasm`) MIME lines | `.mjs` serves nothing after Maps (`.ino:6416`, `:6439`, `:6533`); harmless either way | 12 §12 Q5; A; D | Delete `.mjs`; leave `.wasm` |
 | D28 | `admin.html:994` "A guest network is still the better choice" | Reword to match the new docs (main network, AP isolation off); no guide edits it | C3 M4 | Reword in this release |
-| D29 | "Connected Users" and Usage "phones" read 0 on the router (hotspot stations only) | Out of scope; a `todo.md` item (C3 §2) | 09 §12 item 6, brief | `todo.md` |
+| D29 | WiFi-Mode behaviour on the router: "Connected Users", the usage peak and `/api/status` users count hotspot clients only (read 0); DLNA in WiFi Mode is off by default (`dlnaSta`); holding the button during the router wait disables auto-reconnect; safe mode level 2 forces the hotspot | Out of scope ("list, don't fix"); `todo.md` items | 09 §12 item 6, C3 §2, FE §4 | `todo.md`; consider `dlnaSta` on by default in a later release |
 | D30 | Status screen: a distinct "Old sections" kind, legend layout | Fold into Other (settled, S8) or add a kind | 09 §12, 13 §12 item 5 | Fold |
 | D31 | Security-docs note for the 6.4 record (card tools) | Dated one-line note (guide 16 §6) or leave | 15 §12 item 7 | Note |
 
@@ -1478,7 +1535,8 @@ old folders (S5; guides 06 Q1/Q2, 08 A12, 12 Q3); `build_index.py` `SKIP_FOLDERS
 skip kept (guide 02 D1); `CardSpace` deleted (guide 15); status kinds regenerated, not hand-edited
 (guides 07 Q3, 13); OPDS dropped (guide 05 Q6, no UI and a broken comic link); bookmarks/notes kept
 (Movies and Shows use `nomad-marks.js`); admin file browser kept; visitor uploads kept for Gallery
-only; `placeholder.jpg` deleted (S21); `.epub`/`.pdf` MIME kept (S12).
+only; `placeholder.jpg` deleted (S21); `.epub`/`.pdf` MIME kept (S12); visitors cannot read old
+chat or whiteboard data (S13, FE).
 
 ## 10. The end state, as checkable statements
 
@@ -1543,11 +1601,14 @@ answers are in brackets. Run from the repository root on the final commit.
     prints nothing outside the section 7 allowlist (the old-page test fixtures).
 15. `git grep -n emulatorjs -- firmware/JcorpNomadProject/NomadGuard.h tools/ui-manifest.py` prints the
     two interface-path lines, and the uitest vector "a removal under /EmulatorJS" passes.
-16. The removed-page host test passes: each of the 15 pages (any case) and `/Games/x.html` gets a
-    redirect to `/menu`; `/movies.html` and the other kept pages do not.
+16. The removed-page cases in guardtest pass (FE: 43): each of the 15 pages, `/zim-sw.js` and
+    `/Games/**` HTML, in any case and odd spelling (`/MAPS.HTML`, `//maps.html`, `/maps.html.`),
+    gets `302 Location: /menu`; `/movies.html` and the other kept pages do not. The 7 retired-state
+    cases pass: a visitor gets 404 for `/.chat/log.jsonl` by URL, `/media?file=` and
+    `/listfiles?dir=/.chat`; the admin does not.
 17. The old-home-page test (`old_menu_test.mjs`, guide 14 §9 check 7 as rewritten by S9) shows exactly
     Movies, Shows, Music, Gallery with the v1.0.1 `menu.html`, a warm tile cache and every page
-    switched on. The firmware engineer's interim `oldcardtest` (11/0) is the model; its control without
+    switched on. FE's `oldcardtest` (11/0, in `reviews/firmware-trial/new-tests/`) is the model; its control without
     the shims shows Books, Chat, Cookbook, Files, Workshop.
 18. The 1.0.1 admin-page test (S15) signs in and installs a list with more than 512 removes.
 19. The removedtest (guide 14 §9 check 6) passes, with section 7 as its exceptions.
@@ -1556,8 +1617,10 @@ answers are in brackets. Run from the repository root on the final commit.
 
 | Suite | Baseline | Expected after | Source |
 |---|---|---|---|
-| `tools/guardtest/run.sh` | 384 | 319 for guide 13's diff + the S6 regression cases + the refusal cases; the firmware engineer's interim end state: **362** (319 + 43 retired-page cases) | D, B 1f, firmware-engineer.md (interim) |
-| `tools/uitest/run.sh` | 79 | 79 + the new vectors; interim **84**; golden "about 33 files, 0 removals" | guide 14 §8.3; firmware-engineer.md (interim) |
+| `tools/guardtest/run.sh` | 384 | FE's end state **369** (guide 13's 319 + 43 retired-page + 7 retired-state cases); more if the 04/06/08 regression cases of S6 are added | D, B 1f, FE §1 |
+| `tools/uitest/run.sh` | 79 | **84** (new vectors: 513, 886, 2048 removes ok; 2049 `format`; a remove under `/EmulatorJS` ok); golden "about 33 files, 0 removals" once the template is trimmed (FE's firmware-only tree still shows 919) | FE §1; guide 14 §8.3 |
+| new `usagetest` (FE) | — | **10/0** (real 1.0.1 and 2.0.0 `NomadUsage.h` lines, both directions); adopt it from `reviews/firmware-trial/new-tests/` | FE §1 |
+| new `oldcardtest` (FE) | — | **11/0** | FE §1 |
 | `tools/fwtest/run.sh` | 329 | 329 | D trial C |
 | `tools/test_nomadfw.py` | 18 | 18 | guide 14 §8.5 |
 | `tools/build/test-plan.sh` | 28 | 28 | guide 14 §8.5 |
@@ -1570,7 +1633,7 @@ answers are in brackets. Run from the repository root on the final commit.
 | `tools/card-tools/run.sh` | check-zip 72; indexer 10; unittest 29 | check-zip 26; no indexer step; unittest **7** | A2 W1 |
 | `tools/pagetest/run.sh` | 11 suites | admin_session **15**, visitor_writes **12**, ui_update **14**, cast_ui **33**, plus the old-home-page and 1.0.1-admin tests (counts not yet measured) | C2 §5; B check 9 |
 | `tools/zimtest` | 107 + mutate | gone, and gone from `firmware.yml:82` | guide 14 |
-| `tools/build.sh --board all` | 2,355,275-byte sketch, 142,864 B globals, both boards | **both boards** build; sketch well under 2,355,275 and 3,145,728 (trial C, guides 11-13 only: 2,183,647 B / 137,664 B globals; firmware engineer's interim end state with the settled decisions: **2,185,187 B / 137,664 B**) | D Item 5b; firmware-engineer.md (interim) |
+| `tools/build.sh --board all` | 2,355,275-byte sketch, 142,864 B globals, both boards | **both boards** build; sketch well under 2,355,275 and 3,145,728 (trial C, guides 11-13 only: 2,183,647 B / 137,664 B globals; FE's end state with every settled decision: **2,185,627 B / 137,664 B on both s3-usba and s3-usbc**, 69.5 % of the slot, 169,648 B under the baseline; both images pass `nomadfw.py info` (digest ok); RTC_NOINIT variables at the same addresses as the baseline) | D Item 5b; FE §1 |
 
 Size note: byte counts reproduce only from a committed tree and a fresh build directory; a dirty
 tree or a reused object cache adds 16 bytes (D Item 5).
@@ -1593,6 +1656,10 @@ tree or a reused object cache adds 16 bytes (D Item 5).
   and 2.7, and section 2 for 2.6.
 - shellcheck was not run by anyone (not installed). CI's reproduce, interface, draft-release and
   publish jobs were not run.
-- Hardware-only: the 887-file remove time on a real card (E estimates half a minute to a minute), a
-  power cut during it, rollback after the interface update, the four sections, Play on TV and DLNA
-  on a unit. These belong to the firmware engineer's on-device acceptance script.
+- Hardware-only (FE §5): the 887-file remove time on a real card, FAT32 and exFAT (E estimates half a
+  minute to a minute), whether the journal write's single lock hold stalls a playing film, recovery
+  time after a power cut, `.nomad-old` debris on exFAT, free internal heap at the check, the PSRAM
+  layout under four films and Play on TV, and how field browsers (Safari's cached pages) take the
+  302 and the JSON 404. FE §6 is the on-device acceptance script (steps A1-A13); its "34 replaced or
+  added, ~886 removed" in A4 are guide 14's model numbers: expect about 33 files and 887 removes on a
+  v1.0.1 card (the zip line is not on such a card).
